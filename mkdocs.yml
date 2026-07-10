@@ -1,0 +1,26 @@
+site_name: Vision 2040 Organisational Knowledge Repository
+site_description: Curated documentation site for Rhema Nigeria's Vision 2040 organisational knowledge repository.
+repo_url: https://github.com/codingjyde/vision-2040
+repo_name: codingjyde/vision-2040
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.action.view
+
+nav:
+  - Home: index.md
+  - Leadership Handbook: leadership-handbook.md
+  - Principles: principles.md
+  - Sources: sources.md
+  - Decisions: decisions.md
+  - Templates: templates.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+
