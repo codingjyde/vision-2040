@@ -14,8 +14,6 @@ Sources provide evidence for the repository. They should be referenced by other 
 - [Vision 2040 Goals](vision-2040-goals.md)
 - [Workstreams Overview](workstreams-overview.md)
 - [Workstream KPI Framework Summary](workstream-kpi-framework-summary.md)
-- [Leadership Philosophy](leadership-philosophy.md)
-- [Governance Philosophy](governance-philosophy.md)
 
 ## Editorial Rule
 

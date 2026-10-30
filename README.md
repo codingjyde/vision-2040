@@ -43,3 +43,13 @@ These guides are not ordinary job descriptions. They are designed to support rec
 - [knowledge/](knowledge/index.md) contains institutional learning, notes, FAQs, and lessons.
 - [registers/](registers/index.md) contains indexes used to track documents, decisions, policies, sources, and risks.
 - [archive/](archive/index.md) contains superseded and historical material.
+
+## Validation
+
+Check local Markdown links before submitting a change:
+
+```sh
+python scripts/check_markdown_links.py
+```
+
+The pull request workflow runs this check automatically.
