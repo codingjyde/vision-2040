@@ -4,3 +4,6 @@ living-word-missions-audio/
 # Office temporary lock files
 ~$*
 
+
+# Local Graphify index
+/graphify-out/

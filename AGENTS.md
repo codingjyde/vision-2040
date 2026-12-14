@@ -407,3 +407,16 @@ Have I preserved the repository's single source of truth?
 Would this still make sense five years from now?
 
 If any answer is uncertain, raise the issue with the user before proceeding.
+
+## graphify
+
+Use Graphify to locate related documents and code. Verify organisational facts,
+document status and decision rights in the authoritative repository sources.
+
+- From the repository root in WSL, run `graphify update .` to build the local
+  index on first use and refresh it after Markdown or code changes.
+- Start repository questions with `graphify query "workstreams"` or another
+  relevant search term. Use `graphify section "Workstreams"` to
+  read a matching section. Consult the source directly when coverage is incomplete.
+- The local build indexes Markdown structure, cross-references and supported
+  code. Use the Graphify skill for semantic extraction from source materials.
