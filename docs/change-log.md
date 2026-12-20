@@ -23,6 +23,31 @@ working record for the user, not a substitute for git history.
 
 ### 2026-12-20
 
+- Files changed: `corpus/sources/vision-2040/` (added
+  `Building-the-Operating-System-for-Vision-2040-v0.2.pdf`,
+  `first-100-days-and-financial-baseline.md`, updated `index.md`);
+  `docs/conflict-register.md`; `docs/change-log.md`.
+- What changed: Second mining family. Wrote a source summary of
+  the First 100 Days action plan, the financial baseline, the
+  leadership development assignments and the intentional culture
+  frame. Added the Operating System management reference guide
+  (v0.2) PDF. Recorded CONFLICT-007 (nine versus eight
+  workstreams, a breaking change decided in chat on 2026-12-17
+  but not applied to repository documents) and CONFLICT-008
+  (study guide labelled both v0.2 and v1.1; identical file).
+  Verified the Regional Operating Structure memo directly from
+  the preserved PDF.
+- Why: Request. Second mining chunk after approach confirmation.
+  Duplicate handling: the 2023–2025 financial statements and the
+  2026 workbooks already exist in `corpus/sources/finance/`, so
+  only the analysis was recorded, not the files. The seven
+  Vision 2040 deck files uploaded in the Financial Analysis
+  conversation (PMO working deck, restructuring phase deck,
+  v0.1, v0.2, vNext) were noted and left unmined; they are
+  working decks, not approved sources.
+
+### 2026-12-20
+
 - Files changed: `corpus/sources/vision-2040/` (created: `index.md`,
   `management-retreat-2026-study-guides.md`, seven source PDFs);
   `corpus/sources/index.md`; `docs/conflict-register.md`;

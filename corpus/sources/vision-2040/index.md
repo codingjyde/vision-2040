@@ -19,6 +19,9 @@ Status: Draft
 | [Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf](Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf) | v0.1 | Submitted to the National Directors on 16 November 2026. Proposes six Regional Ministries, four Shared Services Groups and two National Functions. Approval status is verbal approval in principle only. See `docs/conflict-register.md`, CONFLICT-004. |
 | [From-Financial-Survival-to-Financial-Strength-v0.1.pdf](From-Financial-Survival-to-Financial-Strength-v0.1.pdf) | v0.1 | ChatGPT export, conversation `Vision 2040: The Execution Plan` (2026-12-16). Adopted for the 2027–2028 Corporate Transformation Programme under the Finance & Funding workstream. |
 | [IRBTC-2026-09-September-Report.pdf](IRBTC-2026-09-September-Report.pdf) | September 2026 | International RBTC Monthly Report Summary, September 2026. Baseline source for `corpus/programme/vision-2040/reports/rbtc/international-rbtc-monthly-register.md`. |
+| [Building-the-Operating-System-for-Vision-2040-v0.2.pdf](Building-the-Operating-System-for-Vision-2040-v0.2.pdf) | v0.2 | Management Reference Guide for the Operating System session, Rhema Nigeria Management Retreat 2026. ChatGPT export, conversations `Building the Operating System for Vision 2040` and `Training the Leaders Who Will Execute Vision 2040`. |
+| [management-retreat-2026-study-guides.md](management-retreat-2026-study-guides.md) | 1.0.0 | Source summary of the three study guides and presentations for the Management Retreat 2026. |
+| [first-100-days-and-financial-baseline.md](first-100-days-and-financial-baseline.md) | 1.0.0 | Source summary of the First 100 Days action plan, financial baseline and leadership development work. |
 
 ## Editorial Rule
 
