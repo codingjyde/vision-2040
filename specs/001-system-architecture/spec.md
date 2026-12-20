@@ -207,7 +207,7 @@ that approving it records the approval in the audit trail.
 ## Assumptions
 
 - The constitution in `.specify/memory/constitution.md` (v1.0.0) and ARCH-001–016 are approved and binding. This spec implements them; it does not re-decide them.
-- ARCH-017 to ARCH-030 remain undecided. Where this spec touches them (programme data schema, dashboards, search and retrieval detail, deployment, UX detail, knowledge capture), it flags the dependency rather than inventing the decision.
+- ARCH-017 to ARCH-030 remain undecided except ARCH-022, decided 2026-12-20: hybrid full-text plus vector retrieval, access-filtered before ranking (FR-034). Where this spec touches the remaining pending decisions (programme data schema, dashboards, deployment, UX detail, knowledge capture), it flags the dependency rather than inventing the decision.
 - The five personas from ARCH-011 are fixed for this feature.
 - ARCH-016 is amended by user decision on 2026-12-20 (see `docs/arch-016-amendment-byom.md`, now approved): NVIDIA NIM default, GPT 6 Luna fallback and permanent back-up, BYOM through the gateway under a whitelist gate. The original ARCH-016 single-model wording in `corpus/organisational-intelligence-platform-architecture/` is historical source material and is superseded on this point. Constitution Principle VI is amended to match.
 - Access classification values and approval-chain defaults are configurable, not fixed here; they are defined by governance configuration.
@@ -217,7 +217,7 @@ that approving it records the approval in the audit trail.
 ## Out of Scope
 
 - Programme management data schema and dashboards (ARCH-017, ARCH-018).
-- Detailed search and retrieval implementation, chunking, and embedding choice (ARCH-022).
+- Detailed chunking parameters and embedding provider selection (ARCH-022 decided as hybrid; FR-034).
 - Deployment and hosting selection (ARCH-025).
 - ChatUI screen design detail (ARCH-021), beyond the behaviour required in FR-012, FR-013, and FR-016.
 - ChatGPT export mining (separate workstream, tracked in `PLAN.md`).
