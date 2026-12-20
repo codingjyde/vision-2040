@@ -1,0 +1,74 @@
+# Change Log: ChatGPT Export Mining
+
+## Document Control
+
+| Field | Detail |
+|-------|--------|
+| Document | Change Log: ChatGPT Export Mining |
+| Version | 1.0.0 |
+| Status | Draft |
+| Owner | Repository steward |
+| Last Updated | 2026-12-20 |
+| Supersedes | None |
+
+## Purpose
+
+Working record of the mining session that imports the essence of the
+ChatGPT export at `C:\Users\jide\Downloads\JydeGPT` into this
+repository. One entry per change, newest first: date, files changed,
+what changed, and why (decision, request, or fix). This log is a
+working record for the user, not a substitute for git history.
+
+## Entries
+
+### 2026-12-20
+
+- Files changed: `corpus/sources/vision-2040/` (created: `index.md`,
+  `management-retreat-2026-study-guides.md`, seven source PDFs);
+  `corpus/sources/index.md`; `docs/conflict-register.md`;
+  `docs/change-log.md`.
+- What changed: First mining family. Copied seven deduplicated
+  Vision 2040 source PDFs into `corpus/sources/vision-2040/`,
+  verified by SHA-256 against the export originals. Wrote a source
+  summary of the three Management Retreat 2026 study guides. Recorded
+  six conflicts (CONFLICT-001 to CONFLICT-006). Reviewed the
+  `Vision 2040 Review Assistance` conversation as a duplicate: its
+  Leadership Guides already exist in
+  `corpus/guides/leadership-handbook/`. Reviewed the two retreat
+  theme conversations as programme logistics with no further
+  repository essence.
+- Why: Request. First mining chunk after approach confirmation.
+  Duplicate handling: the IRBTC September 2026 figures were already
+  in the monthly register, so only the PDF was added. The
+  `rhema-people-overview.pdf` and `rhema-aftergrad-overview.pdf`
+  attachments were left out: product overviews, not Vision 2040
+  programme documents. The StewardCentre sales material was left
+  out for the same reason.
+
+### 2026-12-20
+
+- Files changed: `docs/conflict-register.md`, `docs/change-log.md`
+  (created).
+- What changed: Created the conflict register and this change log
+  before any extraction, as specified in `HANDOVER.md`.
+- Why: Request. HANDOVER first actions, steps 3 and 4.
+
+### 2026-12-20
+
+- Files changed: None (inspection only).
+- What changed: Inspected the export. 55 shards, 5,446 conversations,
+  53,636 messages, 897 `.dat` attachments (578 mapped to filenames,
+  including 93 PDFs). The export schema has no project field, and the
+  only `project_enabled` conversations (20) concern a different
+  project (app and database work, April to July 2025). Vision 2040
+  conversations therefore have to be identified by content: 206
+  conversations mention "Vision 2040" at least three times or "Rhema"
+  at least five times.
+- Why: Request. HANDOVER first actions, step 2. Report made before
+  mining anything.
+
+## Revision History
+
+| Version | Summary |
+|---------|---------|
+| 1.0.0 | Initial draft. Created at the start of the ChatGPT export mining session. |

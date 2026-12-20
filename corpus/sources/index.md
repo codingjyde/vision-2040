@@ -10,7 +10,8 @@ Sources provide evidence for the repository. They should be referenced by other 
 
 ## Source Materials
 
-- [RHEMA Nigeria Vision 2040.pdf](RHEMA%20Nigeria%20Vision%202040.pdf)
+- [Vision 2040 source PDFs](vision-2040/index.md), including
+  [RHEMA-Nigeria-Vision-2040.pdf](vision-2040/RHEMA-Nigeria-Vision-2040.pdf)
 - [Vision 2040 Goals](vision-2040-goals.md)
 - [Workstreams Overview](workstreams-overview.md)
 - [Workstream KPI Framework Summary](workstream-kpi-framework-summary.md)

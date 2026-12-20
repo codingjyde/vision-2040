@@ -1,0 +1,52 @@
+# Conflict Register
+
+## Document Control
+
+| Field | Detail |
+|-------|--------|
+| Document | Conflict Register |
+| Version | 1.0.0 |
+| Status | Draft |
+| Owner | Repository steward |
+| Last Updated | 2026-12-20 |
+| Supersedes | None |
+
+## Purpose
+
+This register captures conflicts found while mining the ChatGPT export
+at `C:\Users\jide\Downloads\JydeGPT` into this repository. Conflicts are
+captured, not resolved during the import. Mining continues; the user
+reviews this register after the import is finished, and resolutions
+happen in a separate working session.
+
+A conflict is any pair of documents whose guidance disagrees: different
+definitions of the same term, contradictory governance or decision
+rights, competing frameworks, superseded material still presented as
+current, or a mined item that contradicts an existing document.
+
+## Rules
+
+1. Record every conflict found, with an ID (`CONFLICT-001`, ...).
+2. Do not stop mining to resolve a conflict.
+3. Do not edit either document to resolve it during the import.
+4. When a conflict is later resolved, update its status in this
+   register in the same change that fixes the documents, and log the
+   resolution in [change-log.md](change-log.md).
+
+## Register
+
+| ID | Documents involved | Description | Current winner and why | Status |
+|----|--------------------|-------------|------------------------|--------|
+| CONFLICT-001 | `corpus/sources/vision-2040-goals.md` (v1.0.0, Approved); `corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040.pdf` (deck, 18 December 2025, presented 2026-12-13 as the updated terms of reference) | The updated deck differs from the approved goals document: Goal 4 no longer explicitly states the 10% graduate requirement; Goal 6 omits the explicit reference to measurable improvement in every area of society; Goal 11 explicitly requires nationwide television and radio coverage; Goals 10 and 12 are framed as a combined ambition of one million young Nigerians formed on the Word before choosing a career; Goal 15 explicitly includes the FCT and emphasises permanent ownership over rented presence. The deck also introduces Rhema DNA (two pillars, eight marks) and twelve values, which have no authoritative definition in the repository. | The approved goals document governs until the user resolves the differences. The user has already decided to keep the original 10% church-planting requirement for Goal 4; the other differences are undecided. | Open |
+| CONFLICT-002 | `corpus/sources/workstreams-overview.md`; `corpus/programme/vision-2040/workstreams/index.md`; `corpus/sources/workstream-kpi-framework-summary.md` | Four workstream names differ between documents. The overview uses Organisation Design & Capability, Finance, Stewardship & Sustainability, Data, Insights & Reporting and Communications, Brand & Engagement. The programme index and the KPI framework summary use Organisation Structure, Finance & Funding, Data & Reporting and Media & Communications. | Unknown. The programme index and KPI summary agree with each other; the overview is the only source of the longer names. Resolution requires a decision on the single authoritative set of names. | Open |
+| CONFLICT-003 | `corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.3.pdf`; ChatGPT conversation `Vision 2040: The Execution Plan` (`6b213cd3-afb8-83ea-8db0-55dbb7bf7944`) | The preserved PDF is study guide v0.3. The conversation continued to v0.4 on 2026-12-16, adding the financial transformation chapter and the 2027–2028 priorities. The PDF is one version behind the latest draft. | The chat v0.4 content is the latest draft. No approved version exists. The PDF is preserved as evidence, not as the current text. | Open |
+| CONFLICT-004 | `corpus/sources/vision-2040/Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf`; `corpus/sources/vision-2040/management-retreat-2026-study-guides.md` | The memo's approval status was stated in chat on 2026-12-15 as not yet approved, then corrected the same evening to verbal approval in principle by the National Director. No written approval is recorded. The proposed structure (six Regional Ministries, four Shared Services Groups, two National Functions) must not be presented as approved. | Verbal approval in principle only, per the user's correction. The existing structure remains in effect until formal approval is recorded. | Open |
+| CONFLICT-005 | `corpus/programme/vision-2040/reports/rbtc/international-rbtc-monthly-register.md`; `corpus/sources/vision-2040/IRBTC-2026-09-September-Report.pdf`; unrecorded communication dated 5 December 2026 | The September 2026 IRBTC figures (11 operating campuses, 11,688 students, 3,852 graduates) are the agreed baseline. A communication dated 5 December 2026 reported 13 campuses and 11,900 students, which the study guide work left unverified. February 2026 figures (9 campuses, 11,036 students) were superseded as a baseline but retained for comparison. | September 2026 figures govern, per the user's decision in chat. The December figures must not be used until verified against a source. | Open |
+| CONFLICT-006 | `corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040.pdf`; two unpreserved deck exports in the ChatGPT export (471,151 bytes and 456,544 bytes, both dated 18 December 2025) | Three distinct versions of the Vision 2040 presentation deck exist in the export. The preserved file (1,386,917 bytes) was presented on 2026-12-13 as the updated terms of reference. The other two are earlier or alternative designs of the same presentation. | The preserved 1,386,917-byte file is treated as the latest version because the user presented it as the update. The approved goals document states it was based on presentation content, but does not say which version. | Open |
+
+## Revision History
+
+| Version | Summary |
+|---------|---------|
+| 1.0.0 | Initial draft. Created at the start of the ChatGPT export mining session. |
+| 1.0.1 | First six conflicts recorded from the first mining family (goals, execution plan, operating system, workstream review). |

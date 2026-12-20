@@ -1,0 +1,27 @@
+# Vision 2040 Sources
+
+Owner: Rhema Nigeria
+
+Purpose: Preserve the source PDFs for Vision 2040 programme work,
+mined from the ChatGPT export. These files are the originals. Other
+documents should reference them, not copy their content.
+
+Status: Draft
+
+## Files
+
+| File | Version | Provenance |
+|------|---------|------------|
+| [RHEMA-Nigeria-Vision-2040.pdf](RHEMA-Nigeria-Vision-2040.pdf) | Presentation deck, 18 December 2025 | ChatGPT export, conversation `Revise Vision 2040 Goals` (2026-12-13), presented as the updated Vision 2040 terms of reference. Two earlier deck designs of the same presentation were also in the export and are not preserved here. See `docs/conflict-register.md`, CONFLICT-001 and CONFLICT-006. |
+| [Reverse-Engineering-Vision-2040-Study-Guide-v0.2.pdf](Reverse-Engineering-Vision-2040-Study-Guide-v0.2.pdf) | v0.2 | ChatGPT export, conversation `Revise Vision 2040 Goals` (2026-12-13). Consolidated 29-chapter study guide for the Management Retreat 2026. |
+| [Vision-2040-The-Execution-Plan-v0.3.pdf](Vision-2040-The-Execution-Plan-v0.3.pdf) | v0.3 | ChatGPT export, conversation `Building the Operating System for Vision 2040` (2026-12-16). Chat content for this study guide reached v0.4 on 2026-12-16; the PDF is one version behind. See `docs/conflict-register.md`, CONFLICT-003. |
+| [Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf](Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf) | v0.1 (Version 1.0, June 2026) | ChatGPT export, conversation `Vision 2040 Review Assistance` (2026-07-02). Source for `corpus/sources/workstream-kpi-framework-summary.md`. |
+| [Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf](Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf) | v0.1 | Submitted to the National Directors on 16 November 2026. Proposes six Regional Ministries, four Shared Services Groups and two National Functions. Approval status is verbal approval in principle only. See `docs/conflict-register.md`, CONFLICT-004. |
+| [From-Financial-Survival-to-Financial-Strength-v0.1.pdf](From-Financial-Survival-to-Financial-Strength-v0.1.pdf) | v0.1 | ChatGPT export, conversation `Vision 2040: The Execution Plan` (2026-12-16). Adopted for the 2027–2028 Corporate Transformation Programme under the Finance & Funding workstream. |
+| [IRBTC-2026-09-September-Report.pdf](IRBTC-2026-09-September-Report.pdf) | September 2026 | International RBTC Monthly Report Summary, September 2026. Baseline source for `corpus/programme/vision-2040/reports/rbtc/international-rbtc-monthly-register.md`. |
+
+## Editorial Rule
+
+Where a PDF and an approved repository document disagree, the approved
+document governs until the conflict is resolved in
+`docs/conflict-register.md`. Do not silently rewrite either side.
