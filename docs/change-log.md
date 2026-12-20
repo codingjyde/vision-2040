@@ -24,6 +24,28 @@ working record for the user, not a substitute for git history.
 ### 2026-12-20
 
 - Files changed: `corpus/sources/vision-2040/` (added
+  `Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf`,
+  `grant-packages-and-financial-policy.md`, updated `index.md`);
+  `docs/change-log.md`.
+- What changed: Fourth mining family. Wrote a source summary of
+  the Church Planting Growth Fund grant package (24-month
+  Residency, urban and rural tracks; pitch declined 8 September
+  2026), the January 2026 financial health analysis and monthly
+  performance review policy, the December 2025 goal reviews
+  (proposed Rhema Family definition), and the Strategy Lead
+  justification.
+- Why: Request. Fourth mining chunk. The Knowledge Migration
+  conversation was reviewed and left unmined: it concerns the
+  repository's own P02/P03 knowledge extraction work, not Vision
+  2040 programme essence. The Leadership Commitment Concerns
+  conversation was recorded only at the level of a governance
+  fact (CTP/Expansion Team responsibility without authority over
+  other department heads); the message draft itself was not
+  copied into the repository.
+
+### 2026-12-20
+
+- Files changed: `corpus/sources/vision-2040/` (added
   `restructuring-and-regional-structure.md`, updated `index.md`);
   `docs/change-log.md`.
 - What changed: Third mining family. Wrote a source summary of

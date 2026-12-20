@@ -23,6 +23,8 @@ Status: Draft
 | [management-retreat-2026-study-guides.md](management-retreat-2026-study-guides.md) | 1.0.0 | Source summary of the three study guides and presentations for the Management Retreat 2026. |
 | [first-100-days-and-financial-baseline.md](first-100-days-and-financial-baseline.md) | 1.0.0 | Source summary of the First 100 Days action plan, financial baseline and leadership development work. |
 | [restructuring-and-regional-structure.md](restructuring-and-regional-structure.md) | 1.0.0 | Source summary of the April 2026 restructuring decks, the November 2026 Regional Operating Structure decision and the December 2026 departmental reports. |
+| [Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf](Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf) | v0.2 | Full proposal for the Church Planting & Missions Residency grant package for the Church Planting Growth Fund, June 2026. ChatGPT export, conversation `Vision 2040 Church Planting`. |
+| [grant-packages-and-financial-policy.md](grant-packages-and-financial-policy.md) | 1.0.0 | Source summary of the grant packages, the January 2026 financial health analysis, the December 2025 goal reviews and the Strategy Lead justification. |
 
 ## Editorial Rule
 
