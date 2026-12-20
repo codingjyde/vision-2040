@@ -23,6 +23,36 @@ working record for the user, not a substitute for git history.
 
 ### 2026-12-20
 
+- Files changed: `corpus/sources/vision-2040/study-guides/`
+  (created: `index.md`,
+  `Reverse-Engineering-Vision-2040-Study-Guide-v0.2.md`,
+  `Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.md`,
+  `Vision-2040-The-Execution-Plan-v0.4.md`); updated
+  `corpus/sources/vision-2040/index.md`; `docs/change-log.md`.
+- What changed: Imported the full study guide texts. The
+  Reverse-Engineering v0.2 and Training the Leaders v0.1 texts
+  were copied from export attachments found in the
+  `Create Branded Documents` conversation. The Execution Plan
+  v0.4 text was extracted from the assistant turn of
+  2026-12-16 08:42 in the `Vision 2040: The Execution Plan`
+  conversation; it is one version ahead of the preserved PDF.
+  Swept all 5,446 conversations again using user-message
+  signals and attachment names (75 candidates). The only
+  substantive new find was the study guide texts above; the
+  remaining candidates were already mined, StewardCentre
+  product work, or false positives. The `Case Study
+  Guidance`, `Prepare Alumni Presentation Content` and
+  `Review Retreat Materials` conversations were reviewed and
+  left unmined as presentation and case-study work.
+- Why: Request. Study guide texts first, then the
+  below-threshold sweep. Attachments were previously imported
+  conservatively: only Vision 2040 programme PDFs, deduplicated
+  by hash, latest version per document. Product decks, books,
+  images, media and files already in the repository were
+  excluded; working decks were noted as unmined.
+
+### 2026-12-20
+
 - Files changed: `corpus/sources/vision-2040/` (added
   `head-of-department-expansion.md`,
   `rhema-leadership-pipeline-collaboration.md`,
