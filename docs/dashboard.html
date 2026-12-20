@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ask Erwin — Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#EAF0F2;--panel:#FFFFFF;--panel2:#EAF0F2;--line:#DDD9D4;--ink:#1A1A1A;--mut:#5F6B76;--acc:#003DA5;--warm:#F1E6B2;--ok:#1E7A4D;--warn:#8C6D1F;--bad:#B42318}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+h1,h2{font-family:"Adobe Garamond Pro","EB Garamond",Garamond,Georgia,serif}
+header{padding:14px 24px;display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:24px;font-weight:600;margin:0}.gold{color:var(--acc)}
+.avatar{width:42px;height:42px;border-radius:50%;object-fit:cover;border:2px solid var(--acc)}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:20px;padding:4px 10px;color:var(--mut)}
+.tabs{display:flex;gap:28px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--panel)}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:12px 2px;font-size:15px;font-weight:400;color:#9AA4AD;cursor:pointer}
+.tab.active{font-weight:700;color:#1A1A1A;border-bottom-color:#1A1A1A}
+.wrap{padding:24px;max-width:1200px;margin:0 auto}
+h1.page{font-size:34px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.kpi b{font-size:32px;font-family:"Adobe Garamond Pro","EB Garamond",Garamond,Georgia,serif;display:block}
+.kpi span{color:var(--mut);font-size:13px}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:12px;margin-left:6px}
+.ok{background:#E3F2E9;color:var(--ok)}.warn{background:var(--warm);color:#5C4A00}.bad{background:#FDECEA;color:var(--bad)}
+.two{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left}
+.bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.meter{height:10px;background:var(--panel2);border-radius:5px;overflow:hidden}.meter i{display:block;height:100%;background:var(--ok)}
+.note{font-size:12px;color:var(--mut)}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
+</style></head><body>
+<header><img class="avatar" src="erwin.png" alt="Erwin"><h1><span class="gold">Ask</span> Erwin</h1><span class="pill" style="margin-left:auto">Signed in as Jide · PMO</span></header>
+<div class="tabs"><button class="tab active">Dashboard</button><button class="tab">Conversations</button><button class="tab">Tasks</button></div>
+<div class="wrap">
+<h1 class="page">Good morning, Jide.</h1>
+<p class="sub">Vision 2040 at a glance · 2026–2027 restructuring phase · Friday 20 December 2026</p>
+<div class="grid">
+<div class="card kpi"><b>879</b><span>Level 1 certificates, 2026 cohort</span><span class="badge warn">Draft report</span></div>
+<div class="card kpi"><b>601</b><span>Level 2 diplomas, 2026 cohort</span><span class="badge warn">Draft report</span></div>
+<div class="card kpi"><b>4</b><span>Tasks waiting on you</span><span class="badge ok">1 approval</span></div>
+<div class="card kpi"><b>9</b><span>Workstreams · 0 with a named owner</span><span class="badge bad">Blocking</span></div>
+</div>
+<div class="two">
+<div class="card">
+<h2 style="margin-top:0">Workstreams</h2>
+<table>
+<tr><th>Workstream</th><th>Owner</th><th>Guides</th><th>Progress</th></tr>
+<tr><td>Governance &amp; Leadership</td><td>To be assigned</td><td>LG01 Draft</td><td>Guide only</td></tr>
+<tr><td>Organisation Structure</td><td>To be assigned</td><td>LG02 Draft</td><td>Guide only</td></tr>
+<tr><td>Campus Expansion</td><td>To be assigned</td><td>LG03 Draft</td><td>Guide only</td></tr>
+<tr><td>Training &amp; Leadership</td><td>To be assigned</td><td>LG04 Draft</td><td>Guide only</td></tr>
+<tr><td>AfterGrad, Missions &amp; Alumni</td><td>To be assigned</td><td>LG05 Draft</td><td>Guide only</td></tr>
+<tr><td>Finance &amp; Funding</td><td>To be assigned</td><td>LG06 Draft</td><td>Guide only</td></tr>
+<tr><td>Data &amp; Reporting</td><td>To be assigned</td><td>LG07 Draft</td><td>Guide only</td></tr>
+<tr><td>Media &amp; Communications</td><td>To be assigned</td><td>LG08 Draft</td><td>Guide only</td></tr>
+<tr><td>Publications &amp; Translation</td><td>To be assigned</td><td>LG09 Draft</td><td>Guide only</td></tr>
+</table>
+<p class="note">The nine Leadership Guides carry almost all the substance. Programme plans, risks and decisions are still stubs.</p>
+</div>
+<div>
+<div class="card" style="margin-bottom:16px">
+<h2 style="margin-top:0">Model status</h2>
+<p><b>Default:</b> NVIDIA NIM (free tier)</p>
+<div class="meter"><i style="width:18%"></i></div>
+<p class="note">7 of 40 requests/min used · Queued: 0 · Fallback ready: GPT-6 Luna via OpenRouter</p>
+<p><span class="badge ok">Healthy</span></p>
+</div>
+<div class="card" style="margin-bottom:16px">
+<h2 style="margin-top:0">Needs your decision</h2>
+<p><b>ARCH-022</b> Search &amp; retrieval architecture</p>
+<p><b>ARCH-025</b> Deployment &amp; hosting strategy</p>
+<p><b>ARCH-021</b> UX &amp; interaction design</p>
+<p class="note">ARCH-017–030 pending. The ChatUI cannot be built until 022 and 025 are decided.</p>
+</div>
+<div class="card">
+<h2 style="margin-top:0">Recent activity</h2>
+<p><b>ChatGPT mining</b> — export received, not yet mined</p>
+<p><b>Corpus restructure</b> — 20 folders moved into corpus/ (uncommitted)</p>
+<p><b>Spec Kit</b> — constitution v1.0.1, first feature spec drafted</p>
+<p class="note">Static mockup. Figures from the 2026 cohort report and the repository as surveyed; the rest is illustrative.</p>
+</div>
+</div>
+</div>
+<div class="card" style="margin-top:16px">
+<h2 style="margin-top:0">15 Year Goals</h2>
+<p class="sub" style="margin-bottom:12px">Targets as stated. No current values are recorded in the repository yet, so progress is shown as "No baseline" rather than estimated.</p>
+<table>
+<tr><th>#</th><th>Goal</th><th>Target</th><th>Status</th></tr>
+<tr><td>1</td><td>10% of Nigeria's population in the Rhema Family</td><td>10% of population</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>2</td><td>Establish campuses across Nigeria</td><td>40 campuses · 4 in Lagos · 1 in every state and FCT</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>3</td><td>Train leaders across every sphere of society</td><td>100,000 leaders</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>4</td><td>Graduates pioneer life-giving churches, mostly in unreached areas</td><td>10,000 churches · 10 of Nigeria's largest pastored by graduates</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>5</td><td>Graduates become cross-cultural missionaries in least-reached areas</td><td>10% of graduates · Nigeria removed from unreached people groups list</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>6</td><td>Influential societal leaders, including governors, senators and House members</td><td>10% of graduates</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>7</td><td>Supportive leadership roles enabling spiritual and societal leaders</td><td>70% of graduates</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>8</td><td>Faith Library Publications books printed and distributed in Nigeria</td><td>10 million copies</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>9</td><td>Brother Hagin and Pastor Hagin books translated into Hausa, then other languages</td><td>50 books in Hausa</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>10</td><td>Rhema in tertiary institutions through Kainos</td><td>500,000 students on RBTC materials</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>11</td><td>Rhema Nigeria TV and radio programmes airing</td><td>Timeless Hagin programming plus current and local activities</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>12</td><td>Rhema Kids and Youth Academies with churches and secondary schools</td><td>500,000 children and youth trained</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>13</td><td>Relational Alumni Association</td><td>Supportive, healthy structure promoting care, communication, connection and accountability</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>14</td><td>Ministerial Association (RMAI) for ordination and licensing</td><td>Strong, healthy association linked with CAN and PFN</td><td><span class="badge warn">No baseline</span></td></tr>
+<tr><td>15</td><td>Real estate properties in all states</td><td>Build and/or acquire in all states</td><td><span class="badge warn">No baseline</span></td></tr>
+</table>
+<p class="note">Source: corpus/sources/vision-2040-goals.md (v1.0.0, Approved). Goals 6, 11, 13 and 14 are qualitative as written; they need a measurable definition before progress can be tracked.</p>
+</div>
+</div>
+</body></html>

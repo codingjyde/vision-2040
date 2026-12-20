@@ -1,0 +1,223 @@
+# Feature Specification: System Architecture and Repository Service
+
+**Feature Branch**: `001-system-architecture`
+
+**Created**: 2026-12-20
+
+**Status**: Draft
+
+**Input**: User description: "System architecture and repository service for Ask Erwin: single Node.js monorepo with logical modules (web, repository-service, retrieval, agents, worker, common) selected by MODE, Git as authoritative document store, PostgreSQL operational state, controlled repository service enforcing per-document access, frontmatter parsing on commit, approval workflows, and audit trail. Implements ARCH-001 to ARCH-009 and ARCH-012. Do not decide ARCH-017 to ARCH-030; flag dependencies instead."
+
+## User Scenarios & Testing
+
+### User Story 1 - Ask a question and get a cited answer (Priority: P1)
+
+A team member asks Ask Erwin a question about Vision 2040. Erwin answers from documents the user is permitted to see, states whether each source is approved, draft, or superseded, and cites the exact document, status, and version.
+
+**Why this priority**: This is the core value of the platform. Without it, no other feature matters.
+
+**Independent Test**: With a small set of approved and draft documents, a user asks three questions; every answer cites only documents in their access class and labels drafts as drafts.
+
+**Acceptance Scenarios**:
+
+1. **Given** a user signed in with a workstream role, **When** they ask a question covered by an approved document, **Then** the answer cites that document with its status and version.
+2. **Given** the only matching document is a draft, **When** the user asks, **Then** the answer labels it as a draft and does not present it as approved guidance.
+3. **Given** a matching document exists outside the user's access class, **When** the user asks, **Then** it is not used and the answer does not reveal its existence beyond an access note.
+
+---
+
+### User Story 2 - Submit a change through approval (Priority: P1)
+
+A team member asks Erwin to create or change a document. Erwin prepares a draft, the change is reviewed by the required approver, and only then does it become authoritative. Every step is recorded.
+
+**Why this priority**: The platform must accept new data without corrupting the single source of truth. This is the write path.
+
+**Independent Test**: Submit a new decision record; verify it is not authoritative until approval, and that the audit trail shows author, approver, and timestamps.
+
+**Acceptance Scenarios**:
+
+1. **Given** a user without write permission for a document type, **When** they request a change, **Then** the request is refused with the reason and no draft is created.
+2. **Given** a permitted user submits a draft, **When** the required approver has not yet approved, **Then** the document is not visible as authoritative.
+3. **Given** all required approvals are recorded, **When** the workflow completes, **Then** the document becomes authoritative and the full history is auditable.
+
+---
+
+### User Story 3 - Metadata stays trustworthy (Priority: P2)
+
+Every document carries machine-readable metadata that the platform can filter and display. When a document is committed, its metadata is validated and indexed, so answers can distinguish approved guidance from drafts and scaffolds.
+
+**Why this priority**: Without trustworthy metadata, citation and access filtering fail silently.
+
+**Independent Test**: Commit a document with missing or invalid metadata; verify it is rejected or flagged, and that a valid document is immediately filterable by status and workstream.
+
+**Acceptance Scenarios**:
+
+1. **Given** a document missing required metadata, **When** it is submitted, **Then** validation fails with the specific missing fields.
+2. **Given** a valid document, **When** it is committed, **Then** it is searchable and filterable by status, workstream, and owner.
+
+---
+
+### User Story 4 - Operate locally with one command (Priority: P3)
+
+A developer runs the whole platform locally with a single start command, and can run individual parts separately when a part needs isolation or independent scaling.
+
+**Why this priority**: Developer productivity, but not required for the first user-visible value.
+
+**Independent Test**: Start the platform locally with one command and ask a question; then start only the chat-facing part and confirm it responds without the background worker.
+
+**Acceptance Scenarios**:
+
+1. **Given** a fresh checkout, **When** the developer runs the documented start command, **Then** the platform serves questions without additional manual steps.
+2. **Given** a developer selects a single-part mode, **When** they start it, **Then** only that part runs.
+
+---
+
+### User Story 5 - Organise conversations into groups (Priority: P2)
+
+A user groups conversations by topic in a Conversation Group, and opens any
+conversation from the Conversations tab. Groups are organisational only;
+they carry no scope or access rules.
+
+**Why this priority**: Without grouping, a long-lived conversation history
+becomes unusable. Projects (scoped knowledge bases) are a separate feature.
+
+**Independent Test**: Create a Conversation Group, move two conversations
+into it, and confirm both open correctly and that grouping does not change
+which documents Erwin may use.
+
+**Acceptance Scenarios**:
+
+1. **Given** a Conversation Group exists, **When** the user opens the
+   Conversations tab, **Then** the group's conversations are listed under
+   the group, collapsible, with the active conversation highlighted.
+2. **Given** a conversation is placed in a group, **When** the user asks a
+   request in it, **Then** the answer uses the same access filtering as an
+   ungrouped conversation.
+
+---
+
+### User Story 6 - Work through a Tasks queue (Priority: P2)
+
+A user opens the Tasks tab to see all pending work waiting on them:
+approvals, follow-ups, reviews, and assignments. Selecting a task shows
+its detail on the right, including the conversation that created it when
+there is one, with a collapse control for that conversation.
+
+**Why this priority**: Drafts awaiting approval and other follow-ups are
+lost if they only appear inside a conversation. One queue makes pending
+work visible.
+
+**Independent Test**: Create a draft decision; confirm it appears in Tasks
+with its originating conversation, status, approver, and document, and
+that approving it records the approval in the audit trail.
+
+**Acceptance Scenarios**:
+
+1. **Given** a draft awaiting the user's approval, **When** the user opens
+   the Tasks tab, **Then** the draft appears in the left panel and its
+   detail appears on the right.
+2. **Given** a task created from a conversation, **When** the user opens
+   the task, **Then** the originating conversation is shown above the task
+   detail, in the same chat format as the Conversations page, and can be
+   collapsed with a small button in the top-right corner.
+3. **Given** a task with no originating conversation, **When** the user
+   opens it, **Then** the conversation section is omitted, not shown empty.
+
+---
+
+### Edge Cases
+
+- A document's metadata changes status from Draft to Approved: answers must reflect the new status without stale caching.
+- A user asks about a topic with no documents: Erwin must say so rather than inventing guidance.
+- An approver is unavailable: the draft remains pending, visible as such, and does not expire silently.
+- The hosted model is unavailable: users see an honest unavailable message; no local fallback is attempted.
+- The NVIDIA default exceeds 40 requests/minute or returns a 429, timeout, or throttling response: the gateway queues the request with a wait message or falls back to GPT 6 Luna via OpenRouter, and records which model answered.
+- A user requests a BYOM model that is not on the whitelist: an admin approval task is created and the request is not served by that model.
+- Two users submit conflicting changes to the same document: the second submission must be flagged for review, not silently overwritten.
+- A document is deleted or superseded: prior answers referencing it must be traceable to the superseded version.
+
+## Requirements
+
+### Functional Requirements
+
+- **FR-001**: The system MUST treat Git as the authoritative store for durable document content and a database as the store for metadata, operational state, identity, conversation history, and audit records.
+- **FR-002**: Synchronisation MUST flow from Git to the database. The database MUST NOT hold document content that can diverge from Git.
+- **FR-003**: Durable outputs generated from operational state (reports, handovers, lessons learned) MUST be committed back to Git as documents.
+- **FR-004**: All access to the repository by users and agents MUST pass through a controlled repository service. Direct repository access by agents is prohibited.
+- **FR-005**: The repository service MUST check permissions before any repository operation, including reads.
+- **FR-006**: Access control MUST be per-document, with distinct read, write, and approve permissions. Access rules MUST be stored in machine-readable configuration.
+- **FR-007**: Identity MUST be established by Google sign-in, with a separate mapping from email to organisational roles and workstream memberships.
+- **FR-008**: Agents MUST inherit exactly the permissions of the user who invoked them. No privilege reduction or escalation is permitted.
+- **FR-009**: Every repository operation MUST produce an audit record showing actor, action, authority, and whether it was user- or agent-initiated.
+- **FR-010**: Every significant document MUST carry metadata in the document itself: owner, purpose, status, version, classification, workstream, related documents, approval status, review cycle, and provenance.
+- **FR-011**: On commit, the repository service MUST parse and validate document metadata and update the searchable index.
+- **FR-012**: Answers MUST cite the document, its status, and its version for every factual claim.
+- **FR-013**: Answers MUST label drafts and superseded material as such and MUST NOT present scaffolds as facts.
+- **FR-014**: Changes MUST pass through configurable approval chains stored in Git. A change MUST be committed as authoritative only after all required approvals are recorded.
+- **FR-015**: Approval state MUST be persisted independently of any agent-framework lease or session.
+- **FR-016**: The platform MUST expose a single conversational interface with five personas (Knowledge, Programme, Strategy, Governance, Executive Assistant), automatic intent detection, and mid-conversation switching.
+- **FR-017**: All agent tasks MUST use hosted models only. Local inference is prohibited. The server default is a whitelisted NVIDIA NIM model via build.nvidia.com; GPT 6 Luna via OpenRouter is the fallback and permanent back-up. The gateway MUST be able to switch the default to the fallback without a code change, and every Response MUST identify which model answered.
+- **FR-018**: The system MUST run as a single codebase with logical modules that can be started together or individually. Physical splitting into separate services requires a documented scaling or fault-isolation need.
+- **FR-019**: The repository MUST remain private.
+- **FR-020**: Conversation memory MUST be scoped per user. Conversations MUST last indefinitely with no automatic expiry. User preferences are retained indefinitely and workstream context until the workstream ends. Users MUST be able to view, export, and delete their own memory.
+- **FR-021**: The interface MUST have three top-level tabs: Dashboard, Conversations, and Tasks. Selecting a tab MUST switch the whole page, not only a panel. Dashboard is a tab item, not a separate landing page.
+- **FR-022**: Conversations MUST be groupable into Conversation Groups for organisation only. Groups MUST carry no scope, pinned documents, instructions, or access rules.
+- **FR-023**: The Tasks page MUST show a task list on the left and the selected task's detail on the right. Tasks MUST include approvals, follow-ups, reviews, and assignments.
+- **FR-024**: When a task was created from a conversation, the task detail MUST show that conversation, formatted as on the Conversations page, above the task detail, with a collapse control in the top-right corner of the conversation card.
+- **FR-025**: The user-facing terms MUST be Request (user input), Response (Erwin reply), Conversation (collection of Requests and Responses on one page), and Task (pending work waiting on a person). Personas MUST NOT be presented as user-selectable modes; a persona name MAY appear as a label on a Response.
+- **FR-026**: The Web UI MUST use the brand palette in `docs/brand.md`: primary `#003DA5`, cool neutral `#D9E1E2`, neutral `#C5BCB7`, warm neutral `#F1E6B2`, with Adobe Garamond Pro for the wordmark and headings and Inter for interface text.
+- **FR-027**: The dashboard MUST show a 15 Year Goals tracker with all 15 goals, numbered as in `corpus/sources/vision-2040-goals.md` (v1.0.0, Approved), which is the single source of truth for goal wording and numbering. Where no current value is recorded, the tracker MUST show "No baseline" and MUST NOT display estimated progress. Goals that are qualitative as written (6, 11, 13, 14) MUST be flagged as needing a measurable definition before progress is tracked.
+- **FR-028**: Users MAY bring their own model (BYOM) through the repository service gateway, which assembles the prompt, applies access filtering, runs post-hoc checks, and records the model used in the audit trail. BYOM keys MUST be stored server-side in a vault, encrypted at rest, never returned to the client and never logged. A BYOM model is usable only if it is on the versioned model whitelist in Git; a non-whitelisted model MUST create an approval task for an admin, and a benchmark alone MUST NOT add a model. Whitelist tiers: **Trusted** (answer, draft, create tasks), **Unverified** (answer only, with a visible model badge), **Blocked** (refused; user offered the default model). The gateway MUST enforce a server-side 40 requests/minute limit for the NVIDIA account: requests that would exceed it MUST be queued with a wait message, not sent to receive an HTTP 429. On a 429, timeout, or throttling response, the gateway MUST fall back to GPT 6 Luna via OpenRouter and record which model answered. NVIDIA free-tier use is acceptable only while use remains non-commercial and within the cap; if volume grows or use becomes commercial, NVIDIA models MUST move to a paid or self-hosted endpoint.
+- **FR-029**: The application header MUST show only the Ask Erwin wordmark and the signed-in user, right-aligned. The header MUST NOT show the default model or the knowledge-base name. Model detail belongs in the Model status card, not the header.
+- **FR-030**: A Conversation MUST be visible by default only to its creator. The creator MAY grant read-only or read-write access to any Ask Erwin user, and MAY revoke access. Read-write means only the ability to add Requests (and receive Responses) to the conversation; it MUST NOT allow renaming, moving, deleting the conversation, or changing access grants. Sharing a conversation MUST NOT change per-document access: documents remain filtered by Access Class, and agents acting on a shared Request inherit the invoker's permissions (FR-006, FR-008).
+- **FR-031**: When a Request or Response in a Conversation triggers a request for approval, the person approving the resulting Task MUST be able to view the originating conversation. The approver's opinion MUST be recorded on the Task detail / approval record only; approvers MUST NOT post opinions into the conversation itself. The conversation remains the user's record, and the approval decision stays auditable (FR-009, FR-014, FR-024).
+- **FR-032**: A Project is a scoped knowledge base for answering, not for filing: it carries pinned documents, a default persona, and custom instructions. A Conversation inside a Project MUST use the Project's pinned documents, default persona, and instructions when constructing the Prompt. Pinned documents MUST still be filtered by the asker's Access Class (FR-006); a pinned document the asker cannot see MUST NOT be used or revealed. If a pinned document is superseded, Answers MUST reflect the superseding version (FR-013).
+- **FR-033**: A Conversation MUST belong to at most one Project and at most one Conversation Group. Project membership determines answering context; Conversation Group membership is organisation only and MUST NOT change retrieval, access, persona, or instructions (FR-022). Moving a conversation between Projects MUST change its answering context from that point; moving it between Groups MUST change nothing but filing.
+
+### Key Entities
+
+- **Document**: A versioned piece of organisational knowledge in Git, with metadata, status, owner, and access classification.
+- **User**: A person identified by Google sign-in, mapped to roles and workstream memberships.
+- **Approval Chain**: A configurable, versioned sequence of approvers for a document type or change category.
+- **Audit Record**: An immutable log entry for a repository operation, including actor, authority, and initiation type.
+- **Conversation**: A collection of Requests and Responses on one page, in order, belonging to one user and optionally one project. Conversations last indefinitely. Visible by default only to the creator; the creator may grant read-only or read-write (add Requests only) access to other Ask Erwin users (FR-030).
+- **Request**: A message typed by a user into Ask Erwin; may be a question, a command, a statement, or a draft request.
+- **Response**: A reply from Ask Erwin to a request; may be an answer, clarification, refusal, or draft-for-approval card.
+- **Prompt**: The full input constructed from a Request (retrieved, access-filtered context, project instructions, persona), sent to the model. Never shown to the user as-is.
+- **Conversation Group**: An organisational collection of Conversations. Carries no scope, pinned documents, instructions, or access rules.
+- **Task**: Pending work waiting on a named person, shown in the Tasks queue.
+- **Project**: A scoped knowledge base with pinned documents, a default persona, and custom instructions. Conversations inside a Project follow the same sharing model as other conversations (FR-030); approvers of Tasks arising from them follow FR-031.
+- **Operational Record**: Programme state (deliverables, milestones, tasks, dependencies, risks, KPIs, approvals) held in the database.
+
+## Success Criteria
+
+- **SC-001**: In a test set of 20 questions, 100% of answers cite at least one document with status and version, and 0% cite documents outside the asker's access class.
+- **SC-002**: In the same test set, 100% of draft-only answers are labelled as drafts.
+- **SC-003**: A submitted change never becomes authoritative before all required approvals; 100% of approval decisions are present in the audit trail.
+- **SC-004**: A document with missing required metadata is rejected on submission in 100% of test cases.
+- **SC-005**: A new developer can start the full platform locally with one documented command and ask a question within 15 minutes of checkout.
+- **SC-006**: The platform serves at least 20 concurrent team users without answers failing due to resource limits.
+- **SC-007**: Switching between the Conversations and Tasks tabs changes the whole page, and every task created from a conversation shows its originating conversation above the task detail.
+- **SC-008**: No user-facing control allows selecting a persona; persona names appear only as labels on Responses.
+- **SC-009**: The dashboard 15 Year Goals tracker lists all 15 approved goals by number, and no goal shows a progress value unless a recorded baseline exists.
+- **SC-010**: Every Response identifies the model that answered; switching the default to the GPT 6 Luna fallback requires no code change, and a non-whitelisted BYOM request creates an admin approval task instead of being served.
+- **SC-011**: A conversation not granted to a user is not visible to them, and a shared read-write user can add Requests but cannot delete the conversation or change access grants; an approver sees the originating conversation but their comments appear only on the Task.
+- **SC-012**: The Dashboard, Conversations, and Tasks tabs each switch the whole page; a conversation in a Project answers from that Project's pinned documents and instructions, and moving it to a different Conversation Group changes neither its answers nor its access.
+
+## Assumptions
+
+- The constitution in `.specify/memory/constitution.md` (v1.0.0) and ARCH-001–016 are approved and binding. This spec implements them; it does not re-decide them.
+- ARCH-017 to ARCH-030 remain undecided. Where this spec touches them (programme data schema, dashboards, search and retrieval detail, deployment, UX detail, knowledge capture), it flags the dependency rather than inventing the decision.
+- The five personas from ARCH-011 are fixed for this feature.
+- ARCH-016 is amended by user decision on 2026-12-20 (see `docs/arch-016-amendment-byom.md`, now approved): NVIDIA NIM default, GPT 6 Luna fallback and permanent back-up, BYOM through the gateway under a whitelist gate. The original ARCH-016 single-model wording in `corpus/organisational-intelligence-platform-architecture/` is historical source material and is superseded on this point. Constitution Principle VI is amended to match.
+- Access classification values and approval-chain defaults are configurable, not fixed here; they are defined by governance configuration.
+- Projects are scoped knowledge bases (pinned documents, default persona, custom instructions). Chat visibility is decided: conversations are private to the creator by default, with creator-granted read-only or read-write (add Requests only) access to any Ask Erwin user, and approver visibility for approval Tasks (FR-030, FR-031). Workstream membership does not by itself grant access to a project's chats.
+- The mockup at `docs/mockup.html` is the visual reference for FR-021 to FR-026 and `docs/brand.md` is the authoritative palette and typography source. The mockup is illustrative; its content is not live data.
+
+## Out of Scope
+
+- Programme management data schema and dashboards (ARCH-017, ARCH-018).
+- Detailed search and retrieval implementation, chunking, and embedding choice (ARCH-022).
+- Deployment and hosting selection (ARCH-025).
+- ChatUI screen design detail (ARCH-021), beyond the behaviour required in FR-012, FR-013, and FR-016.
+- ChatGPT export mining (separate workstream, tracked in `PLAN.md`).
