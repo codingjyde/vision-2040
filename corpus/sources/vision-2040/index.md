@@ -30,6 +30,7 @@ Status: Draft
 | [IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf](IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf) | June 2026 | International RBTC expansion guidelines, attached in the `Financial Analysis` conversation (2026-12-17). Governing framework for expansion; geographical accountability without exclusive territorial rights. |
 | [Cleaning-Up-How-We-Collect-Fees-v0.1.pdf](Cleaning-Up-How-We-Collect-Fees-v0.1.pdf) | v0.1 | Fee collection reform deck, attached in the `Financial Transformation Plan` conversation (2026-12-08). Implemented in part with Paystack and n8n by September 2026. |
 | [Accounting-Best-Practices-v0.1.pdf](Accounting-Best-Practices-v0.1.pdf) | v0.1 | Accounting best practices document, attached in the `Financial Transformation Plan` conversation (2026-12-08). |
+| [Management-Financial-Health-Review-v0.1.pdf](Management-Financial-Health-Review-v0.1.pdf) | v0.1 | Management financial health review, attached in the `Financial Transformation Plan` conversation (2026-12-08). |
 
 ## Requested but not present in the export
 
@@ -47,9 +48,8 @@ again:
   v0.3.pdf` (4,726,891 bytes, conversation `Proposal Content
   for RHEMA`, 2026-04-17).
 
-A fourth file from the same family is present but was not
-requested: `Management Financial Health Review v0.1.pdf`
-(4,647,832 bytes).
+The adjacent `Management Financial Health Review v0.1.pdf`
+(4,647,832 bytes) was imported separately on request.
 | [head-of-department-expansion.md](head-of-department-expansion.md) | 1.0.0 | Source summary of the January 2026 Head of Department, Expansion job description. Superseded by Decision 0001 (Leadership Guides). |
 | [rhema-leadership-pipeline-collaboration.md](rhema-leadership-pipeline-collaboration.md) | 1.0.0 | Record of the RHEMA Leadership Pipeline correspondence with RHEMA Europe, Middle East and Africa, January and April 2026. |
 | [campus-conference-records.md](campus-conference-records.md) | 1.0.0 | Reference data: 59 campus records, 2019 to 2026, with Rhema Conference Friday dates and verification status. |

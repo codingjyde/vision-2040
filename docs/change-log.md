@@ -24,6 +24,15 @@ working record for the user, not a substitute for git history.
 ### 2026-12-20
 
 - Files changed: `corpus/sources/vision-2040/` (added
+  `Management-Financial-Health-Review-v0.1.pdf`, updated
+  `index.md`); `docs/change-log.md`.
+- What changed: Imported `Management Financial Health Review
+  v0.1.pdf` from the ChatGPT export.
+- Why: Request.
+
+### 2026-12-20
+
+- Files changed: `corpus/sources/vision-2040/` (added
   `IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf`,
   `Cleaning-Up-How-We-Collect-Fees-v0.1.pdf`,
   `Accounting-Best-Practices-v0.1.pdf`, updated `index.md`);
