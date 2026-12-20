@@ -24,6 +24,30 @@ working record for the user, not a substitute for git history.
 ### 2026-12-20
 
 - Files changed: `corpus/sources/vision-2040/` (added
+  `financial-transformation-evidence.md`, updated `index.md`);
+  `docs/change-log.md`.
+- What changed: Fifth mining family. Wrote a source summary of
+  the December 2026 financial transformation evidence gathered
+  for the Board Finance sub-committee, and the Northern Nigeria
+  strategy draft (Goal 5 and Goal 9).
+- Why: Request. Fifth mining chunk. Reviewed and deferred the
+  remaining low-signal candidates: Volunteer Directorate
+  Proposal, Church Growth Systems, Reducing Wage Bill Functions,
+  Increase Fees Sustainably, Vision 2040 Job Description,
+  RHEMA Nigeria Leadership Pipeline, EOS Framework for Rhema,
+  Leadership Pipeline Course Pilot, Campus data summary,
+  Scriptures for Vision 2040, 2026 Department Goals, Item 4
+  review and Profit Centre Accounting Deck. These are
+  operational explorations, role drafts or event-date lookups
+  rather than Vision 2040 programme documents; the underlying
+  conversations remain in the export for a future pass if the
+  user wants them. The 206-hit content scan was the scope
+  boundary; conversations with fewer than three Vision 2040
+  mentions and no Vision 2040 title were not mined.
+
+### 2026-12-20
+
+- Files changed: `corpus/sources/vision-2040/` (added
   `Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf`,
   `grant-packages-and-financial-policy.md`, updated `index.md`);
   `docs/change-log.md`.
