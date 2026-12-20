@@ -23,6 +23,24 @@ working record for the user, not a substitute for git history.
 
 ### 2026-12-20
 
+- Files changed: `corpus/sources/vision-2040/` (added
+  `IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf`,
+  `Cleaning-Up-How-We-Collect-Fees-v0.1.pdf`,
+  `Accounting-Best-Practices-v0.1.pdf`, updated `index.md`);
+  `docs/change-log.md`.
+- What changed: Imported three further Vision 2040 source PDFs
+  requested by the user. Three other requested files (Ignite
+  Life 2025 Big Book, Ministry Systems Residency vision
+  document 0.1, Expansion Programme Leadership Training and
+  Mentorship v0.3) are referenced in conversation attachments
+  but their binaries were not included in the ChatGPT export;
+  recorded as unavailable in the sources index. The adjacent
+  `Management Financial Health Review v0.1.pdf` is present in
+  the export but was not requested and was not imported.
+- Why: Request. Attachment import pass.
+
+### 2026-12-20
+
 - Files changed: `corpus/sources/vision-2040/study-guides/`
   (created: `index.md`,
   `Reverse-Engineering-Vision-2040-Study-Guide-v0.2.md`,
