@@ -22,6 +22,7 @@ Status: Draft
 | [Building-the-Operating-System-for-Vision-2040-v0.2.pdf](Building-the-Operating-System-for-Vision-2040-v0.2.pdf) | v0.2 | Management Reference Guide for the Operating System session, Rhema Nigeria Management Retreat 2026. ChatGPT export, conversations `Building the Operating System for Vision 2040` and `Training the Leaders Who Will Execute Vision 2040`. |
 | [management-retreat-2026-study-guides.md](management-retreat-2026-study-guides.md) | 1.0.0 | Source summary of the three study guides and presentations for the Management Retreat 2026. |
 | [first-100-days-and-financial-baseline.md](first-100-days-and-financial-baseline.md) | 1.0.0 | Source summary of the First 100 Days action plan, financial baseline and leadership development work. |
+| [restructuring-and-regional-structure.md](restructuring-and-regional-structure.md) | 1.0.0 | Source summary of the April 2026 restructuring decks, the November 2026 Regional Operating Structure decision and the December 2026 departmental reports. |
 
 ## Editorial Rule
 

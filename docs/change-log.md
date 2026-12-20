@@ -24,6 +24,23 @@ working record for the user, not a substitute for git history.
 ### 2026-12-20
 
 - Files changed: `corpus/sources/vision-2040/` (added
+  `restructuring-and-regional-structure.md`, updated `index.md`);
+  `docs/change-log.md`.
+- What changed: Third mining family. Wrote a source summary of
+  the April 2026 restructuring decks (pioneer model, real estate
+  proposal, West Africa scope, PMO, checklists not SOPs), the
+  November 2026 Regional Operating Structure decision (Option A,
+  twelve direct reports, instructor development split), and the
+  December 2026 departmental reports (Rhema App v1, Gwa and Warji
+  missions fields, Bayelsa operational, PFN Lagos not).
+- Why: Request. Third mining chunk. No new conflicts recorded;
+  the pioneer model and West Africa scope are open questions,
+  recorded in the source summary rather than as conflicts, since
+  no repository document contradicts them yet.
+
+### 2026-12-20
+
+- Files changed: `corpus/sources/vision-2040/` (added
   `Building-the-Operating-System-for-Vision-2040-v0.2.pdf`,
   `first-100-days-and-financial-baseline.md`, updated `index.md`);
   `docs/conflict-register.md`; `docs/change-log.md`.
