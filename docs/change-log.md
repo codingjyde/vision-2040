@@ -23,6 +23,20 @@ working record for the user, not a substitute for git history.
 
 ### 2026-12-20
 
+- Files changed: `docs/change-log.md` only (plus a Graphify
+  refresh of `graphify-out/`, which is gitignored).
+- What changed: Final mining pass closed. Ran `graphify update .`
+  after the five chunks; the graph grew from 1,295 to 1,708 nodes
+  and the new `corpus/sources/vision-2040/` documents are indexed.
+  The conflict register stands at eight open conflicts
+  (CONFLICT-001 to CONFLICT-008) for the user's review. Mining is
+  complete for the 206-conversation content scan; deferred
+  candidates are listed in the 2026-12-20 entry above.
+- Why: Request. Graphify refresh after substantial changes, per
+  `AGENTS.md`.
+
+### 2026-12-20
+
 - Files changed: `corpus/sources/vision-2040/` (added
   `financial-transformation-evidence.md`, updated `index.md`);
   `docs/change-log.md`.
