@@ -23,6 +23,29 @@ working record for the user, not a substitute for git history.
 
 ### 2026-12-20
 
+- Files changed: `corpus/sources/vision-2040/` (added
+  `head-of-department-expansion.md`,
+  `rhema-leadership-pipeline-collaboration.md`,
+  `campus-conference-records.md`, updated `index.md`);
+  `docs/change-log.md`.
+- What changed: Deferred candidates pass, per user instruction.
+  Added a source summary of the January 2026 Head of Department,
+  Expansion job description (marked superseded by Decision
+  0001). Added a record of the RHEMA Leadership Pipeline
+  correspondence with Amelia and the Worldwide Task Force:
+  outgoing request (9 January 2026), reply substance from the
+  assistant's summary of the email thread, and the April 2026
+  proposal submission. Added reference data preserving the
+  59-row campus table with conference Friday dates and their
+  verification status.
+- Why: Request. The original `.eml` files were not preserved in
+  the ChatGPT export, so the correspondence is recorded from
+  the assistant's summary and the drafts, not the raw emails.
+  Contact details from the outgoing draft were omitted. The
+  campus table counts were reconciled by hand (59 rows).
+
+### 2026-12-20
+
 - Files changed: `docs/change-log.md` only (plus a Graphify
   refresh of `graphify-out/`, which is gitignored).
 - What changed: Final mining pass closed. Ran `graphify update .`
