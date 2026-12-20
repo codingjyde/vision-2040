@@ -1,99 +1,113 @@
-# Handover: start a fresh session on this repository
+# Handover: mine the ChatGPT export
 
-Paste the prompt below into a new session in `\\wsl.localhost\Ubuntu\home\jide\code\vision_2040`
-(or point it at this file). It is self-contained: it states what is done,
-what is decided, and what is still open, so the new session does not have
-to re-derive them.
+This session has one job: mine the ChatGPT export at
+`C:\Users\jide\Downloads\JydeGPT` (project: Rhema Nigeria Vision 2040)
+and put the essence of it into this repository. Nothing else. Other
+work continues in a separate session; do not take on Ask Erwin spec,
+mockup, or architecture work from this session.
+
+Paste the prompt below into a new session in
+`\\wsl.localhost\Ubuntu\home\jide\code\vision_2040`.
 
 ---
 
 ## Prompt
 
-You are continuing work on the Rhema Nigeria Vision 2040 repository.
-Read `AGENTS.md` first and obey it: British English, single source of
-truth, no invented organisational facts, stop and ask before breaking
-changes, and lead with problems before positives when the user shares a
-plan. Graphify is mandatory: run `graphify query "<term>"` from the repo
-root in WSL before broad searches, and refresh the graph after
-substantial changes. Git on this WSL-mounted path needs
-`git -c safe.directory='*'`.
+You are mining a ChatGPT export into the Rhema Nigeria Vision 2040
+repository. Read `AGENTS.md` first and obey its writing style and
+versioning rules. Do not attach PDFs to the chat model: this provider
+rejects `file` parts. Put PDFs in the workspace and read them with the
+PDF viewer / Read tool instead. Git on this WSL-mounted path needs
+`git -c safe.directory='*'` (and `core.longpaths=true` for deep paths).
+Graphify is mandatory: run `graphify query "<term>"` from the repo root
+in WSL before broad searches, and refresh the graph after substantial
+changes.
 
-### Where things stand (2026-12-20)
+### Your only task
 
-- The repository was restructured: the former top-level folders now live
-  under `corpus/`. The MkDocs site is `docs/` (mockups and platform
-  design material), not `corpus/docs/`.
-- Ask Erwin (organisational intelligence platform) is in spec stage:
-  `specs/001-system-architecture/spec.md` (Draft), constitution
-  `.specify/memory/constitution.md` v1.1.0, glossary `docs/glossary.md`.
-  Mockups: `docs/dashboard.html`, `docs/login.html`, `docs/mockup.html`.
-  Serve them with `python3 -I -m http.server 8080` from `docs/` in WSL
-  and open `http://127.0.0.1:8080/dashboard.html`. Do NOT attach PDFs to
-  the chat model: this provider rejects `file` parts. Put PDFs in the
-  workspace and read them with the PDF viewer / Read tool instead.
+Mine `C:\Users\jide\Downloads\JydeGPT`, essence only. Vision 2040 files
+were developed in conversations with ChatGPT under the project name
+"Rhema Nigeria Vision 2040". Extract the essence — thoughts, ideas,
+files, decisions, open questions — and put it into this repository in
+the right place, following the repository's structure (content lives
+under `corpus/`; the MkDocs site is `docs/`).
 
-### Decisions already made (do not re-open without user direction)
+Rules for the mining:
 
-1. Conversations last indefinitely; no automatic expiry (FR-020).
-2. Terms: Request, Response, Conversation, Conversation Group, Task,
-   Project, Prompt. A Conversation belongs to at most one Project and
-   at most one Conversation Group (FR-032, FR-033). Groups are filing
-   only; Projects change answering context (pinned documents, default
-   persona, custom instructions), still Access-Class filtered.
-3. Conversation sharing: private to creator by default; creator grants
-   read-only or read-write (add Requests only) to any Ask Erwin user;
-   sharing never changes document access (FR-030). Approvers of a Task
-   arising from a conversation may view it, but their opinions go on
-   the Task / approval record only, never in the conversation (FR-031).
-4. Models (ARCH-016 amended 2026-12-20): NVIDIA NIM via build.nvidia.com
-   is the server default; GPT 6 Luna via OpenRouter is fallback and
-   permanent back-up, switchable without a code change; every Response
-   identifies its model. BYOM only through the repository-service
-   gateway, vaulted keys, versioned whitelist (Trusted / Unverified /
-   Blocked), admin approval task for non-whitelisted models, 40 RPM
-   server-side queue instead of 429s (FR-017, FR-028; see
-   `docs/arch-016-amendment-byom.md`). Local inference prohibited.
-5. `corpus/sources/vision-2040-goals.md` is v1.0.0, Approved, single
-   source of truth for the 15 goals. The dashboard goal tracker shows
-   "No baseline" everywhere: no current values exist in the repo, and
-   goals 6, 11, 13, 14 are qualitative as written (FR-027).
-6. Interface: three top-level tabs — Dashboard, Conversations, Tasks;
-   selecting a tab switches the whole page. Header shows only the
-   wordmark and the signed-in user, right-aligned (FR-021, FR-029).
+- Essence only. Do not copy raw chat dumps, project metadata, or
+  private conversation scaffolding into the repo. Summarise decisions,
+  ideas, and documents; cite the conversation as provenance where it
+  helps.
+- Do not invent organisational facts. If the export and the repo
+  disagree, record the disagreement (see conflict register below)
+  rather than picking a winner.
+- Respect the single source of truth. `corpus/sources/vision-2040-goals.md`
+  (v1.0.0, Approved) is authoritative for the 15 goals and their
+  numbering; other documents reference it, not redefine it. Do not
+  create a second goals list.
+- Where a mined item duplicates existing repo content, do not add a
+  duplicate: note it in the change log and move on.
+- Use British English. New documents start at version 1.0.0, status
+  Draft unless the user approves otherwise. Do not release documents
+  automatically.
 
-### Open items
+### First actions
 
-- ARCH-022 (search and retrieval), ARCH-025 (deployment and hosting),
-  ARCH-021 (UX detail) are undecided and block building the ChatUI.
-  Flag dependencies; do not invent the decisions.
-- Stage 3: mine the ChatGPT export at `C:\Users\jide\Downloads\JydeGPT`
-  (Rhema Nigeria Vision 2040 project) essence-only into the repo.
-  Tracked in `PLAN.md`; not started.
-- Baselines for the 15 goals do not exist; measurable definitions for
-  goals 6, 11, 13, 14 are needed before progress can be tracked.
-- ARCH-017 to ARCH-030 generally remain pending except ARCH-016 above.
+1. Confirm you have read this file and `AGENTS.md`, and state the
+   current git status.
+2. Inspect the export: file types, sizes, conversation counts, and
+   which conversations belong to the Rhema Nigeria Vision 2040
+   project. Report what you find before mining anything.
+3. Create the conflict register at `docs/conflict-register.md` and the
+   change log at `docs/change-log.md` (see below).
+4. Ask the user to confirm the mining approach before extracting.
 
-### Working rules for this session
+### Conflict register
 
-- Prompt the user at points where a commit seems in order; do not
-  commit silently, and do not push unless asked.
-- Before modifying a document, check for conflicts with other documents
-  and with the single source of truth. If there is a conflict, stop,
-  explain, and wait.
-- Verify graph findings against the source files before acting on them.
-- When finished, run the AGENTS.md final review: does this strengthen
-  the repository, is it consistent, have I introduced duplication, does
-  another document also need updating?
+Create `docs/conflict-register.md` on your first pass. Conflicts are
+captured, not resolved: keep mining, record the conflict, and the user
+will review the register after the import is finished.
 
-First action: confirm you have read this file and `AGENTS.md`, state the
-current git status, and ask what to work on next.
+- Scan as you go for pairs of documents whose guidance conflicts:
+  different definitions of the same term, contradictory governance or
+  decision rights, competing frameworks, superseded material still
+  presented as current, or a mined item that contradicts an existing
+  document.
+- For each conflict, record: an ID (`CONFLICT-001`, ...), the file
+  paths of every document involved, a one-paragraph description of the
+  conflict, which document currently wins and why (if known), and a
+  status of `Open` or `Resolved`.
+- Do not stop mining to resolve a conflict, and do not edit either
+  document to resolve it during the import. Capture it and continue.
+  Resolutions happen after the import, in a separate working session
+  on the register.
+- When a conflict is later resolved, update its status in the register
+  in the same change that fixes the documents, and log the resolution
+  in the change log.
+
+### Change log
+
+Create `docs/change-log.md` and maintain it for the life of the
+session. Append one entry per change, newest first: date, files
+changed, what changed, and why (decision, request, or fix). This log
+is a working record for the user, not a substitute for git history.
+
+### Working rules
+
+- You decide if and when to commit. Prefer committing coherent,
+  reviewable chunks (one conversation family or one document family
+  per commit) and report each commit you make. Do not push unless
+  the user asks.
+- Do not take on work outside the mining task. If you find something
+  that belongs to another workstream, note it in the change log and
+  leave it.
 
 ---
 
 ## Notes for the human
 
-- Keep this file current at each handover; it is a snapshot, not a log.
-- It lives at the repo root and is committed, so a fresh session in a
-  clean checkout can find it immediately.
-- The prompt deliberately does not restate `AGENTS.md`; it points at it.
-  If `AGENTS.md` changes, update only the pointer, not the copy.
+- This file is scoped to the mining session only. Other work continues
+  in the current session; keep the two apart.
+- The mining session should report its conflict register to you after
+  the import, so conflicts can be reviewed then — not during.
+- Keep this file current only if the mining task itself changes.
