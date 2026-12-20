@@ -1,22 +1,33 @@
 # Vision 2040 Goals
 
+Document: Vision 2040 Goals
+
+Version: 1.0.0
+
+Status: Approved
+
 Owner: Rhema Nigeria
 
-Status: Extracted source summary
-
-Version: 0.1.0
+Last Updated: 2026-12-20
 
 ## Purpose
 
-This document summarises the stated Vision 2040 goals for use across the organisational knowledge repository.
+This document states the approved Vision 2040 goals for use across the organisational knowledge repository.
 
-It should be treated as a working source summary until verified against the approved Vision 2040 presentation and any final leadership-approved documents.
+It is the single source of truth for goal wording and goal numbering. Other documents should reference this file rather than redefining the goals.
 
 ## Source Note
 
-This summary is based on the Vision 2040 presentation content already provided to the project.
+This document is based on the Vision 2040 presentation content provided to the project. It was approved by the owner on 2026-12-20.
 
 If any official goal wording changes, update this file first. Other documents should reference this file rather than redefining the goals.
+
+## Revision History
+
+| Version | Summary |
+|----------|---------|
+| 0.1.0 | Extracted source summary from Vision 2040 presentation content |
+| 1.0.0 | Approved as the single source of truth for Vision 2040 goals |
 
 ## Goals
 

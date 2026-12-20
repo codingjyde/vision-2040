@@ -19,7 +19,7 @@ It is designed to preserve institutional knowledge, reduce duplication, improve 
 
 ## Vision 2040 Leadership Handbook
 
-The first major body of work in this repository is the [Vision 2040 Leadership Handbook](guides/leadership-handbook/index.md).
+The first major body of work in this repository is the [Vision 2040 Leadership Handbook](corpus/guides/leadership-handbook/index.md).
 
 It contains draft leadership guides for the nine Vision 2040 workstream leads.
 
@@ -27,22 +27,22 @@ These guides are not ordinary job descriptions. They are designed to support rec
 
 ## Repository Structure
 
-- [principles/](principles/index.md) contains enduring organisational principles and decision filters.
-- [sources/](sources/index.md) contains foundational source material and extracted facts.
-- [programme/](programme/index.md) contains programme execution material, including Vision 2040 workstreams, plans, reports, risks, and meeting papers.
-- [capabilities/](capabilities/index.md) contains the enduring organisational capabilities being designed and validated.
-- [governance/](governance/index.md) contains authority, accountability, oversight, and decision rights.
-- [policies/](policies/index.md) contains approved rules and required standards.
-- [playbooks/](playbooks/index.md) contains scenario-based execution guidance.
-- [procedures/](procedures/index.md) contains repeatable step-by-step operating instructions.
-- [guides/](guides/index.md) contains explanatory, developmental, and onboarding material.
-- [templates/](templates/index.md) contains reusable blank document structures.
-- [references/](references/index.md) contains external, historical, or supporting reference material.
-- [glossary/](glossary/index.md) contains authoritative terms and definitions.
-- [decisions/](decisions/index.md) contains decision records and rationale.
-- [knowledge/](knowledge/index.md) contains institutional learning, notes, FAQs, and lessons.
-- [registers/](registers/index.md) contains indexes used to track documents, decisions, policies, sources, and risks.
-- [archive/](archive/index.md) contains superseded and historical material.
+- [principles/](corpus/principles/index.md) contains enduring organisational principles and decision filters.
+- [sources/](corpus/sources/index.md) contains foundational source material and extracted facts.
+- [programme/](corpus/programme/index.md) contains programme execution material, including Vision 2040 workstreams, plans, reports, risks, and meeting papers.
+- [capabilities/](corpus/capabilities/index.md) contains the enduring organisational capabilities being designed and validated.
+- [governance/](corpus/governance/index.md) contains authority, accountability, oversight, and decision rights.
+- [policies/](corpus/policies/index.md) contains approved rules and required standards.
+- [playbooks/](corpus/playbooks/index.md) contains scenario-based execution guidance.
+- [procedures/](corpus/procedures/index.md) contains repeatable step-by-step operating instructions.
+- [guides/](corpus/guides/index.md) contains explanatory, developmental, and onboarding material.
+- [templates/](corpus/templates/index.md) contains reusable blank document structures.
+- [references/](corpus/references/index.md) contains external, historical, or supporting reference material.
+- [glossary/](corpus/glossary/index.md) contains authoritative terms and definitions.
+- [decisions/](corpus/decisions/index.md) contains decision records and rationale.
+- [knowledge/](corpus/knowledge/index.md) contains institutional learning, notes, FAQs, and lessons.
+- [registers/](corpus/registers/index.md) contains indexes used to track documents, decisions, policies, sources, and risks.
+- [archive/](corpus/archive/index.md) contains superseded and historical material.
 
 ## Validation
 

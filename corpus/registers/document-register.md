@@ -8,5 +8,5 @@ Status: Initial scaffold
 
 | Document | Type | Owner | Status | Version | Location |
 | --- | --- | --- | --- | --- | --- |
-| ORG.md | Framework | Rhema Nigeria | Initial scaffold | n/a | [ORG.md](../ORG.md) |
+| ORG.md | Framework | Rhema Nigeria | Initial scaffold | n/a | [ORG.md](../../ORG.md) |
 
