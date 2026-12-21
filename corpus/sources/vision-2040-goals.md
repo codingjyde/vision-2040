@@ -2,7 +2,7 @@
 
 Document: Vision 2040 Goals
 
-Version: 1.0.0
+Version: 1.1.0
 
 Status: Approved
 
@@ -28,6 +28,7 @@ If any official goal wording changes, update this file first. Other documents sh
 |----------|---------|
 | 0.1.0 | Extracted source summary from Vision 2040 presentation content |
 | 1.0.0 | Approved as the single source of truth for Vision 2040 goals |
+| 1.1.0 | Adopted additions from the updated Vision 2040 presentation (18 December 2025): nationwide scope for Goal 11, FCT and permanent ownership for Goal 15, combined one-million framing for Goals 10 and 12. Goal 4 retained the 10% graduate requirement and Goal 6 retained measurable improvement. CONFLICT-001 resolved. |
 
 ## Goals
 
@@ -51,15 +52,15 @@ If any official goal wording changes, update this file first. Other documents sh
 
 10. Rhema will be present in tertiary institutions through Kainos, cooperating with campus fellowships to train 500,000 students using RBTC materials across Nigeria.
 
-11. Rhema Nigeria TV and radio programmes will air both timeless Brother Hagin and Pastor Hagin programming, as well as excerpts from current and local Rhema Nigeria activities.
+11. Rhema Nigeria TV and radio programmes will air nationwide, carrying both timeless Brother Hagin and Pastor Hagin programming, as well as excerpts from current and local Rhema Nigeria activities.
 
-12. Rhema Kids and Youth Academies will cooperate with churches and secondary schools throughout Nigeria to train 500,000 children and youth in leadership using age-appropriate RBTC courses.
+12. Rhema Kids and Youth Academies will cooperate with churches and secondary schools throughout Nigeria to train 500,000 children and youth in leadership using age-appropriate RBTC courses. Together with Goal 10, this is one combined ambition: one million young Nigerians formed on the Word before they choose a career. Goals 10 and 12 remain separate targets.
 
 13. Provide a strong relational Alumni Association with a supportive, healthy structure that promotes care, communication, connection and accountability.
 
 14. Maintain a strong and healthy Ministerial Association for ordination and licensing of ministers, linking with major governing bodies in Nigeria such as CAN and PFN.
 
-15. Build and/or acquire real estate properties in all states across the country.
+15. Build and/or acquire real estate properties in all 36 states and the Federal Capital Territory (FCT), for permanent ownership rather than rented presence.
 
 ## Editorial Rule
 
