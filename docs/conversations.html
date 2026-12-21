@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ask Erwin — Conversations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#EAF0F2;--panel:#FFFFFF;--panel2:#EAF0F2;--line:#DDD9D4;--ink:#1A1A1A;--mut:#5F6B76;--acc:#003DA5;--warm:#F1E6B2;--ok:#1E7A4D;--warn:#8C6D1F;--bad:#B42318}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column}
+header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;background:var(--panel)}
+header h1,h2,h3{font-family:"Adobe Garamond Pro","EB Garamond",Garamond,Georgia,serif}
+header h1{font-size:24px;font-weight:600;margin:0}.gold{color:var(--acc)}
+.avatar{width:42px;height:42px;border-radius:50%;object-fit:cover;border:2px solid var(--acc)}
+.msgrow{display:flex;gap:10px;align-items:flex-start}.msgrow .avatar{width:36px;height:36px;flex:none;margin-top:10px}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:20px;padding:4px 10px;color:var(--mut)}
+main{flex:1;display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;gap:28px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:12px 2px;font-size:15px;font-weight:400;color:#9AA4AD;cursor:pointer;text-decoration:none}
+.tab.active{font-weight:700;color:#1A1A1A;border-bottom-color:#1A1A1A}
+.layout{display:grid;grid-template-columns:240px 1fr 300px;min-height:0;flex:1}
+nav{border-right:1px solid var(--line);padding:14px;overflow-y:auto;background:var(--panel)}
+nav h3,aside h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:16px 0 8px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+nav button.active{background:var(--panel2)}
+.group{margin:4px 0 8px}.group-head{display:flex;justify-content:space-between;align-items:center;width:100%;background:none;border:0;padding:6px 10px;font-size:13px;font-weight:700;color:var(--mut);cursor:pointer;text-align:left}
+.group-head span{font-weight:400;color:var(--mut)}
+.group button.conv{padding-left:26px;font-size:13px;color:var(--ink)}
+.group button.conv.active{background:var(--panel2)}
+.chat{overflow:auto;padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.msg{max-width:760px}.msg.me{align-self:flex-end;background:var(--panel2);padding:12px 14px;border-radius:14px 14px 4px 14px}
+.msg.erwin{align-self:flex-start;background:var(--panel);border:1px solid var(--line);padding:12px 14px;border-radius:14px 14px 14px 4px}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:12px;margin-left:6px}
+.ok{background:#E3F2E9;color:var(--ok)}.warn{background:var(--warm);color:#5C4A00}.bad{background:#FDECEA;color:var(--bad)}
+cite{display:block;margin-top:8px;font-size:12px;color:var(--mut);font-style:normal}
+cite a{color:var(--acc)}
+aside{border-left:1px solid var(--line);padding:14px;overflow:auto;background:var(--panel)}
+.card{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;background:var(--panel)}
+.card b{display:block;margin-bottom:6px}.card p{margin:4px 0;color:var(--mut);font-size:13px}
+footer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:10px;background:var(--panel)}
+input{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:12px;font-size:16px;min-height:44px}
+button.send{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:0 18px;font-weight:700;cursor:pointer;min-height:44px}
+.note{font-size:12px;color:var(--mut)}
+.back-btn{display:none;background:none;border:0;font-size:15px;font-weight:700;color:var(--acc);padding:8px 0;cursor:pointer;text-align:left}
+@media(max-width:900px){
+  header{padding:12px 16px;gap:10px}header h1{font-size:20px;white-space:nowrap}.signin-prefix{display:none}.pill{padding:4px 8px;white-space:nowrap}
+  .tabs{padding:0 16px;gap:24px}
+  .layout{grid-template-columns:1fr}
+  body.listing nav{display:block}body.listing .chat,body.listing aside,body.listing footer{display:none}
+  body:not(.listing) nav{display:none}
+  aside{display:none}
+  .back-btn{display:block}
+  .chat{padding:16px}
+  footer{position:sticky;bottom:0;z-index:2}
+}
+</style></head><body class="listing">
+<header><img class="avatar" src="erwin.png" alt="Erwin"><h1><span class="gold">Ask</span> Erwin</h1><span class="pill" style="margin-left:auto"><span class="signin-prefix">Signed in as </span>Jide · PMO</span></header>
+<div class="tabs"><a class="tab" href="dashboard.html">Dashboard</a><a class="tab active" href="conversations.html">Conversations</a><a class="tab" href="tasks.html">Tasks</a></div>
+<main>
+<div class="layout">
+<nav><h3>Conversation Groups</h3>
+<div class="group"><button class="group-head">Vision 2040 Restructuring <span>▾</span></button>
+<button class="conv active" onclick="openChat(this)">What did the 2026 cohort show?</button>
+<button class="conv" onclick="openChat(this)">Why do we build before we scale?</button>
+<button class="conv" onclick="openChat(this)">Workstream KPI framework v0.1</button></div>
+<div class="group"><button class="group-head">Campus Expansion <span>▾</span></button>
+<button class="conv" onclick="openChat(this)">Draft a decision: campus expansion</button>
+<button class="conv" onclick="openChat(this)">Campus maturity criteria</button></div>
+<div class="group"><button class="group-head">Residency Initiative <span>▾</span></button>
+<button class="conv" onclick="openChat(this)">Church planting &amp; missions residency</button>
+<button class="conv" onclick="openChat(this)">Residency curriculum tracks</button></div>
+<h3>Ungrouped</h3><button onclick="openChat(this)">What is the decision rights model?</button>
+</nav>
+<section class="chat" id="chat">
+<button class="back-btn" onclick="showList()">‹ Conversations</button>
+<div class="msg me">What did the 2026 graduation cohort show, and what should we do next?</div>
+<div class="msgrow"><img class="avatar" src="erwin.png" alt="Erwin"><div class="msg erwin"><b>Knowledge</b>
+<p>The 2026 cohort report records <b>879 Level 1 certificates</b> and <b>601 Level 2 diplomas</b>. That is evidence of throughput, not yet evidence of leadership formation — the report itself flags interpretation limits, so I am not treating these as outcome measures.</p>
+<p><b>Suggested next action:</b> pair the cohort figures with the AfterGrad / alumni follow-up data before drawing conclusions about retention. I can draft that follow-up request if you want.</p>
+<span class="badge ok">Approved source</span><span class="badge warn">Draft interpretation</span>
+<cite>Sources: <a href="#">corpus/programme/vision-2040/reports/2026-graduation-cohort.md</a> (Draft, v1.0.0) · Figures require verification against the official register.</cite></div></div>
+<div class="msgrow"><img class="avatar" src="erwin.png" alt="Erwin"><div class="msg erwin"><b>Draft ready for approval</b>
+<p>A draft decision record was created on a branch — it has <b>not</b> been committed. It needs PMO approval before it becomes authoritative.</p>
+<span class="badge warn">Proposed — awaiting approval</span>
+<cite>corpus/decisions/2026-12-20-campus-expansion-follow-up.md · Approver: Vision 2040 PMO</cite></div></div>
+<details style="margin-top:6px"><summary style="font-weight:700;cursor:pointer">Context used</summary>
+<div class="card"><b>2026 Graduation Cohort</b><p>Draft · corpus/programme/vision-2040/reports/</p></div>
+<div class="card"><b>Vision 2040 Goals</b><p>Approved v1.0.0 · corpus/sources/</p></div>
+<div class="card"><b>LG05 AfterGrad, Missions &amp; Alumni</b><p>Draft guide · corpus/guides/leadership-handbook/</p></div>
+<div class="card"><b>Access</b><p>3 documents you can read. 1 document is outside your access class and was excluded.</p></div>
+<p class="note">Static mockup. Answers, citations and approvals are illustrative, not live data.</p></details>
+</section>
+<aside><h3>Context used</h3>
+<div class="card"><b>2026 Graduation Cohort</b><p>Draft · corpus/programme/vision-2040/reports/</p></div>
+<div class="card"><b>Vision 2040 Goals</b><p>Approved v1.0.0 · corpus/sources/</p></div>
+<div class="card"><b>LG05 AfterGrad, Missions &amp; Alumni</b><p>Draft guide · corpus/guides/leadership-handbook/</p></div>
+<h3>Access</h3><div class="card"><b>3 documents</b><p>You can read these. 1 document is outside your access class and was excluded.</p></div>
+<h3>Note</h3><p class="note">Static mockup. Answers, citations and approvals are illustrative, not live data.</p></aside>
+</div>
+</main>
+<footer><input id="q" placeholder="Ask Erwin anything about Vision 2040…" autocomplete="off"><button class="send" onclick="ask()">Ask</button></footer>
+<script>
+function openChat(el){document.querySelectorAll('nav .conv').forEach(b=>b.classList.toggle('active',b===el));document.body.classList.remove('listing');document.getElementById('chat').scrollTop=0;}
+function showList(){document.body.classList.add('listing');}
+function ask(){const q=document.getElementById('q');const t=q.value.trim();if(!t)return;const c=document.getElementById('chat');const m=document.createElement('div');m.className='msg me';m.textContent=t;c.appendChild(m);const r=document.createElement('div');r.className='msg erwin';r.innerHTML='<b>Knowledge</b><p>Mockup response: in the real system I would retrieve from the corpus, filter by your access class, cite document, status and version, and flag anything that is still a draft.</p><span class="badge warn">Mock</span>';c.appendChild(r);q.value='';c.scrollTop=c.scrollHeight;}
+document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter')ask();});
+</script>
+</body></html>
