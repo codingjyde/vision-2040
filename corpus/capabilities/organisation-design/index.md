@@ -6,5 +6,9 @@ Purpose: Hold durable knowledge for structure, reporting lines, roles, competenc
 
 Status: Initial scaffold
 
+Maturity: Designed
+
+Validation: [Validation Record](validation-record.md) - maturity Designed. No pilot has run and no validator has signed off.
+
 Originating workstream: [Organisation Structure](../../programme/vision-2040/workstreams/organisation-structure/index.md)
 

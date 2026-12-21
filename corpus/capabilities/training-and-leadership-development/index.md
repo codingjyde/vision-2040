@@ -6,5 +6,9 @@ Purpose: Hold durable knowledge for training ecosystem design, curriculum archit
 
 Status: Initial scaffold
 
+Maturity: Designed
+
+Validation: [Validation Record](validation-record.md) - maturity Designed. No pilot has run and no validator has signed off.
+
 Originating workstream: [Training & Leadership Development](../../programme/vision-2040/workstreams/training-leadership-development/index.md)
 

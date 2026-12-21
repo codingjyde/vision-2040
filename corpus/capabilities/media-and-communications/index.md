@@ -6,5 +6,9 @@ Purpose: Hold durable knowledge for communications strategy, brand architecture,
 
 Status: Initial scaffold
 
+Maturity: Designed
+
+Validation: [Validation Record](validation-record.md) - maturity Designed. No pilot has run and no validator has signed off.
+
 Originating workstream: [Media & Communications](../../programme/vision-2040/workstreams/media-communications/index.md)
 
