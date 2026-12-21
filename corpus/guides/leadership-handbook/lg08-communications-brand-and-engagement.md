@@ -1,8 +1,7 @@
 ---
 id: LG8
-title: Communications, Brand & Engagement
-official_workstream_name: Media & Communications
-working_name: Communications, Brand & Engagement
+title: Communications, Branding & Engagement
+official_workstream_name: Communications, Branding & Engagement
 workstream: WS08
 version: 0.2.0
 status: Draft
@@ -11,15 +10,15 @@ period: 2026-2027 Restructuring Phase
 review_cycle: Quarterly
 ---
 
-# Leadership Guide 08: Communications, Brand & Engagement
+# Leadership Guide 08: Communications, Branding & Engagement
 
 ## Document Control
 
 Document: Leadership Guide 08
 
-Official Workstream Name: Media & Communications
+Official Workstream Name: Communications, Branding & Engagement
 
-Working Name: Communications, Brand & Engagement
+Working Name: Communications, Branding & Engagement
 
 Version: 0.2.0
 
@@ -41,9 +40,9 @@ Primary Source Documents:
 
 ## Purpose of this Guide
 
-This guide defines the expectations for the leader appointed to Workstream 08, Media & Communications.
+This guide defines the expectations for the leader appointed to Workstream 08, Communications, Branding & Engagement.
 
-The working name, Communications, Brand & Engagement, is used because the role is broader than media production. It must build understanding, trust, alignment and participation around Vision 2040.
+The working name, Communications, Branding & Engagement, is used because the role is broader than media production. It must build understanding, trust, alignment and participation around Vision 2040.
 
 This guide supports recruitment, appointment, onboarding, coaching, performance review, succession planning and knowledge transfer.
 
@@ -311,9 +310,9 @@ Vision 2040 Executive Leadership.
 
 - All Workstream Leads
 - Vision 2040 PMO
-- Publications & Translation
-- Data & Reporting
-- Finance & Funding
+- Publications, Translation & Knowledge Resources
+- Data, Insights & Reporting
+- Finance, Stewardship & Sustainability
 - AfterGrad, Missions & Alumni
 - Training & Leadership Development
 - Campus Expansion Model
@@ -334,10 +333,10 @@ The Workstream Lead advises leadership on message clarity, stakeholder timing, p
 
 ### Key Dependencies
 
-- Data & Reporting must provide accurate progress evidence.
-- Finance & Funding must provide credible funding and stewardship information.
+- Data, Insights & Reporting must provide accurate progress evidence.
+- Finance, Stewardship & Sustainability must provide credible funding and stewardship information.
 - AfterGrad, Missions & Alumni must provide graduate and ministry impact stories.
-- Publications & Translation must support consistent language, editing and resource development.
+- Publications, Translation & Knowledge Resources must support consistent language, editing and resource development.
 - Governance & Leadership must define approval protocols for major communications.
 
 ## Decision Authority
@@ -466,7 +465,7 @@ Make the vision plain enough for people to repeat and practical enough for them 
 
 - Review communication calendar.
 - Review engagement metrics.
-- Gather proof points from Data & Reporting.
+- Gather proof points from Data, Insights & Reporting.
 - Review internal communication needs.
 - Update leadership on message risks and audience feedback.
 
@@ -507,7 +506,7 @@ It also supports funding confidence, campus expansion, church planting, missions
 - The workstream will support both internal and external communication.
 - The workstream will coordinate with existing media, branding and marketing structures rather than replace them without approval.
 - Leadership will provide timely decisions and approvals for major messages.
-- Data & Reporting will provide evidence for progress updates.
+- Data, Insights & Reporting will provide evidence for progress updates.
 
 ### Open Questions
 

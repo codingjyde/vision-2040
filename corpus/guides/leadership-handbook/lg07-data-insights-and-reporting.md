@@ -1,8 +1,7 @@
 ---
 id: LG7
 title: Data, Insights & Reporting
-official_workstream_name: Data & Reporting
-working_name: Data, Insights & Reporting
+official_workstream_name: Data, Insights & Reporting
 workstream: WS07
 version: 0.2.0
 status: Draft
@@ -16,7 +15,7 @@ period: 2026-2027 Restructuring Phase
 
 Document: Leadership Guide 07
 
-Official Workstream Name: Data & Reporting
+Official Workstream Name: Data, Insights & Reporting
 
 Working Name: Data, Insights & Reporting
 
@@ -42,7 +41,7 @@ Primary Source Documents:
 
 ## Purpose of this Guide
 
-This guide defines the expectations for the person appointed to lead Workstream 07, Data & Reporting.
+This guide defines the expectations for the person appointed to lead Workstream 07, Data, Insights & Reporting.
 
 The working name, Data, Insights & Reporting, reflects a broader purpose. The role is not merely to gather numbers. It exists to make Vision 2040 measurable, visible, trustworthy and learnable.
 
@@ -75,7 +74,7 @@ The 2026-2027 restructuring phase must produce standardised reporting, validated
 
 This workstream serves every other workstream. Each workstream produces data. Each workstream also needs data to make better decisions.
 
-For that reason, Data & Reporting should not operate as an isolated technical function. It should become the nervous system of the Vision 2040 programme, helping leadership sense what is happening across governance, structure, campuses, training, graduates, finance, communications and publications.
+For that reason, Data, Insights & Reporting should not operate as an isolated technical function. It should become the nervous system of the Vision 2040 programme, helping leadership sense what is happening across governance, structure, campuses, training, graduates, finance, communications and publications.
 
 ## Philosophy of the Workstream
 
@@ -275,9 +274,9 @@ Vision 2040 Executive Leadership through the PMO structure.
 - All Workstream Leads
 - PMO
 - IT and Systems
-- Finance & Funding
+- Finance, Stewardship & Sustainability
 - Governance & Leadership
-- Media & Communications
+- Communications, Branding & Engagement
 
 ### Supports
 
@@ -297,7 +296,7 @@ Vision 2040 Executive Leadership through the PMO structure.
 
 - Governance & Leadership must define reporting authority and review rhythms.
 - Organisation Design & Capability must define role accountability for data ownership.
-- Finance & Funding must supply accurate financial data.
+- Finance, Stewardship & Sustainability must supply accurate financial data.
 - All workstreams must comply with reporting standards.
 - IT and Systems must support tools, storage and access.
 

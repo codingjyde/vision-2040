@@ -240,7 +240,7 @@ Executive Leadership.
 
 ### Key Dependencies
 
-Key partners include Data & Reporting, Finance & Funding, and Organisation Structure.
+Key partners include Data, Insights & Reporting, Finance, Stewardship & Sustainability, and Organisation Design & Capability.
 
 ## Decision Authority
 

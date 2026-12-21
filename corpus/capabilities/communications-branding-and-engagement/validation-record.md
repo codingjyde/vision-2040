@@ -10,7 +10,7 @@ Owner: To be assigned
 
 Capability: [Media and Communications](index.md)
 
-Originating workstream: [Communications, Brand & Engagement](../../programme/vision-2040/workstreams/media-communications/index.md)
+Originating workstream: [Communications, Branding & Engagement](../../programme/vision-2040/workstreams/communications-branding-and-engagement/index.md)
 
 Maturity: Designed
 
@@ -34,7 +34,7 @@ has been run.
 
 ## Maturity assessment
 
-- Designed: partially. The model is described in Communications, Brand & Engagement (Draft
+- Designed: partially. The model is described in Communications, Branding & Engagement (Draft
   guide v0.2.0), but the checklists named there have not been
   written. Maturity is recorded as Designed because the guide
   exists; it is not yet Piloted.

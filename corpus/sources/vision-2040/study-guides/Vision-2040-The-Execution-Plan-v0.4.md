@@ -3231,7 +3231,7 @@ However, implementing Zero-Based Budgeting, new expenditure controls, revised co
 | Strategic Capability Ownership | Ensure Rhema Nigeria develops the financial strength required for Vision 2040. |
 | Change Initiative Ownership | Coordinate the introduction of specific financial reforms. |
 
-The Finance & Funding Workstream could coordinate the financial transformation initiatives.
+The Finance, Stewardship & Sustainability Workstream could coordinate the financial transformation initiatives.
 
 It would work with Finance, HR, IT, Partner Services, operational leaders and other relevant functions.
 
@@ -3296,7 +3296,7 @@ Completion of delivery should not eliminate responsibility for realising the int
 3. Who should resolve conflicts between operational and workstream priorities?
 4. When should a workstream cease to exist?
 5. Which workstreams should receive priority during 2027?
-6. How should the Finance & Funding Workstream coordinate contributions to financial transformation?
+6. How should the Finance, Stewardship & Sustainability Workstream coordinate contributions to financial transformation?
 7. Which completed initiatives have not yet been adequately incorporated into normal operations?
 
 ---
@@ -6788,7 +6788,7 @@ The document now contains **27 chapters and 15 appendices**.
 | Chapter 12 | Establishes three principal transformation priorities for 2027 and 2028. |
 | Chapter 14 | Introduces dependencies between the proposed financial reforms. |
 | Chapter 15 | Connects regionalisation with financial visibility, delegated authority and central treasury management. |
-| Chapter 16 | Establishes the relationship between the Finance & Funding Workstream and financial transformation. |
+| Chapter 16 | Establishes the relationship between the Finance, Stewardship & Sustainability Workstream and financial transformation. |
 | Chapter 19 | Substantially expanded and renamed *From Financial Survival to Financial Strength*. |
 | Chapters 20–23 | Incorporate financial performance, reporting, controls, management reviews and financial risks. |
 | Chapter 24 | New chapter establishing the transformation priorities for 2027 and 2028. |

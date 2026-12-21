@@ -10,5 +10,5 @@ Maturity: Designed
 
 Validation: [Validation Record](validation-record.md) - maturity Designed. No pilot has run and no validator has signed off.
 
-Originating workstream: [Publications & Translation](../../programme/vision-2040/workstreams/publications-translation/index.md)
+Originating workstream: [Publications, Translation & Knowledge Resources](../../programme/vision-2040/workstreams/publications-translation-and-knowledge-resources/index.md)
 

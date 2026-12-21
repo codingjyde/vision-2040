@@ -91,7 +91,7 @@ are instruments of execution, not execution itself.
 
 *From Financial Survival to Financial Strength* v0.1 was adopted
 into the Vision 2040 Corporate Transformation Programme for
-January 2027 to December 2028, under the Finance & Funding
+January 2027 to December 2028, under the Finance, Stewardship & Sustainability
 workstream, with executive oversight by the National Directors and
 governance oversight by the Board of Trustees through its Finance
 Sub-Committee. It is a whole-organisation reform, not a Finance

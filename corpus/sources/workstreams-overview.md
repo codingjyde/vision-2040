@@ -56,7 +56,7 @@ The primary question is:
 
 > How can Rhema Nigeria launch healthy campuses without turning every launch into a fresh experiment?
 
-## Workstream 04: Training, Leadership & Formation
+## Workstream 04: Training & Leadership Development
 
 Design the full training ecosystem.
 
@@ -96,7 +96,7 @@ The primary question is:
 
 > How will Rhema Nigeria know whether Vision 2040 is truly working?
 
-## Workstream 08: Communications, Brand & Engagement
+## Workstream 08: Communications, Branding & Engagement
 
 Design the communication architecture for Vision 2040.
 

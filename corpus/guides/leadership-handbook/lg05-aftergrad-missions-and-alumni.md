@@ -2,7 +2,6 @@
 id: LG5
 title: AfterGrad, Missions & Alumni
 official_workstream_name: AfterGrad, Missions & Alumni
-working_name: AfterGrad, Missions & Alumni
 workstream: WS05
 version: 0.2.0
 status: Draft
@@ -263,7 +262,7 @@ Avoid appointing someone who:
 - Draft church planting, missions and alumni engagement frameworks.
 - Propose graduate pathway categories.
 - Develop an initial missionary care model.
-- Present graduate data requirements to Data & Reporting.
+- Present graduate data requirements to Data, Insights & Reporting.
 - Present first recommendations to the PMO and Executive Leadership.
 
 ## Working Relationships
@@ -276,11 +275,11 @@ Vision 2040 Executive Leadership.
 
 - Training & Leadership Development
 - Campus Expansion Model
-- Data & Reporting
-- Publications & Translation
-- Finance & Funding
-- Media & Communications
-- Organisation Structure
+- Data, Insights & Reporting
+- Publications, Translation & Knowledge Resources
+- Finance, Stewardship & Sustainability
+- Communications, Branding & Engagement
+- Organisation Design & Capability
 - RMAI leadership where relevant
 
 ### Supports
@@ -447,7 +446,7 @@ It indirectly supports the wider Vision by showing whether Rhema training produc
 - Rhema Nigeria intends to maintain structured contact with graduates beyond graduation.
 - Graduate pathways will include ministry, missions, church planting, supportive leadership and societal leadership.
 - Alumni engagement will be designed to serve graduates before asking graduates to support Rhema.
-- Data & Reporting will support graduate outcome tracking.
+- Data, Insights & Reporting will support graduate outcome tracking.
 
 ### Open Questions
 

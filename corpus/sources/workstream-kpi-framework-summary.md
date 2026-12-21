@@ -42,7 +42,7 @@ The approved framework weights performance across five categories:
 | Governance training completion | Percentage of leads trained | 100% | Quarterly | 10% |
 | 2028 readiness score | Gate assessment | At least 90% | Quarterly | 10% |
 
-## WS02: Organisation Structure
+## WS02: Organisation Design & Capability
 
 | KPI | Measurement | Target | Frequency | Weight |
 |-----|-------------|--------|-----------|--------|
@@ -90,7 +90,7 @@ The approved framework weights performance across five categories:
 | Alumni engagement | Percentage actively engaged | At least 60% | Quarterly | 10% |
 | Checklist adherence | Percentage of deployments following checklist | At least 95% | Monthly | 15% |
 
-## WS06: Finance & Funding
+## WS06: Finance, Stewardship & Sustainability
 
 | KPI | Measurement | Target | Frequency | Weight |
 |-----|-------------|--------|-----------|--------|
@@ -102,7 +102,7 @@ The approved framework weights performance across five categories:
 | Funding pipeline | Percentage of budget covered | At least 80% | Quarterly | 10% |
 | 2028 funding readiness | Percentage confirmed | At least 75% | Quarterly | 10% |
 
-## WS07: Data & Reporting
+## WS07: Data, Insights & Reporting
 
 | KPI | Measurement | Target | Frequency | Weight |
 |-----|-------------|--------|-----------|--------|
@@ -114,7 +114,7 @@ The approved framework weights performance across five categories:
 | Dashboard adoption | Percentage of users active | At least 85% | Quarterly | 10% |
 | KPI validation rate | Percentage validated | 100% | Quarterly | 10% |
 
-## WS08: Media & Communications
+## WS08: Communications, Branding & Engagement
 
 | KPI | Measurement | Target | Frequency | Weight |
 |-----|-------------|--------|-----------|--------|
@@ -126,7 +126,7 @@ The approved framework weights performance across five categories:
 | Engagement improvement | Percentage increase against baseline | At least 25% | Quarterly | 10% |
 | Brand consistency | Audit rating from 1 to 5 | At least 4.5 | Quarterly | 10% |
 
-## WS09: Publications & Translation
+## WS09: Publications, Translation & Knowledge Resources
 
 | KPI | Measurement | Target | Frequency | Weight |
 |-----|-------------|--------|-----------|--------|

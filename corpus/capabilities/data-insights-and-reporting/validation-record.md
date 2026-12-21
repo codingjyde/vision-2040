@@ -1,6 +1,6 @@
-# Validation Record: Organisation Design Capability
+# Validation Record: Data and Reporting Capability
 
-Document: Validation Record - Organisation Design
+Document: Validation Record - Data and Reporting
 
 Version: 0.1.0
 
@@ -8,16 +8,16 @@ Status: Draft
 
 Owner: To be assigned
 
-Capability: [Organisation Design](index.md)
+Capability: [Data and Reporting](index.md)
 
-Originating workstream: [Organisation Structure](../../programme/vision-2040/workstreams/organisation-structure/index.md)
+Originating workstream: [Data, Insights & Reporting](../../programme/vision-2040/workstreams/data-insights-and-reporting/index.md)
 
 Maturity: Designed
 
 ## What this record is
 
 A capability validation record following ARCH-020 (FR-040). It records
-where the Organisation Design capability stands today, what evidence exists, and
+where the Data and Reporting capability stands today, what evidence exists, and
 what is missing before it can be called Piloted or Validated.
 
 It is not a validation. No validator has signed off, and no pilot
@@ -27,14 +27,14 @@ has been run.
 
 | Evidence | Source | State |
 |----------|--------|-------|
-| Role Definition Checklist | Leadership Guide 02, deliverables list | Named, not written. Draft guide v0.2.0. |
-| Hiring Readiness Checklist | Leadership Guide 02, deliverables list | Named, not written. |
-| Performance Review Checklist | Leadership Guide 02, deliverables list | Named, not written. |
-| Capability gap identified | Workstream KPI Framework, WS02 | Target 100% assessed. No assessment yet. |
+| Data Capture Checklist | Leadership Guide 07, deliverables list | Named, not written. Draft guide v0.2.0. |
+| Reporting Checklist | Leadership Guide 07, deliverables list | Named, not written. |
+| Data architecture done | Workstream KPI Framework, WS07 | Target Q4 2026. Not approved. |
+| Dashboard live | Workstream KPI Framework, WS07 | Target Q3 2027. Not live. |
 
 ## Maturity assessment
 
-- Designed: partially. The model is described in Organisation Structure (Draft
+- Designed: partially. The model is described in Data, Insights & Reporting (Draft
   guide v0.2.0), but the checklists named there have not been
   written. Maturity is recorded as Designed because the guide
   exists; it is not yet Piloted.
@@ -44,11 +44,11 @@ has been run.
 
 ## What would move this to Piloted
 
-Draft the capability framework and identify capability gaps. Write the three checklists, then sign-off by a validator outside WS02.
+Approve the data architecture and KPI framework coverage. Write the checklists, then sign-off by a validator outside WS07.
 
 ## What would move this to Validated
 
-A named validator outside the WS02 workstream (PMO or a named
+A named validator outside the WS07 workstream (PMO or a named
 approver in the approval chain) reviews the evidence above,
 confirms the checklists, assumptions and operating rhythms have been
 tested, and signs off. Self-assessment by the workstream owner does

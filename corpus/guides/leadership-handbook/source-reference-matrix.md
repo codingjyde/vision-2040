@@ -29,14 +29,14 @@ Each guide should reference and align with:
 | Guide | Official Workstream | Working Name | Primary KPI Source | Key Principle Links | Vision Goal Link |
 |-------|----------------------|--------------|--------------------|---------------------|------------------|
 | LG01 | Governance & Leadership | Governance & Leadership | WS01 | Governance removes friction; Build before scale | All goals indirectly |
-| LG02 | Organisation Structure | Organisation Design & Capability | WS02 | Structure follows mission; Capabilities before departments | All goals indirectly |
+| LG02 | Organisation Design & Capability | Organisation Design & Capability | WS02 | Structure follows mission; Capabilities before departments | All goals indirectly |
 | LG03 | Campus Expansion Model | Campus Expansion Model | WS03 | Build before scale; Systems outlive personalities | Goals 2, 3, 15 |
-| LG04 | Training & Leadership Development | Training, Leadership & Formation | WS04 | Leaders build leaders; Preserve Rhema DNA | Goals 3, 10, 12 |
+| LG04 | Training & Leadership Development | Training & Leadership Development | WS04 | Leaders build leaders; Preserve Rhema DNA | Goals 3, 10, 12 |
 | LG05 | AfterGrad, Missions & Alumni | AfterGrad, Missions & Alumni | WS05 | Measure outcomes rather than activity; Leaders build leaders | Goals 4, 5, 6, 7, 13, 14 |
-| LG06 | Finance & Funding | Finance, Stewardship & Sustainability | WS06 | Stewardship extends beyond finance; Build before scale | All goals indirectly |
-| LG07 | Data & Reporting | Data, Insights & Reporting | WS07 | Measure outcomes rather than activity; Knowledge compounds | All goals indirectly |
-| LG08 | Media & Communications | Communications, Brand & Engagement | WS08 | Communication builds trust; Culture is repeated behaviour | Goals 1, 3, 8, 11, 13 |
-| LG09 | Publications & Translation | Publications, Translation & Knowledge Resources | WS09 | Knowledge compounds; Preserve Rhema DNA | Goals 8, 9, 10, 12 |
+| LG06 | Finance, Stewardship & Sustainability | Finance, Stewardship & Sustainability | WS06 | Stewardship extends beyond finance; Build before scale | All goals indirectly |
+| LG07 | Data, Insights & Reporting | Data, Insights & Reporting | WS07 | Measure outcomes rather than activity; Knowledge compounds | All goals indirectly |
+| LG08 | Communications, Branding & Engagement | Communications, Branding & Engagement | WS08 | Communication builds trust; Culture is repeated behaviour | Goals 1, 3, 8, 11, 13 |
+| LG09 | Publications, Translation & Knowledge Resources | Publications, Translation & Knowledge Resources | WS09 | Knowledge compounds; Preserve Rhema DNA | Goals 8, 9, 10, 12 |
 
 ## Review Instructions
 

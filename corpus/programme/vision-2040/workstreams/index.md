@@ -13,12 +13,12 @@ Workstream folders should not become the permanent home of stable organisational
 ## Workstreams
 
 1. [Governance & Leadership](governance-leadership/index.md)
-2. [Organisation Structure](organisation-structure/index.md)
+2. [Organisation Design & Capability](organisation-design-and-capability/index.md)
 3. [Campus Expansion Model](campus-expansion-model/index.md)
 4. [Training & Leadership Development](training-leadership-development/index.md)
 5. [AfterGrad, Missions & Alumni](aftergrad-missions-alumni/index.md)
-6. [Finance & Funding](finance-funding/index.md)
-7. [Data & Reporting](data-reporting/index.md)
-8. [Media & Communications](media-communications/index.md)
-9. [Publications & Translation](publications-translation/index.md)
+6. [Finance, Stewardship & Sustainability](finance-stewardship-and-sustainability/index.md)
+7. [Data, Insights & Reporting](data-insights-and-reporting/index.md)
+8. [Communications, Branding & Engagement](communications-branding-and-engagement/index.md)
+9. [Publications, Translation & Knowledge Resources](publications-translation-and-knowledge-resources/index.md)
 

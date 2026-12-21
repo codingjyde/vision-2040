@@ -10,7 +10,7 @@ Owner: To be assigned
 
 Capability: [Training and Leadership Development](index.md)
 
-Originating workstream: [Training, Leadership & Formation](../../programme/vision-2040/workstreams/training-leadership-development/index.md)
+Originating workstream: [Training & Leadership Development](../../programme/vision-2040/workstreams/training-leadership-development/index.md)
 
 Maturity: Designed
 
@@ -34,7 +34,7 @@ has been run.
 
 ## Maturity assessment
 
-- Designed: partially. The model is described in Training, Leadership & Formation (Draft
+- Designed: partially. The model is described in Training & Leadership Development (Draft
   guide v0.2.0), but the checklists named there have not been
   written. Maturity is recorded as Designed because the guide
   exists; it is not yet Piloted.

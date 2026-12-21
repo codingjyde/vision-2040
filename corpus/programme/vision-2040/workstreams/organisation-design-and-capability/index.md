@@ -1,4 +1,4 @@
-# Organisation Structure Workstream
+# Organisation Design & Capability Workstream
 
 Owner: To be assigned
 
@@ -6,5 +6,5 @@ Purpose: Design future organisational structure, reporting lines, role definitio
 
 Status: Initial scaffold
 
-Permanent capability: [Organisation Design](../../../../capabilities/organisation-design/index.md)
+Permanent capability: [Organisation Design](../../../../capabilities/organisation-design-and-capability/index.md)
 

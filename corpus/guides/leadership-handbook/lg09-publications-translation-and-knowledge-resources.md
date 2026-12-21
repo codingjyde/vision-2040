@@ -1,8 +1,7 @@
 ---
 id: LG9
 title: Publications, Translation & Knowledge Resources
-official_workstream_name: Publications & Translation
-working_name: Publications, Translation & Knowledge Resources
+official_workstream_name: Publications, Translation & Knowledge Resources
 workstream: WS09
 version: 0.2.0
 status: Draft
@@ -17,7 +16,7 @@ review_cycle: Quarterly
 
 Document: Leadership Guide 09
 
-Official Workstream Name: Publications & Translation
+Official Workstream Name: Publications, Translation & Knowledge Resources
 
 Working Name: Publications, Translation & Knowledge Resources
 
@@ -40,7 +39,7 @@ Primary Source Documents:
 
 ## Purpose of this Guide
 
-This guide defines the leadership expectations, responsibilities, operating philosophy and success profile for the person appointed to lead Workstream 09, Publications & Translation.
+This guide defines the leadership expectations, responsibilities, operating philosophy and success profile for the person appointed to lead Workstream 09, Publications, Translation & Knowledge Resources.
 
 The working name, Publications, Translation & Knowledge Resources, is broader than the official workstream name. It reflects the strategic role of this workstream in preserving, organising and multiplying Rhema Nigeria's teaching, publications, translations and reusable organisational knowledge.
 
@@ -264,9 +263,9 @@ Vision 2040 Executive Leadership.
 - Training & Leadership Development
 - AfterGrad, Missions & Alumni
 - Campus Expansion Model
-- Media & Communications
-- Data & Reporting
-- Finance & Funding
+- Communications, Branding & Engagement
+- Data, Insights & Reporting
+- Finance, Stewardship & Sustainability
 - Vision 2040 PMO
 
 ### Supports
@@ -281,9 +280,9 @@ Executive Leadership on publication priorities, translation investments, rights 
 
 - Training must identify learning-resource needs.
 - AfterGrad and Missions must identify field-resource needs.
-- Media & Communications must align public messaging and story content.
+- Communications, Branding & Engagement must align public messaging and story content.
 - Finance must validate publication and distribution budgets.
-- Data & Reporting must help measure resource usage and impact.
+- Data, Insights & Reporting must help measure resource usage and impact.
 
 ## Decision Authority
 
@@ -419,7 +418,7 @@ It also supports Goals 2, 4, 5, 7, 11 and 13 by providing resources for campus e
 - Who gives final doctrinal approval for translated materials?
 - Which Hausa dialect, orthography and terminology standards should be used?
 - Which other Nigerian language groups should follow Hausa, and by what criteria?
-- Should the Rhema Knowledge Centre sit under this workstream, Data & Reporting, or the PMO after 2027?
+- Should the Rhema Knowledge Centre sit under this workstream, Data, Insights & Reporting, or the PMO after 2027?
 
 ### Decisions Required
 

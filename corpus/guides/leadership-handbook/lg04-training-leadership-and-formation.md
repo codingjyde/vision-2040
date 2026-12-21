@@ -1,8 +1,7 @@
 ---
 id: LG4
-title: Training, Leadership & Formation
+title: Training & Leadership Development
 official_workstream_name: Training & Leadership Development
-working_name: Training, Leadership & Formation
 workstream: WS04
 version: 0.2.0
 status: Draft
@@ -10,7 +9,7 @@ owner: Vision 2040 PMO
 period: 2026-2027 Restructuring Phase
 ---
 
-# Leadership Guide 04: Training, Leadership & Formation
+# Leadership Guide 04: Training & Leadership Development
 
 ## Document Control
 
@@ -18,7 +17,7 @@ Document: Leadership Guide 04
 
 Official Workstream Name: Training & Leadership Development
 
-Working Name: Training, Leadership & Formation
+Working Name: Training & Leadership Development
 
 Version: 0.2.0
 
@@ -42,7 +41,7 @@ Primary Source Documents:
 
 This guide defines the leadership expectations, responsibilities, operating philosophy and success profile for the person appointed to lead Workstream 04, Training & Leadership Development.
 
-The working name used in this guide is Training, Leadership & Formation. That name is not a formal workstream rename. It clarifies the deeper burden of the role: Rhema Nigeria is not merely transferring information. It is forming leaders.
+The working name used in this guide is Training & Leadership Development. That name is not a formal workstream rename. It clarifies the deeper burden of the role: Rhema Nigeria is not merely transferring information. It is forming leaders.
 
 This guide supports recruitment, appointment, onboarding, coaching, performance review, succession planning and knowledge transfer.
 
@@ -104,7 +103,7 @@ The Workstream Lead is responsible for:
 - building feedback loops from graduates, faculty, churches and ministry partners;
 - aligning training outputs with Vision 2040 pathways;
 - coordinating with Publications on learning resources;
-- coordinating with Data & Reporting on graduate outcomes and training quality.
+- coordinating with Data, Insights & Reporting on graduate outcomes and training quality.
 
 ## Strategic Responsibilities
 
@@ -259,10 +258,10 @@ Vision 2040 Executive Leadership.
 
 - Campus Expansion Model
 - AfterGrad, Missions & Alumni
-- Publications & Translation
-- Data & Reporting
-- Organisation Structure
-- Media & Communications
+- Publications, Translation & Knowledge Resources
+- Data, Insights & Reporting
+- Organisation Design & Capability
+- Communications, Branding & Engagement
 
 ### Supports
 
@@ -279,9 +278,9 @@ Executive Leadership on training quality, curriculum readiness, faculty readines
 ### Key Dependencies
 
 - Campus Expansion must define the operating model and campus requirements.
-- Organisation Structure must define academic and faculty-related roles.
+- Organisation Design & Capability must define academic and faculty-related roles.
 - Publications must provide learning resources, manuals and supporting materials.
-- Data & Reporting must help track training quality and graduate outcomes.
+- Data, Insights & Reporting must help track training quality and graduate outcomes.
 - AfterGrad must provide feedback on whether graduates are prepared for real ministry.
 
 ## Decision Authority
@@ -324,7 +323,7 @@ Recommended team:
 - Digital Learning Specialist
 - AfterGrad Representative
 - Publications Representative
-- Data & Reporting Representative
+- Data, Insights & Reporting Representative
 
 The Workstream Lead should not carry the whole assignment alone. Curriculum, faculty, assessment, resources and graduate outcomes require different kinds of expertise.
 

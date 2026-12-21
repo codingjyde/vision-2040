@@ -55,10 +55,10 @@ held or documents produced.
 
 The plan uses eight strategic workstreams, coordinated by the
 Strategy & Vision 2040 function: Governance & Leadership
-(including Data & Reporting), Organisation Structure, Campus
+(including Data, Insights & Reporting), Organisation Design & Capability, Campus
 Expansion & Pioneer Model, Training & Leadership Development,
 AfterGrad, Missions & Alumni, Finance & Partnership Funding, Media
-& Communications and Publications & Translation. This differs from
+& Communications and Publications, Translation & Knowledge Resources. This differs from
 the nine-workstream model in the repository. See
 `docs/conflict-register.md`, CONFLICT-007.
 
@@ -187,7 +187,7 @@ repository document was produced from them.
 
 Decisions recorded in chat:
 
-- Remove Data & Reporting as a separate workstream; the function
+- Remove Data, Insights & Reporting as a separate workstream; the function
   now forms part of Governance & Leadership. Rename
   "Technology, Data & Business Systems" to "Information
   Technology". Recorded 2026-12-17 in the Financial Analysis

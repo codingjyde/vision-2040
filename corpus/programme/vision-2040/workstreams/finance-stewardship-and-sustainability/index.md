@@ -1,4 +1,4 @@
-# Finance & Funding Workstream
+# Finance, Stewardship & Sustainability Workstream
 
 Owner: To be assigned
 
@@ -6,5 +6,5 @@ Purpose: Design the financial architecture, stewardship framework, funding model
 
 Status: Initial scaffold
 
-Permanent capability: [Finance and Funding](../../../../capabilities/finance-and-funding/index.md)
+Permanent capability: [Finance and Funding](../../../../capabilities/finance-stewardship-and-sustainability/index.md)
 

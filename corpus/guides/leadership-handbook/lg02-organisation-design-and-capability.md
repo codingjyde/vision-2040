@@ -1,7 +1,6 @@
 ---
 id: LG2
-title: Organisation Structure
-working_name: Organisation Design & Capability
+title: Organisation Design & Capability
 workstream: WS02
 version: 0.2.0
 status: Draft
@@ -9,7 +8,7 @@ owner: Vision 2040 PMO
 period: 2026-2027 Restructuring Phase
 ---
 
-# Leadership Guide 02: Organisation Structure
+# Leadership Guide 02: Organisation Design & Capability
 
 Working name: Organisation Design & Capability
 
@@ -17,7 +16,7 @@ Working name: Organisation Design & Capability
 
 Document: Leadership Guide 02
 
-Official Workstream Name: Organisation Structure
+Official Workstream Name: Organisation Design & Capability
 
 Working Name: Organisation Design & Capability
 
@@ -40,9 +39,9 @@ Primary Source Documents:
 
 ## Purpose of this Guide
 
-This guide defines the leadership expectations, responsibilities, operating philosophy and success profile for the person appointed to lead Workstream 02, Organisation Structure.
+This guide defines the leadership expectations, responsibilities, operating philosophy and success profile for the person appointed to lead Workstream 02, Organisation Design & Capability.
 
-The official workstream name is Organisation Structure. The working name, Organisation Design & Capability, is used in this guide to clarify the deeper purpose of the assignment.
+The official workstream name is Organisation Design & Capability. The working name, Organisation Design & Capability, is used in this guide to clarify the deeper purpose of the assignment.
 
 The role exists to help Rhema Nigeria design the organisational architecture required for Vision 2040.
 
@@ -107,7 +106,7 @@ It defines:
 
 This workstream is closely dependent on Workstream 01, Governance & Leadership, because role responsibility must align with decision rights.
 
-It also depends on Workstream 07, Data & Reporting, because performance scorecards require reliable indicators.
+It also depends on Workstream 07, Data, Insights & Reporting, because performance scorecards require reliable indicators.
 
 It must collaborate with every other workstream because each workstream represents a future organisational capability.
 
@@ -329,8 +328,8 @@ Vision 2040 Executive Leadership, through the Vision 2040 PMO.
 - Workstream 01, Governance & Leadership
 - Workstream 03, Campus Expansion Model
 - Workstream 04, Training & Leadership Development
-- Workstream 06, Finance & Funding
-- Workstream 07, Data & Reporting
+- Workstream 06, Finance, Stewardship & Sustainability
+- Workstream 07, Data, Insights & Reporting
 - HR and Corporate Communications
 - Operations
 - Finance
@@ -400,7 +399,7 @@ Recommended supporting team:
 - Finance Representative
 - Campus Representative
 - PMO Representative
-- Data & Reporting Representative
+- Data, Insights & Reporting Representative
 - Change Communication Adviser
 
 The Workstream Lead should not carry the entire assignment alone.
@@ -526,7 +525,7 @@ The link to each goal should be reviewed as the capability framework matures.
 
 ### Assumptions
 
-- The official workstream name remains Organisation Structure, while Organisation Design & Capability may be used as a clarifying working name.
+- The official workstream name remains Organisation Design & Capability, while Organisation Design & Capability may be used as a clarifying working name.
 - The target structure should include phased structures, not only one end-state organogram.
 - Capability mapping should precede permanent departmental decisions.
 - Final authority for organisational design remains with Executive Leadership.

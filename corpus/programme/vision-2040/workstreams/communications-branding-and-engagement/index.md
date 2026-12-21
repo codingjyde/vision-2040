@@ -1,4 +1,4 @@
-# Media & Communications Workstream
+# Communications, Branding & Engagement Workstream
 
 Owner: To be assigned
 
@@ -6,5 +6,5 @@ Purpose: Design the communication strategy, brand architecture, audience engagem
 
 Status: Initial scaffold
 
-Permanent capability: [Media and Communications](../../../../capabilities/media-and-communications/index.md)
+Permanent capability: [Media and Communications](../../../../capabilities/communications-branding-and-engagement/index.md)
 

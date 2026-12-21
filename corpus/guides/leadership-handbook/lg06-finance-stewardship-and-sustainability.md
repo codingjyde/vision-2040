@@ -14,7 +14,7 @@ period: 2026-2027 Restructuring Phase
 
 Document: Leadership Guide 06
 
-Official Workstream Name: Finance & Funding
+Official Workstream Name: Finance, Stewardship & Sustainability
 
 Working Name: Finance, Stewardship & Sustainability
 
@@ -39,7 +39,7 @@ Primary Source Documents:
 
 ## Purpose of this Guide
 
-This guide defines the expectations for the leader appointed to Workstream 06, Finance & Funding.
+This guide defines the expectations for the leader appointed to Workstream 06, Finance, Stewardship & Sustainability.
 
 The working name, Finance, Stewardship & Sustainability, clarifies the deeper purpose of the assignment. The role is not merely to track money. It is to help Rhema Nigeria build financial credibility, funding capacity and long-term sustainability for Vision 2040.
 
@@ -264,7 +264,7 @@ Avoid appointing someone who:
 - Define major financial assumptions.
 - Begin building the funding model.
 - Draft monthly reporting format.
-- Identify tracking requirements for Data & Reporting.
+- Identify tracking requirements for Data, Insights & Reporting.
 - Prepare initial funding pipeline categories.
 
 ### Month Three
@@ -297,9 +297,9 @@ Executive Leadership on budget readiness, funding gaps, financial risks and sust
 
 - Governance & Leadership, for approval authority and financial decision rights.
 - Campus Expansion Model, for campus funding assumptions.
-- Data & Reporting, for dashboard and reporting systems.
-- Media & Communications, for partner and donor communication support.
-- Publications & Translation, for publication and distribution cost models.
+- Data, Insights & Reporting, for dashboard and reporting systems.
+- Communications, Branding & Engagement, for partner and donor communication support.
+- Publications, Translation & Knowledge Resources, for publication and distribution cost models.
 - AfterGrad, Missions & Alumni, for missionary support and alumni engagement assumptions.
 
 ## Decision Authority
@@ -422,7 +422,7 @@ Help leaders see clearly. Good financial clarity gives courage to act wisely.
 - Produce financial status report.
 - Review budget variance.
 - Update funding pipeline.
-- Meet with PMO and Data & Reporting.
+- Meet with PMO and Data, Insights & Reporting.
 - Escalate material risks.
 
 ### Quarterly
@@ -461,10 +461,10 @@ It has especially direct relevance to:
 
 ### Assumptions
 
-- Finance & Funding remains a temporary restructuring workstream, not a permanent department name.
+- Finance, Stewardship & Sustainability remains a temporary restructuring workstream, not a permanent department name.
 - The internal finance function will continue to exist alongside this workstream.
 - Final budget approval remains with executive leadership.
-- Data & Reporting will support dashboard and reporting requirements.
+- Data, Insights & Reporting will support dashboard and reporting requirements.
 - Some funding streams may require donor, partner or grant reporting beyond ordinary internal reports.
 
 ### Open Questions

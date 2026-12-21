@@ -2,7 +2,6 @@
 id: LG3
 title: Campus Expansion Model
 official_workstream_name: Campus Expansion Model
-working_name: Campus Expansion Model
 workstream: WS03
 version: 0.2.0
 status: Draft
@@ -84,10 +83,10 @@ The workstream depends strongly on:
 
 - Governance & Leadership, for launch gates and approval protocols.
 - Organisation Design & Capability, for campus roles and reporting lines.
-- Training, Leadership & Formation, for curriculum and faculty readiness.
+- Training & Leadership Development, for curriculum and faculty readiness.
 - Finance, Stewardship & Sustainability, for launch budgets and sustainability assumptions.
 - Data, Insights & Reporting, for campus health metrics and dashboard reporting.
-- Communications, Brand & Engagement, for stakeholder engagement and campus mobilisation.
+- Communications, Branding & Engagement, for stakeholder engagement and campus mobilisation.
 
 ## Philosophy of the Workstream
 
@@ -268,10 +267,10 @@ Vision 2040 Executive Leadership through the PMO structure.
 
 - Governance & Leadership.
 - Organisation Design & Capability.
-- Training, Leadership & Formation.
+- Training & Leadership Development.
 - Finance, Stewardship & Sustainability.
 - Data, Insights & Reporting.
-- Communications, Brand & Engagement.
+- Communications, Branding & Engagement.
 - Publications, Translation & Knowledge Resources.
 
 ### Supports

@@ -10,7 +10,7 @@ Owner: To be assigned
 
 Capability: [Publications and Translation](index.md)
 
-Originating workstream: [Publications, Translation & Knowledge Resources](../../programme/vision-2040/workstreams/publications-translation/index.md)
+Originating workstream: [Publications, Translation & Knowledge Resources](../../programme/vision-2040/workstreams/publications-translation-and-knowledge-resources/index.md)
 
 Maturity: Designed
 

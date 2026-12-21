@@ -1,4 +1,4 @@
-# Publications & Translation Workstream
+# Publications, Translation & Knowledge Resources Workstream
 
 Owner: To be assigned
 
@@ -6,5 +6,5 @@ Purpose: Design the publication strategy, translation ecosystem, knowledge publi
 
 Status: Initial scaffold
 
-Permanent capability: [Publications and Translation](../../../../capabilities/publications-and-translation/index.md)
+Permanent capability: [Publications and Translation](../../../../capabilities/publications-translation-and-knowledge-resources/index.md)
 

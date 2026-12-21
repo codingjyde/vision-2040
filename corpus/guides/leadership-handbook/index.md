@@ -40,11 +40,11 @@ Read these documents before editing the leadership guides:
 1. [LG01: Governance & Leadership](lg01-governance-and-leadership.md)
 2. [LG02: Organisation Design & Capability](lg02-organisation-design-and-capability.md)
 3. [LG03: Campus Expansion Model](lg03-campus-expansion-model.md)
-4. [LG04: Training, Leadership & Formation](lg04-training-leadership-and-formation.md)
+4. [LG04: Training & Leadership Development](lg04-training-leadership-and-formation.md)
 5. [LG05: AfterGrad, Missions & Alumni](lg05-aftergrad-missions-and-alumni.md)
 6. [LG06: Finance, Stewardship & Sustainability](lg06-finance-stewardship-and-sustainability.md)
 7. [LG07: Data, Insights & Reporting](lg07-data-insights-and-reporting.md)
-8. [LG08: Communications, Brand & Engagement](lg08-communications-brand-and-engagement.md)
+8. [LG08: Communications, Branding & Engagement](lg08-communications-brand-and-engagement.md)
 9. [LG09: Publications, Translation & Knowledge Resources](lg09-publications-translation-and-knowledge-resources.md)
 
 ## Editorial Note
