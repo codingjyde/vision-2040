@@ -34,13 +34,11 @@ Status: Draft
 
 ## Requested but not present in the export
 
-Three files requested for import were referenced in conversation
+Two files requested for import were referenced in conversation
 attachments but their binaries were not included in the ChatGPT
 export. They cannot be imported until the files are supplied
 again:
 
-- `IgniteLife2025BigBookDigitalVersion.pdf` (4,878,010 bytes,
-  conversation `Church Growth Systems`, 2026-06-02).
 - `Ministry Systems Residency — Vision Document 0.1.pdf`
   (943,086 bytes, conversation `Vision 2040 Church Planting`,
   2026-06-21).
@@ -49,7 +47,9 @@ again:
   for RHEMA`, 2026-04-17).
 
 The adjacent `Management Financial Health Review v0.1.pdf`
-(4,647,832 bytes) was imported separately on request.
+(4,647,832 bytes) was imported separately on request. The
+Ignite Life 2025 Big Book was imported separately from a local
+backup on 2026-12-21; see `corpus/sources/ignite-life/`.
 | [head-of-department-expansion.md](head-of-department-expansion.md) | 1.0.0 | Source summary of the January 2026 Head of Department, Expansion job description. Superseded by Decision 0001 (Leadership Guides). |
 | [rhema-leadership-pipeline-collaboration.md](rhema-leadership-pipeline-collaboration.md) | 1.0.0 | Record of the RHEMA Leadership Pipeline correspondence with RHEMA Europe, Middle East and Africa, January and April 2026. |
 | [campus-conference-records.md](campus-conference-records.md) | 1.0.0 | Reference data: 59 campus records, 2019 to 2026, with Rhema Conference Friday dates and verification status. |

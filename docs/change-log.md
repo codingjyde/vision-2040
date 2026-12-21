@@ -21,6 +21,18 @@ working record for the user, not a substitute for git history.
 
 ## Entries
 
+### 2026-12-21
+
+- Files changed: `corpus/sources/ignite-life/` (created:
+  `index.md`, `Ignite-Life-2025-Big-Book.pdf`); updated
+  `corpus/sources/vision-2040/index.md`; `docs/change-log.md`.
+- What changed: Imported the Ignite Life 2025 Big Book from
+  `D:\backup\Downloads\IgniteLife2025BigBookDigitalVersion.pdf`
+  (4,878,010 bytes, matching the export attachment reference).
+  The binary was absent from the ChatGPT export. Removed it
+  from the unavailable list in the Vision 2040 sources index.
+- Why: Request. Supplied file.
+
 ### 2026-12-20
 
 - Files changed: `corpus/sources/vision-2040/` (added
