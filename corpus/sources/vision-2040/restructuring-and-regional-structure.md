@@ -65,16 +65,19 @@ memo is preserved in [vision-2040/](index.md).
   curriculum, having produced 92 churches from over 3,000 alumni,
   may need serious changes if 10,000 churches are to be planted.
 
-### Regional Operating Structure decision (November 2026)
+### Regional Operating Structure proposal (November 2026) - unapproved
 
 The November conversation explored several options: a National
 Executive Director (rejected), Northern and Southern
 Headquarters, Deputy National Directors (removed), and decks
 offering 13, 7 or 8 direct reports to the National Directors.
-The decision, approved in chat on 14 November 2026, was Option A
-as the sole recommendation: twelve leaders reporting directly to
-the National Directors. The final memo was submitted on 16
-November 2026 and is preserved in this folder.
+Option A (twelve leaders reporting directly to the National
+Directors) was the sole recommendation explored in chat on
+14 November 2026. The final memo was submitted on 16 November
+2026 and is preserved in this folder. Status: unapproved. The
+National Director gave verbal approval in principle only; no
+formal or written approval has been recorded, and the proposal
+must not be presented as approved. Decided 2026-12-21.
 
 Other decisions recorded in chat:
 
@@ -118,7 +121,8 @@ N350 million in partnership income.
 Decisions recorded in chat:
 
 - Option A (twelve direct reports) is the sole recommendation
-  for the Regional Operating Structure.
+  explored for the Regional Operating Structure. Status:
+  unapproved (verbal approval in principle only).
 - Checklists, not SOPs, for workstream outputs.
 - The first five years should not attempt more than 10% of any
   goal.
