@@ -5,10 +5,10 @@
 | Field | Detail |
 |-------|--------|
 | Document | Change Log: ChatGPT Export Mining |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Status | Draft |
 | Owner | Repository steward |
-| Last Updated | 2026-12-20 |
+| Last Updated | 2026-12-22 |
 | Supersedes | None |
 
 ## Purpose
@@ -20,6 +20,18 @@ what changed, and why (decision, request, or fix). This log is a
 working record for the user, not a substitute for git history.
 
 ## Entries
+
+### 2026-12-22
+
+- Files changed: `corpus/sources/vision-2040/` (created:
+  `Vision-2040-The-Execution-Plan-v0.5_updated.pdf`); `docs/conflict-register.md`;
+  `docs/change-log.md`.
+- What changed: Approved Execution Plan v0.5 with corrections. Created a
+  corrected copy with a controlling-reference note on page 11 stating that
+  approved Vision 2040 Goals v1.1.0 are authoritative and the table is a
+  summary only. The original v0.5 PDF is preserved. Updated CONFLICT-003
+  to Resolved and recorded the approval.
+- Why: User decision. Approve with corrections.
 
 ### 2026-12-21
 
@@ -266,3 +278,4 @@ working record for the user, not a substitute for git history.
 | Version | Summary |
 |---------|---------|
 | 1.0.0 | Initial draft. Created at the start of the ChatGPT export mining session. |
+| 1.0.1 | Recorded Execution Plan v0.5 approval with corrections. |
