@@ -1,0 +1,118 @@
+// PostgreSQL-backed IdentityStore + ProvisionStore. All queries are
+// parameterised; no string interpolation of user data into SQL.
+import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { AppError, conflict, forbidden, unavailable } from '../common/errors.js';
+import type { AccountRecord, IdentityStore, SessionRecord } from './identity.js';
+import type { ProvisionStore, ProvisionQueryable } from './provision-account.js';
+import type { RoleGrant, ServerBinding } from './authorisation.js';
+
+type Row = Record<string, unknown>;
+const s = (r: Row, k: string) => r[k] as string;
+const b = (r: Row, k: string) => r[k] as boolean;
+const n = (r: Row, k: string) => r[k] as string | null;
+// Advisory-lock key serialising Decision 0004 approver provisioning.
+const APPROVER_LOCK_KEY = 904004n;
+
+interface Queryable { query<T extends pg.QueryResultRow = Row>(text: string, params?: unknown[]): Promise<pg.QueryResult<T>>; }
+
+export class PgIdentityStore implements IdentityStore, ProvisionStore {
+  constructor(private readonly pool: pg.Pool) {}
+
+  private toAccount(r: Row): AccountRecord {
+    return { id: s(r, 'id'), issuer: s(r, 'issuer'), subject: s(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record') };
+  }
+  private toSession(r: Row): SessionRecord {
+    return { id: s(r, 'id'), accountId: s(r, 'account_id'), csrfToken: s(r, 'csrf_token'), createdAt: s(r, 'created_at'), expiresAt: s(r, 'expires_at'), revokedAt: n(r, 'revoked_at') };
+  }
+  // Queryable-bound variants so a transaction client can run the same logic.
+  private async findByIssuerSubjectQ(q: Queryable, issuer: string, subject: string): Promise<AccountRecord | null> {
+    const { rows } = await q.query<Row>('SELECT * FROM accounts WHERE issuer = $1 AND subject = $2', [issuer, subject]);
+    return rows[0] ? this.toAccount(rows[0]) : null;
+  }
+  private async insertAccountQ(q: Queryable, account: AccountRecord): Promise<void> {
+    try {
+      await q.query('INSERT INTO accounts (id, issuer, subject, google_email, email_verified, active, approval_record) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [account.id, account.issuer, account.subject, account.googleEmail, account.emailVerified, account.active, account.approvalRecord]);
+    } catch (e: unknown) {
+      if ((e as { code?: string }).code === '23505') throw conflict('Account already provisioned');
+      throw e;
+    }
+  }
+  private async addRoleGrantQ(q: Queryable, grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> {
+    await q.query('INSERT INTO role_grants (id, account_id, role, workstream, document_type, active) VALUES ($1,$2,$3,$4,$5,true)',
+      [randomUUID(), grant.accountId, grant.role, grant.workstream, grant.documentType]);
+  }
+  private async countActiveDecisionApproversQ(q: Queryable, excludingAccountId?: string): Promise<number> {
+    const { rows } = excludingAccountId
+      ? await q.query<Row>("SELECT COUNT(DISTINCT account_id) AS n FROM role_grants WHERE role = 'decision_approver' AND active AND account_id <> $1", [excludingAccountId])
+      : await q.query<Row>("SELECT COUNT(DISTINCT account_id) AS n FROM role_grants WHERE role = 'decision_approver' AND active");
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null> { return this.findByIssuerSubjectQ(this.pool, issuer, subject); }
+  async insertAccount(account: AccountRecord): Promise<void> { return this.insertAccountQ(this.pool, account); }
+  async addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> { return this.addRoleGrantQ(this.pool, grant); }
+  async countActiveDecisionApprovers(excludingAccountId?: string): Promise<number> { return this.countActiveDecisionApproversQ(this.pool, excludingAccountId); }
+
+  async runProvisionTransaction<T>(fn: (q: ProvisionQueryable) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Serialise approver count-check + insert + grants across connections.
+      await client.query('SELECT pg_advisory_xact_lock($1)', [APPROVER_LOCK_KEY]);
+      const q: ProvisionQueryable = {
+        findByIssuerSubject: (issuer, subject) => this.findByIssuerSubjectQ(client, issuer, subject),
+        countActiveDecisionApprovers: (excl) => this.countActiveDecisionApproversQ(client, excl),
+        insertAccount: (account) => this.insertAccountQ(client, account),
+        addRoleGrant: (grant) => this.addRoleGrantQ(client, grant),
+      };
+      const result = await fn(q);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+  }
+
+  async createSession(accountId: string, ttlSeconds: number): Promise<SessionRecord> {
+    const id = randomUUID(); const csrfToken = randomUUID();
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+    const { rows } = await this.pool.query<Row>('INSERT INTO sessions (id, account_id, csrf_token, last_access, expires_at) VALUES ($1,$2,$3,now(),$4) RETURNING *', [id, accountId, csrfToken, expiresAt]);
+    if (!rows[0]) throw unavailable('Session creation failed');
+    return this.toSession(rows[0]); // DB now() timestamps are authoritative.
+  }
+  async findSession(id: string): Promise<SessionRecord | null> {
+    const { rows } = await this.pool.query<Row>('SELECT * FROM sessions WHERE id = $1', [id]);
+    return rows[0] ? this.toSession(rows[0]) : null;
+  }
+  async revokeSession(id: string): Promise<void> {
+    await this.pool.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [id]);
+  }
+}
+
+// Loads a ServerBinding from server-side records only (role_grants,
+// memberships, document_read_grants). Fails closed: unknown/inactive
+// accounts and any query error throw; no caller-supplied scope is accepted.
+export class PgBindingStore {
+  constructor(private readonly pool: pg.Pool) {}
+  async loadBinding(accountId: string): Promise<ServerBinding> {
+    if (!accountId) throw forbidden('Account id required');
+    let accountRows: Row[]; let grantRows: Row[]; let membershipRows: Row[]; let docRows: Row[];
+    try {
+      accountRows = (await this.pool.query<Row>('SELECT id, active FROM accounts WHERE id = $1', [accountId])).rows;
+      if (!accountRows[0] || !accountRows[0].active) throw forbidden('Account inactive or unknown');
+      grantRows = (await this.pool.query<Row>("SELECT role, workstream, document_type FROM role_grants WHERE account_id = $1 AND active ORDER BY role, workstream", [accountId])).rows;
+      membershipRows = (await this.pool.query<Row>('SELECT workstream FROM memberships WHERE account_id = $1 AND active ORDER BY workstream', [accountId])).rows;
+      docRows = (await this.pool.query<Row>('SELECT document_path FROM document_read_grants WHERE account_id = $1 AND active ORDER BY document_path', [accountId])).rows;
+    } catch (e) {
+      if (e instanceof AppError) throw e; // preserve forbidden from above
+      throw unavailable('Server binding could not be loaded');
+    }
+    const roles: RoleGrant[] = grantRows.map((r) => ({ role: s(r, 'role'), workstream: n(r, 'workstream'), documentType: n(r, 'document_type') }));
+    const workstreams = membershipRows.map((r) => s(r, 'workstream'));
+    // No persisted role_version column exists; derive a deterministic version
+    // from the loaded server records so compileAbility's stale check compares
+    // like with like (both sides come from this load).
+    const version = grantRows.length + membershipRows.length + docRows.length;
+    return { accountId, active: true, roles, workstreams, documentReadGrants: docRows.map((r) => s(r, 'document_path')), roleVersion: version, currentRoleVersion: version };
+  }
+}

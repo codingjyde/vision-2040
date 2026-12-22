@@ -1,0 +1,51 @@
+// Validated server configuration. Secrets are server-only: never expose them
+// to clients or log them. Spec: specs/001-system-architecture/tasks.md T007.
+// MODE is parsed before loadConfig is called (see main.ts); loadConfig also
+// validates it here so direct callers fail fast.
+import { validationError } from './errors.js';
+import { parseMode, type Mode } from './mode.js';
+
+export interface Config {
+  nodeEnv: string; mode: Mode; port: number; host: string;
+  databaseUrl: string | undefined; // undefined: web starts without DB, DB routes fail closed (503)
+  googleClientId: string | undefined; googleClientSecret: string | undefined;
+  googleRedirectUri: string; publicBaseUrl: string;
+  sessionTtlSeconds: number;
+  gitRemote: string | undefined; gitAuthoritativeRef: string;
+  gitReadonlyUser: string | undefined;
+}
+
+function requireHttpUrl(value: string, name: string): void {
+  let u: URL;
+  try { u = new URL(value); } catch { throw validationError(`${name} must be a valid URL`); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw validationError(`${name} must use http(s)`);
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const nodeEnv = env.NODE_ENV ?? 'development';
+  const mode = parseMode(env.MODE); // validated before any other field is trusted
+  const production = nodeEnv === 'production';
+  const port = Number(env.PORT ?? 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw validationError('Invalid PORT');
+  const sessionTtlSeconds = Number(env.SESSION_TTL_SECONDS ?? 43200);
+  if (!Number.isInteger(sessionTtlSeconds) || sessionTtlSeconds <= 0) throw validationError('Invalid SESSION_TTL_SECONDS');
+  const publicBaseUrl = env.PUBLIC_BASE_URL ?? 'http://127.0.0.1:3000';
+  const googleRedirectUri = env.GOOGLE_REDIRECT_URI ?? 'http://127.0.0.1:3000/auth/google/callback';
+  requireHttpUrl(publicBaseUrl, 'PUBLIC_BASE_URL');
+  requireHttpUrl(googleRedirectUri, 'GOOGLE_REDIRECT_URI');
+  if (production) {
+    if (!env.DATABASE_URL) throw validationError('DATABASE_URL is required in production');
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw validationError('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required in production');
+  }
+  return {
+    nodeEnv, mode, port,
+    host: env.HOST ?? '127.0.0.1',
+    databaseUrl: env.DATABASE_URL || undefined,
+    googleClientId: env.GOOGLE_CLIENT_ID || undefined,
+    googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+    googleRedirectUri, publicBaseUrl, sessionTtlSeconds,
+    gitRemote: env.GIT_REMOTE || undefined,
+    gitAuthoritativeRef: env.GIT_AUTHORITATIVE_REF ?? 'refs/heads/main',
+    gitReadonlyUser: env.GIT_READONLY_USER || undefined,
+  };
+}

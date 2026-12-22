@@ -1,0 +1,28 @@
+{
+  "name": "erwin-server",
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "dev": "npm run build && node --watch dist/main.js",
+    "test": "npm run build && node --test \"dist/tests/**/*.test.js\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "node-pg-migrate up --migrations-dir ./migrations --database-url-var DATABASE_URL"
+  },
+  "dependencies": {
+    "fastify": "5.12.10",
+    "openid-client": "6.9.1",
+    "@casl/ability": "7.1.4",
+    "pg": "8.23.1",
+    "node-pg-migrate": "9.0.1"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "@types/node": "24.10.2",
+    "@types/pg": "8.15.5"
+  }
+}

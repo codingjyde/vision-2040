@@ -1,0 +1,68 @@
+// Google OIDC routes (T008). Redirect flow with one-use pending logins,
+// server-side sessions, httpOnly/sameSite cookies (Secure in production).
+// CSRF: erwin-csrf cookie (non-HttpOnly, set at callback) plus header.
+// State is checked BEFORE the pending login is burned (peek then consume).
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { unauthenticated, unavailable, forbidden } from '../common/errors.js';
+import { authenticateClaims, isSessionValid, type IdentityProvider, type IdentityStore } from '../repository-service/identity.js';
+import { InMemoryPendingLogins } from '../repository-service/identity.js';
+import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
+
+export interface AuthDeps {
+  identityStore: IdentityStore;
+  provider: IdentityProvider;
+  pendingLogins?: InMemoryPendingLogins;
+  sessionTtlSeconds: number;
+  redirectUri: string; cookieSecure: boolean;
+}
+
+export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
+  const pending = deps.pendingLogins ?? new InMemoryPendingLogins();
+  app.get('/auth/google', async (req, reply) => {
+    privateHeaders(req, reply);
+    const { url, state, nonce, codeVerifier } = await deps.provider.buildAuthorizationUrl({ redirectUri: deps.redirectUri });
+    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier);
+    setCookie(reply, 'erwin_pending', p.id, 600, deps.cookieSecure);
+    return reply.redirect(url.toString());
+  });
+  app.get('/auth/google/callback', async (req, reply) => {
+    privateHeaders(req, reply);
+    const q = req.query as Record<string, string>;
+    const pendingId = readCookies(req)['erwin_pending'];
+    if (!pendingId || !q.state) throw unauthenticated('Login session missing');
+    const peeked = pending.peek(pendingId);
+    if (!peeked || peeked.state !== q.state) throw unauthenticated('State mismatch');
+    const p = pending.consume(pendingId); // burn only after state matches
+    const claims = await deps.provider.exchangeCallback({
+      callbackUrl: `${req.protocol}://${req.hostname}/auth/google/callback?${new URLSearchParams(q).toString()}`,
+      state: p.state, nonce: p.nonce, codeVerifier: p.codeVerifier,
+    });
+    const account = await authenticateClaims(deps.identityStore, claims);
+    const session = await deps.identityStore.createSession(account.id, deps.sessionTtlSeconds);
+    setCookie(reply, 'erwin_session', session.id, deps.sessionTtlSeconds, deps.cookieSecure);
+    setCookie(reply, 'erwin-csrf', session.csrfToken, deps.sessionTtlSeconds, deps.cookieSecure, false);
+    clearCookie(reply, 'erwin_pending', deps.cookieSecure);
+    return reply.redirect('/dashboard');
+  });
+  app.post('/auth/logout', async (req: FastifyRequest, reply) => {
+    privateHeaders(req, reply);
+    const cookies = readCookies(req);
+    const sessionId = cookies['erwin_session'];
+    if (!sessionId) throw unauthenticated('No session');
+    const session = await deps.identityStore.findSession(sessionId);
+    if (!isSessionValid(session)) throw unauthenticated('Session expired');
+    const header = req.headers['x-csrf-token'];
+    const cookieToken = cookies['erwin-csrf'];
+    // Double-submit CSRF: header present AND header equals cookie token AND
+    // both equal the server-side session token. Cookie-only or header-only
+    // requests must fail.
+    const ok = typeof header === 'string' && !!cookieToken &&
+      safeEqual(header, session!.csrfToken) && safeEqual(cookieToken, session!.csrfToken) && safeEqual(header, cookieToken);
+    if (!ok) throw forbidden('Anti-forgery check failed');
+    await deps.identityStore.revokeSession(sessionId);
+    clearCookie(reply, 'erwin_session', deps.cookieSecure);
+    clearCookie(reply, 'erwin-csrf', deps.cookieSecure, false);
+    return reply.code(204).send();
+  });
+}
+export { unavailable };

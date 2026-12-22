@@ -1,0 +1,43 @@
+name: Erwin CI
+on:
+  push:
+    paths: ['code/**', '.github/workflows/erwin-ci.yml']
+  pull_request:
+    paths: ['code/**', '.github/workflows/erwin-ci.yml']
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm, cache-dependency-path: code/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+      - run: python -m pip install PyYAML==6.0.3
+      - run: python -B scripts/check_repository_access.py
+      - run: python -B scripts/check_corpus_metadata.py
+      - run: python scripts/check_markdown_links.py
+      - run: npm ci --prefix code
+      - run: npm --prefix code run typecheck
+      - run: npm --prefix code test
+  migration-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: erwin_test }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/erwin_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm, cache-dependency-path: code/package-lock.json }
+      - run: npm ci --prefix code
+      - run: npm --prefix code run build
+      - run: node node_modules/node-pg-migrate/bin/node-pg-migrate up --migrations-dir ./migrations --database-url-var TEST_DATABASE_URL
+        working-directory: code
+      - run: node --test "dist/tests/integration/**/*.test.js"
+        working-directory: code
