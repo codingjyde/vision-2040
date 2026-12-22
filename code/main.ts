@@ -1,8 +1,9 @@
 // Erwin server entry point (T002). MODE parsed before loadConfig.
 // The web process starts cleanly without a database: health/live works and
 // auth routes are registered only with a real PostgreSQL IdentityStore.
+// Conversation/source routes register only when an Approved policy verifies.
 import Fastify from 'fastify';
-import { loadConfig } from './common/config.js';
+import { loadConfig, type Config } from './common/config.js';
 import { parseMode, shouldStartWeb, shouldStartWorker } from './common/mode.js';
 import { createPool } from './common/database.js';
 import { AppError } from './common/errors.js';
@@ -12,10 +13,58 @@ import { GoogleOidcProvider } from './repository-service/identity.js';
 import { PgIdentityStore, PgBindingStore } from './repository-service/pg-stores.js';
 import { GitReadBoundary, LocalGitRunner } from './repository-service/git-read.js';
 import { InMemoryAuditStore } from './common/audit.js';
-import { InMemoryJobStore, PgJobStore, recoverExpiredLeases, claimJob, completeJob } from './worker/jobs.js';
+import { InMemoryJobStore, PgJobStore, recoverExpiredLeases, claimJob, completeJob, failJob } from './worker/jobs.js';
+import { dispatchJob } from './worker/dispatch.js';
 import { PgOutboxStore, relayOutbox } from './worker/outbox.js';
+import { registerConversationRoutes, sessionAccountResolver, type ConversationDeps } from './web/conversations.js';
+import { InMemoryConversationStore, PgConversationStore } from './repository-service/conversations.js';
+import { canRead } from './retrieval/search.js';
+import { GenerationStore, PgGenerationStore } from './retrieval/generations.js';
+import { ReconcileState } from './worker/reconcile-index.js';
+import { ErwinAgent } from './agents/agent.js';
+import { FixtureGateway, HttpGateway, QueuedGateway, RateGate, fixtureEgressPolicy, type EgressPolicy, type Gateway } from './agents/gateway.js';
+import { approvedFixturePolicy } from './tests/fixtures/local.js';
+import { assertApprovedPolicy, loadPolicy, type AccessPolicy } from './repository-service/authorisation.js';
 
-async function startWeb(config: ReturnType<typeof loadConfig>) {
+export { dispatchJob, type DispatchDeps, type DispatchResult } from './worker/dispatch.js';
+
+function buildEgressPolicy(config: Config): EgressPolicy {
+  if (config.fixtureMode) return fixtureEgressPolicy();
+  const endpoints = config.providerBaseUrl ? [config.providerBaseUrl] : [];
+  const models = [...new Set([config.chatModel, config.embedModel, ...config.fallbackModels].filter((m): m is string => !!m))];
+  return { approvedEndpoints: endpoints, approvedContentClasses: config.egressContentClasses, approvedModels: models, fallbackModels: config.fallbackModels };
+}
+function buildGateway(config: Config): Gateway | null {
+  if (config.fixtureMode) return new FixtureGateway();
+  if (config.providerBaseUrl && config.chatModel && config.embedModel) {
+    const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel });
+    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels });
+  }
+  return null;
+}
+
+function attachAgent(deps: ConversationDeps, config: Config, agent: ErwinAgent | undefined, gateway: Gateway | undefined, egress: EgressPolicy | undefined): ConversationDeps {
+  if (agent) deps.agent = agent;
+  if (gateway) deps.gateway = gateway as NonNullable<ConversationDeps['gateway']>;
+  if (egress) {
+    deps.egressPolicy = egress;
+    if (config.fixtureMode) { deps.gatewayEndpoint = 'fixture://local'; deps.gatewayModel = 'fixture-chat-1'; }
+    else if (config.providerBaseUrl) deps.gatewayEndpoint = config.providerBaseUrl;
+    if (config.chatModel) deps.gatewayModel = config.chatModel;
+  }
+  deps.syntheticOnly = config.syntheticOnly;
+  return deps;
+}
+function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egress?: EgressPolicy } {
+  const gateway = buildGateway(config);
+  if (!gateway) return {};
+  const egress = buildEgressPolicy(config);
+  const endpoint = config.fixtureMode ? 'fixture://local' : config.providerBaseUrl!;
+  const model = config.fixtureMode ? 'fixture-chat-1' : config.chatModel!;
+  return { agent: new ErwinAgent(gateway, egress, endpoint, model), gateway, egress };
+}
+
+async function startWeb(config: Config) {
   const app = Fastify({ logger: false });
   const pool = createPool(config.databaseUrl);
   registerHealthRoutes(app, pool);
@@ -28,15 +77,41 @@ async function startWeb(config: ReturnType<typeof loadConfig>) {
       cookieSecure: config.nodeEnv === 'production',
     });
   }
-  // Retain production stores on the app instance for route/worker wiring
-  // instead of discarding them. PgBindingStore loads ServerBinding from
-  // role_grants/memberships/document_read_grants (fail closed).
   if (pool) (app as unknown as { bindingStore: PgBindingStore }).bindingStore = new PgBindingStore(pool);
   if (config.gitRemote) {
-    // Private Git read boundary, read-only role only (GIT_READONLY_USER).
     const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore());
     (app as unknown as { gitReadBoundary: GitReadBoundary }).gitReadBoundary = boundary;
     (app as unknown as { gitReadBoundary: GitReadBoundary; gitAuthoritativeRef: string }).gitAuthoritativeRef = config.gitAuthoritativeRef;
+  }
+  const { agent, gateway, egress } = agentDeps(config);
+  if (pool) {
+    try {
+      const policy: AccessPolicy = await loadPolicy('corpus/governance/erwin-access-policy.json');
+      assertApprovedPolicy(policy); // fail closed: no routes when policy is not Approved
+      const pgGenerations = new PgGenerationStore(pool as never);
+      let cached: ReturnType<PgGenerationStore['loadActive']> extends Promise<infer T> ? T : never = null;
+      const deps = attachAgent({
+        store: new PgConversationStore(pool as never), jobs: new PgJobStore(pool),
+        policy, canRead,
+        getGeneration: () => cached,
+        loadBinding: (id) => new PgBindingStore(pool).loadBinding(id),
+        requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+      }, config, agent, gateway, egress);
+      void pgGenerations.loadActive().then((g) => { cached = g; }).catch(() => { cached = null; });
+      registerConversationRoutes(app, deps);
+    } catch (e) {
+      console.error('conversation routes not registered: policy/index verification failed:', e instanceof Error ? e.message : e);
+    }
+  } else if (config.demoMode && config.fixtureMode) {
+    // Demo header auth only in fixture mode, and demo mode is rejected in production by loadConfig.
+    const generationStore = new GenerationStore();
+    registerConversationRoutes(app, attachAgent({
+      store: new InMemoryConversationStore(), jobs: new InMemoryJobStore(), policy: approvedFixturePolicy(), canRead,
+      getGeneration: () => generationStore.active(),
+      requireAccount: async (req) => { const id = req.headers['x-account-id']; if (typeof id !== 'string' || !id) throw new Error('unauthenticated'); return { id }; },
+    }, config, agent, gateway, egress));
+  } else if (config.demoMode) {
+    console.error('demo mode requires FIXTURE_MODE=true; conversation routes not registered');
   }
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof AppError) return reply.code(err.statusCode).send({ category: err.category, message: err.message });
@@ -46,15 +121,51 @@ async function startWeb(config: ReturnType<typeof loadConfig>) {
   return app;
 }
 
-async function startWorker(config: ReturnType<typeof loadConfig>) {
+async function startWorker(config: Config) {
   const pool = createPool(config.databaseUrl);
   const store = pool ? new PgJobStore(pool) : new InMemoryJobStore();
+  const generationStore = new GenerationStore();
+  const pgGenerations = pool ? new PgGenerationStore(pool as never) : null;
+  const { agent, gateway, egress } = agentDeps(config);
+  let policy: AccessPolicy | undefined;
+  try { policy = await loadPolicy('corpus/governance/erwin-access-policy.json'); assertApprovedPolicy(policy); } catch (e) { console.error('worker policy not approved; answer jobs will fail closed:', e instanceof Error ? e.message : e); }
+  let cachedGeneration: ReturnType<GenerationStore['active']> = null;
+  const loadBinding = pool
+    ? (id: string) => new PgBindingStore(pool).loadBinding(id)
+    : async () => { throw new AppError('unavailable', 'No binding store configured for worker'); };
+  const conversationDeps = attachAgent({
+    store: pool ? new PgConversationStore(pool as never) : new InMemoryConversationStore(),
+    jobs: store,
+    policy: policy ?? { version: '', status: '', approval_record: null, default_effect: 'deny', workstreams: [], roles: {}, decision_authorities: {}, access_classes: {}, write_rules: [], workflow: {} },
+    canRead,
+    getGeneration: () => cachedGeneration,
+    loadBinding,
+    requireAccount: async () => { throw new AppError('unauthenticated', 'Worker has no HTTP account context'); },
+  }, config, agent, gateway, egress);
+  const reconcileState = pool || config.gitRemote ? new ReconcileState(generationStore, {
+    headResolver: async (commit) => {
+      if (!config.gitRemote) return false;
+      try {
+        const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore());
+        return (await boundary.resolveAuthoritativeCommit(config.gitAuthoritativeRef)) === commit;
+      } catch { return false; }
+    },
+  }) : undefined;
   console.log('erwin worker started');
   const tick = async () => {
-    if (pool) await relayOutbox(new PgOutboxStore(pool), store); // outbox before claiming, each tick
+    if (pool) await relayOutbox(new PgOutboxStore(pool), store);
     await recoverExpiredLeases(store);
+    if (pgGenerations) { try { cachedGeneration = await pgGenerations.loadActive(); } catch { cachedGeneration = null; } }
     const job = await claimJob(store, 'worker-1');
-    if (job) await completeJob(store, job.id, job.attemptToken!);
+    if (!job) return;
+    try {
+      const result = await dispatchJob(job, { conversations: conversationDeps, ...(reconcileState ? { reconcileState } : {}) });
+      if (!result.dispatched) console.log(`job ${job.id} (${job.kind}) skipped: ${result.reason ?? 'unknown kind'}`);
+      await completeJob(store, job.id, job.attemptToken!);
+    } catch (e) {
+      console.error(`job ${job.id} (${job.kind}) failed:`, e instanceof Error ? e.message : e);
+      try { await failJob(store, job.id, job.attemptToken!); } catch { /* lease already expired; recovery will retry */ }
+    }
   };
   const timer = setInterval(() => { tick().catch(() => undefined); }, 5000);
   return () => { clearInterval(timer); if (pool) void pool.end(); };

@@ -13,6 +13,11 @@ export interface Config {
   sessionTtlSeconds: number;
   gitRemote: string | undefined; gitAuthoritativeRef: string;
   gitReadonlyUser: string | undefined;
+  decisionDraftsEnabled: boolean;
+  demoMode: boolean; fixtureMode: boolean; syntheticOnly: boolean;
+  providerBaseUrl: string | undefined; providerApiKey: string | undefined;
+  chatModel: string | undefined; embedModel: string | undefined;
+  fallbackModels: string[]; egressContentClasses: string[];
 }
 
 function requireHttpUrl(value: string, name: string): void {
@@ -33,6 +38,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const googleRedirectUri = env.GOOGLE_REDIRECT_URI ?? 'http://127.0.0.1:3000/auth/google/callback';
   requireHttpUrl(publicBaseUrl, 'PUBLIC_BASE_URL');
   requireHttpUrl(googleRedirectUri, 'GOOGLE_REDIRECT_URI');
+  const demoMode = env.ERWIN_DEMO_MODE === '1';
+  if (demoMode && production) throw validationError('ERWIN_DEMO_MODE is forbidden in production');
   if (production) {
     if (!env.DATABASE_URL) throw validationError('DATABASE_URL is required in production');
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw validationError('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required in production');
@@ -47,5 +54,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitRemote: env.GIT_REMOTE || undefined,
     gitAuthoritativeRef: env.GIT_AUTHORITATIVE_REF ?? 'refs/heads/main',
     gitReadonlyUser: env.GIT_READONLY_USER || undefined,
+    decisionDraftsEnabled: env.DECISION_DRAFTS_ENABLED === 'true', // T031 gate: default false
+    demoMode, fixtureMode: env.FIXTURE_MODE === 'true', syntheticOnly: env.FIXTURE_MODE === 'true',
+    providerBaseUrl: env.PROVIDER_BASE_URL || undefined,
+    providerApiKey: env.PROVIDER_API_KEY || undefined,
+    chatModel: env.CHAT_MODEL || undefined,
+    embedModel: env.EMBED_MODEL || undefined,
+    fallbackModels: (env.PROVIDER_FALLBACK_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    egressContentClasses: (env.EGRESS_CONTENT_CLASSES ?? 'team,workstream,restricted').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }

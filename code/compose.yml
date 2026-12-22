@@ -1,3 +1,6 @@
+# Fixture startup (T014): loopback-only synthetic accounts and a disposable
+# Git source live in code/tests/fixtures/local.ts; start them with the test
+# suite, not as compose services. Production secrets stay out of compose.
 services:
   db:
     image: pgvector/pgvector:pg17

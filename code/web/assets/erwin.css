@@ -1,0 +1,7 @@
+:root { color-scheme: light; --ink: #1c1a16; --accent: #7a1f2b; }
+body { font-family: Georgia, 'Times New Roman', serif; color: var(--ink); margin: 0; background: #faf7f2; }
+.page { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+.button { display: inline-block; padding: .6rem 1.1rem; background: var(--accent); color: #fff; text-decoration: none; border-radius: .25rem; }
+.muted { color: #6b655c; }
+.response { border-top: 1px solid #ddd3c4; padding: 1rem 0; }
+.meta { color: #6b655c; font-size: .9rem; }
