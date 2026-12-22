@@ -34,6 +34,17 @@ import { PgNotificationStore } from './worker/task-notifications.js';
 import { ZeptoMailAdapter } from './worker/zeptomail.js';
 import { HttpGitHubBoundary } from './repository-service/git-publish.js';
 import { enqueuePublication } from './repository-service/git-publish.js';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Resolve the access policy from the repo root whether started in repo root or code/. */
+function resolvePolicyPath(): string {
+  const rel = 'corpus/governance/erwin-access-policy.json';
+  if (existsSync(rel)) return rel;
+  const parent = join(process.cwd(), '..', rel);
+  if (existsSync(parent)) return parent;
+  return rel;
+}
 // NOTE: Chunk 3 production wiring is fail-closed. The live access policy is
 // Proposed, so the try/catch below leaves all Chunk 3 routes unregistered
 // until an Approved policy, bound approvers and a GitHub boundary exist.
@@ -100,7 +111,7 @@ async function startWeb(config: Config) {
   const { agent, gateway, egress } = agentDeps(config);
   if (pool) {
     try {
-      const policy: AccessPolicy = await loadPolicy('corpus/governance/erwin-access-policy.json');
+      const policy: AccessPolicy = await loadPolicy(resolvePolicyPath());
       assertApprovedPolicy(policy); // fail closed: no routes when policy is not Approved
       const pgGenerations = new PgGenerationStore(pool as never);
       let cached: ReturnType<PgGenerationStore['loadActive']> extends Promise<infer T> ? T : never = null;
@@ -169,7 +180,7 @@ async function startWorker(config: Config) {
   const pgGenerations = pool ? new PgGenerationStore(pool as never) : null;
   const { agent, gateway, egress } = agentDeps(config);
   let policy: AccessPolicy | undefined;
-  try { policy = await loadPolicy('corpus/governance/erwin-access-policy.json'); assertApprovedPolicy(policy); } catch (e) { console.error('worker policy not approved; answer jobs will fail closed:', e instanceof Error ? e.message : e); }
+  try { policy = await loadPolicy(resolvePolicyPath()); assertApprovedPolicy(policy); } catch (e) { console.error('worker policy not approved; answer jobs will fail closed:', e instanceof Error ? e.message : e); }
   let cachedGeneration: ReturnType<GenerationStore['active']> = null;
   const loadBinding = pool
     ? (id: string) => new PgBindingStore(pool).loadBinding(id)
