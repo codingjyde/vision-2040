@@ -24,6 +24,20 @@ import { ReconcileState } from './worker/reconcile-index.js';
 import { ErwinAgent } from './agents/agent.js';
 import { FixtureGateway, HttpGateway, QueuedGateway, RateGate, fixtureEgressPolicy, type EgressPolicy, type Gateway } from './agents/gateway.js';
 import { approvedFixturePolicy } from './tests/fixtures/local.js';
+import { registerDecisionDraftRoutes } from './web/decision-drafts.js';
+import { registerTaskRoutes } from './web/tasks.js';
+import { registerDashboardRoutes } from './web/dashboard.js';
+import { PgApprovalStore } from './repository-service/approval.js';
+import { LocalGitWrite } from './repository-service/decision-draft.js';
+import { PgDashboardStore, FixtureGoalsSource, GitGoalsSource } from './repository-service/dashboard.js';
+import { PgNotificationStore } from './worker/task-notifications.js';
+import { ZeptoMailAdapter } from './worker/zeptomail.js';
+import { HttpGitHubBoundary } from './repository-service/git-publish.js';
+import { enqueuePublication } from './repository-service/git-publish.js';
+// NOTE: Chunk 3 production wiring is fail-closed. The live access policy is
+// Proposed, so the try/catch below leaves all Chunk 3 routes unregistered
+// until an Approved policy, bound approvers and a GitHub boundary exist.
+// Tests exercise the same handlers against in-memory stores and fakes.
 import { assertApprovedPolicy, loadPolicy, type AccessPolicy } from './repository-service/authorisation.js';
 
 export { dispatchJob, type DispatchDeps, type DispatchResult } from './worker/dispatch.js';
@@ -99,6 +113,33 @@ async function startWeb(config: Config) {
       }, config, agent, gateway, egress);
       void pgGenerations.loadActive().then((g) => { cached = g; }).catch(() => { cached = null; });
       registerConversationRoutes(app, deps);
+      // Chunk 3 routes share the approved policy. Approver resolution and
+      // the GitHub publish boundary are not yet bound in production, so
+      // drafts/tasks resolve no approver (held pending) and publication is
+      // not enqueued. Decision drafts remain gated by config.
+      const approvalStore = new PgApprovalStore(pool);
+      const bindingStore = new PgBindingStore(pool);
+      const bindingLookup = { listDecisionApprovers: (ws: string) => bindingStore.listDecisionApprovers(ws) };
+      const resolveApprover = async (role: string, workstream: string): Promise<string | null> => { if (role === 'decision_approver') { const list = await bindingStore.listDecisionApprovers(workstream); return list.length === 1 ? list[0]!.accountId : null; } return null; };
+      const loadBinding = (id: string) => new PgBindingStore(pool).loadBinding(id);
+      const convStore = deps.store;
+      registerDecisionDraftRoutes(app, {
+        store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled,
+        loadBinding, resolveApprover,
+        conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
+        requestBelongs: async (rid, cid) => { const r = await convStore.getRequestById(rid); return r?.conversationId === cid; },
+        requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+      });
+      registerTaskRoutes(app, {
+        store: approvalStore, conversations: convStore, policy, bindingLookup,
+        checker: { canView: async () => false }, loadBinding, resolveApprover,
+        requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+      });
+      registerDashboardRoutes(app, {
+        store: approvalStore, programme: new PgDashboardStore(pool), goals: config.nodeEnv === 'production' || config.gitRemote ? new GitGoalsSource(new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore()), config.gitAuthoritativeRef) : new FixtureGoalsSource(),
+        getModelStatus: () => ({ status: gateway ? 'available' : 'unavailable', endpoint: config.providerBaseUrl ?? null, model: config.chatModel ?? null }),
+        requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+      });
     } catch (e) {
       console.error('conversation routes not registered: policy/index verification failed:', e instanceof Error ? e.message : e);
     }

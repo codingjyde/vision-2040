@@ -108,7 +108,9 @@ test('jobs: idempotent enqueue, claim, completion only against active claim', as
 test('config rejects fixture mode in production; mode parsing', () => {
   assert.throws(() => loadConfig({ NODE_ENV: 'production' }), AppError);
   assert.throws(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://x', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', PUBLIC_BASE_URL: 'ftp://x' }), AppError);
-  assert.equal(loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://x', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', PUBLIC_BASE_URL: 'https://x.example' }).mode, 'all');
+  assert.throws(() => loadConfig({ NODE_ENV: 'production', FIXTURE_MODE: 'true', DATABASE_URL: 'postgres://x', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', GIT_REMOTE: 'https://example.invalid/repo.git', PUBLIC_BASE_URL: 'https://x.example' }), AppError);
+  assert.throws(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://x', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', PUBLIC_BASE_URL: 'https://x.example' }), AppError);
+  assert.equal(loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://x', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', GIT_REMOTE: 'https://example.invalid/repo.git', PUBLIC_BASE_URL: 'https://x.example' }).mode, 'all');
   assert.throws(() => loadConfig({ MODE: 'bogus' }), AppError);
   assert.equal(parseMode(undefined), 'all');
   assert.throws(() => parseMode('bogus'));

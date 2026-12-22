@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
+import { forbidden } from '../common/errors.js';
 // Shared headers for private/auth responses: never cache, correlate by id.
 export function privateHeaders(req: FastifyRequest, reply: FastifyReply): void {
   reply.header('Cache-Control', 'no-store');
@@ -38,4 +39,28 @@ export function safeEqual(a: string | undefined, b: string): boolean {
   const ab = Buffer.from(a); const bb = Buffer.from(b);
   if (ab.length !== bb.length) return false;
   return timingSafeEqual(ab, bb);
+}
+
+export function parseFormBody(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of raw.split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = decodeURIComponent((eq >= 0 ? pair.slice(0, eq) : pair).replace(/\+/g, ' '));
+    const v = decodeURIComponent((eq >= 0 ? pair.slice(eq + 1) : '').replace(/\+/g, ' '));
+    out[k] = v;
+  }
+  return out;
+}
+export function registerFormParser(app: { addContentTypeParser: (ct: string, opts: unknown, handler: (req: unknown, body: string, done: (e: Error | null, v?: unknown) => void) => void) => void }): void {
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => { try { done(null, parseFormBody(body as string)); } catch (e) { done(e as Error); } });
+}
+export function requireCsrf(req: FastifyRequest, account: { session?: { csrfToken: string } }): void {
+  if (!account.session) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const header = req.headers['x-csrf-token'];
+  const field = typeof body['erwin-csrf'] === 'string' ? body['erwin-csrf'] : (typeof body['csrfToken'] === 'string' ? body['csrfToken'] : undefined);
+  const cookie = readCookies(req)['erwin-csrf'];
+  const token = typeof header === 'string' ? header : field;
+  if (typeof token !== 'string' || !cookie || !safeEqual(token, account.session.csrfToken) || !safeEqual(cookie, account.session.csrfToken)) throw forbidden('Anti-forgery check failed');
 }

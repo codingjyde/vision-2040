@@ -3,10 +3,17 @@
 import type { Job } from './jobs.js';
 import { processRequestJob, type ConversationDeps } from '../web/conversations.js';
 import { handleReconcileJob, type CommitEvent, type ReconcileState } from './reconcile-index.js';
+import { handlePublishJob } from './publish.js';
+import { sendUrgent, sendDailyDigest, escalateOverdue, type NotificationDeps } from './task-notifications.js';
+import type { GitHubBoundary } from '../repository-service/git-publish.js';
+import type { ApprovalStore } from '../repository-service/approval.js';
+import type { AccessPolicy } from '../repository-service/authorisation.js';
 
 export interface DispatchDeps {
   conversations: ConversationDeps;
   reconcileState?: ReconcileState;
+  publish?: { store: ApprovalStore; github: GitHubBoundary; policy: AccessPolicy; baseRef?: string };
+  notifications?: NotificationDeps;
 }
 export interface DispatchResult { dispatched: boolean; kind: string; reason?: string }
 export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<DispatchResult> {
@@ -19,6 +26,30 @@ export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<Dispatc
       const event = job.payload.event as CommitEvent | undefined;
       if (!event) return { dispatched: false, kind: job.kind, reason: 'reconcile job payload missing event' };
       await handleReconcileJob(deps.reconcileState, event);
+      return { dispatched: true, kind: job.kind };
+    }
+    case 'publish-draft': {
+      if (!deps.publish) return { dispatched: false, kind: job.kind, reason: 'no publish boundary configured' };
+      await handlePublishJob(deps.publish, job);
+      return { dispatched: true, kind: job.kind };
+    }
+    case 'notify-urgent': {
+      if (!deps.notifications) return { dispatched: false, kind: job.kind, reason: 'no notification deps configured' };
+      const task = await deps.notifications.store.getTask(String(job.payload.taskId));
+      if (!task) return { dispatched: false, kind: job.kind, reason: 'task not found' };
+      await sendUrgent(deps.notifications, task);
+      return { dispatched: true, kind: job.kind };
+    }
+    case 'notify-digest': {
+      if (!deps.notifications) return { dispatched: false, kind: job.kind, reason: 'no notification deps configured' };
+      await sendDailyDigest(deps.notifications, String(job.payload.accountId), String(job.payload.date));
+      return { dispatched: true, kind: job.kind };
+    }
+    case 'notify-escalation': {
+      if (!deps.notifications) return { dispatched: false, kind: job.kind, reason: 'no notification deps configured' };
+      const task = await deps.notifications.store.getTask(String(job.payload.taskId));
+      if (!task) return { dispatched: false, kind: job.kind, reason: 'task not found' };
+      await escalateOverdue(deps.notifications, task, String(job.payload.ownerId ?? task.assigneeId ?? ''));
       return { dispatched: true, kind: job.kind };
     }
     default:

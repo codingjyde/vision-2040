@@ -1,0 +1,75 @@
+services:
+  erwin:
+    build: .
+    environment:
+      NODE_ENV: production
+      MODE: all
+      DATABASE_URL: ${DATABASE_URL:?required}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?required}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?required}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:?required}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?required}
+      GIT_REMOTE: ${GIT_REMOTE:?required}
+      DECISION_DRAFTS_ENABLED: "false"
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-}
+      ZEPTOMAIL_ENDPOINT: ${ZEPTOMAIL_ENDPOINT:-}
+      ZEPTOMAIL_TOKEN: ${ZEPTOMAIL_TOKEN:-}
+      ZEPTOMAIL_FROM: ${ZEPTOMAIL_FROM:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    expose:
+      - "3000"
+    # No host port: TLS termination is handled by the proxy below.
+  migrate:
+    build: .
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?required}
+    command: ["npm", "run", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-erwin}
+      POSTGRES_USER: ${POSTGRES_USER:-erwin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-erwin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  # TLS entry placeholder: Traefik (or Caddy) terminates TLS and forwards to erwin:3000.
+  # Set TLS_CERT/TLS_KEY (Traefik) or enable Caddy automatic HTTPS in front of this stack.
+  proxy:
+    image: traefik:v3
+    command:
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?required}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--providers.docker=true"
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - erwin
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.erwin.rule=Host(`${ERWIN_HOST:?required}`)"
+      - "traefik.http.routers.erwin.tls.certresolver=letsencrypt"
+      - "traefik.http.services.erwin.loadbalancer.server.port=3000"
+volumes:
+  pgdata:
+  letsencrypt:

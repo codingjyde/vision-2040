@@ -23,7 +23,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
     return { id: s(r, 'id'), issuer: s(r, 'issuer'), subject: s(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record') };
   }
   private toSession(r: Row): SessionRecord {
-    return { id: s(r, 'id'), accountId: s(r, 'account_id'), csrfToken: s(r, 'csrf_token'), createdAt: s(r, 'created_at'), expiresAt: s(r, 'expires_at'), revokedAt: n(r, 'revoked_at') };
+    return { id: s(r, 'id'), accountId: s(r, 'account_id'), csrfToken: s(r, 'csrf_token'), createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : s(r, 'created_at'), expiresAt: r.expires_at instanceof Date ? r.expires_at.toISOString() : s(r, 'expires_at'), revokedAt: r.revoked_at instanceof Date ? r.revoked_at.toISOString() : n(r, 'revoked_at') };
   }
   // Queryable-bound variants so a transaction client can run the same logic.
   private async findByIssuerSubjectQ(q: Queryable, issuer: string, subject: string): Promise<AccountRecord | null> {
@@ -94,6 +94,12 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
 // accounts and any query error throw; no caller-supplied scope is accepted.
 export class PgBindingStore {
   constructor(private readonly pool: pg.Pool) {}
+  async listDecisionApprovers(workstream: string): Promise<ServerBinding[]> {
+    const { rows } = await this.pool.query<Row>("SELECT DISTINCT account_id FROM role_grants WHERE role='decision_approver' AND active AND workstream=$1", [workstream]);
+    const out: ServerBinding[] = [];
+    for (const r of rows) { try { out.push(await this.loadBinding(r.account_id as string)); } catch { /* inactive/unknown: excluded, fail-closed elsewhere */ } }
+    return out;
+  }
   async loadBinding(accountId: string): Promise<ServerBinding> {
     if (!accountId) throw forbidden('Account id required');
     let accountRows: Row[]; let grantRows: Row[]; let membershipRows: Row[]; let docRows: Row[];

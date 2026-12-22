@@ -18,6 +18,9 @@ export interface Config {
   providerBaseUrl: string | undefined; providerApiKey: string | undefined;
   chatModel: string | undefined; embedModel: string | undefined;
   fallbackModels: string[]; egressContentClasses: string[];
+  githubToken: string | undefined; githubRepo: string | undefined;
+  zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFrom: string | undefined;
+  operatorId: string | undefined;
 }
 
 function requireHttpUrl(value: string, name: string): void {
@@ -40,9 +43,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   requireHttpUrl(googleRedirectUri, 'GOOGLE_REDIRECT_URI');
   const demoMode = env.ERWIN_DEMO_MODE === '1';
   if (demoMode && production) throw validationError('ERWIN_DEMO_MODE is forbidden in production');
+  if (env.FIXTURE_MODE === 'true' && production) throw validationError('FIXTURE_MODE is forbidden in production');
   if (production) {
     if (!env.DATABASE_URL) throw validationError('DATABASE_URL is required in production');
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw validationError('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required in production');
+    if (!env.GIT_REMOTE) throw validationError('GIT_REMOTE is required in production');
   }
   return {
     nodeEnv, mode, port,
@@ -62,5 +67,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     embedModel: env.EMBED_MODEL || undefined,
     fallbackModels: (env.PROVIDER_FALLBACK_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     egressContentClasses: (env.EGRESS_CONTENT_CLASSES ?? 'team,workstream,restricted').split(',').map((s) => s.trim()).filter(Boolean),
+    githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
+    zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
+    operatorId: env.ERWIN_OPERATOR_ID || undefined,
   };
 }
