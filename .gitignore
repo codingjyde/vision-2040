@@ -12,3 +12,7 @@ living-word-missions-audio/
 corpus/_deckbuild/node_modules/
 .codex-attachments/
 *.zip
+
+# Windows NTFS Zone.Identifier metadata
+*.Zone.Identifier
+*:Zone.Identifier
