@@ -1,26 +1,24 @@
-# Vision 2040 Organisational Knowledge Repository
+# Ask Erwin — Specifications
 
-This site is a curated entry point into the Rhema Nigeria Vision 2040 organisational knowledge repository.
+Owner: Rhema Nigeria
 
-The repository itself remains the source of truth. This site does not duplicate the full handbook or reorganise the knowledge structure. It helps leaders and contributors find the current documents quickly.
+Purpose: Hold the specifications for Ask Erwin, the ChatUI that sits on top of this repository.
 
-## Start Here
+Status: Draft
 
-- [Leadership Handbook](leadership-handbook.md)
-- [Principles](principles.md)
-- [Sources](sources.md)
-- [Decisions](decisions.md)
-- [Templates](templates.md)
+The former MkDocs site pages have moved to `corpus/docs/`. This folder is dedicated to Ask Erwin specifications only.
 
-## Repository Context
+## Contents
 
-- [README.md](https://github.com/codingjyde/vision-2040/blob/main/README.md)
-- [ORG.md](https://github.com/codingjyde/vision-2040/blob/main/ORG.md)
-- [AGENTS.md](https://github.com/codingjyde/vision-2040/blob/main/AGENTS.md)
+- [Brand colours and typography](brand.md) — primary, neutral, cool neutral, and warm neutral palette; Adobe Garamond Pro and Inter.
+- [Glossary](glossary.md) — Request, Response, Prompt, Conversation, Conversation Group, Project, Task, and related terms.
+- [Mockup](mockup.html) — visual reference for the Conversations and Tasks pages.
+- [Dashboard mockup](dashboard.html) — visual reference for the post-login dashboard.
+- [Login mockup](login.html) — visual reference for the sign-in page.
+- [Proposed ARCH-016 amendment: BYOM](arch-016-amendment-byom.md) — server-side, vaulted keys, whitelist with admin approval.
 
-## How To Use This Site
+## Specification work
 
-Use this site for discovery and navigation.
-
-Use the repository files for editing, review, and source-of-truth maintenance.
-
+- Constitution: `.specify/memory/constitution.md` (v1.0.1)
+- First feature spec: `specs/001-system-architecture/spec.md`
+- Architecture decisions: `corpus/organisational-intelligence-platform-architecture/22-architecture-decision-register.md` (ARCH-001–016 approved, ARCH-017–030 pending)

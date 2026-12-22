@@ -7,3 +7,8 @@ living-word-missions-audio/
 
 # Local Graphify index
 /graphify-out/
+
+# Deck build dependencies and ephemeral attachments
+corpus/_deckbuild/node_modules/
+.codex-attachments/
+*.zip
