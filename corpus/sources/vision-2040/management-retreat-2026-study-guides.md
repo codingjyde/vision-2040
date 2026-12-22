@@ -1,3 +1,24 @@
+---
+id: sources-vision-2040-management-retreat-2026-study-guides
+title: 'Source Summary: Management Retreat 2026 Study Guides'
+purpose: Summarise the essence of the three study guides and presentations developed for the Rhema Nigeria
+  Management Retreat 2026, themed "The Original Intent", in ChatGPT conversations. This summary does not replace
+  the sources. The source PDFs are preserved in [vision-2040/](index.md).
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: Management Retreat 2026 Study Guides
 
 Document: Source Summary: Management Retreat 2026 Study Guides

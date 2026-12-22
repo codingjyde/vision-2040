@@ -1,3 +1,22 @@
+---
+id: sources-vision-2040-study-guides-training-the-leaders-who-will-execute-vision-2040-v0-1
+title: Training the Leaders Who Will Execute Vision 2040
+purpose: Repository record for TRAINING THE LEADERS WHO WILL EXECUTE VISION 2040.
+kind: document
+owner: null
+status: Draft
+version: '0.1'
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/study-guides/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Management Retreat 2026 study-guide register.
+last_updated: null
+retrieval: reference
+---
+
 # TRAINING THE LEADERS WHO WILL EXECUTE VISION 2040
 
 ## Building the Leadership Capacity to Carry the Vision

@@ -1,3 +1,42 @@
+---
+id: guides-leadership-handbook-index
+title: Vision 2040 Leadership Handbook
+purpose: The Vision 2040 Leadership Handbook contains leadership guides for the nine workstream leads responsible
+  for the 2026-2027 restructuring phase.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 1.1.1
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/workstreams-overview.md
+- corpus/sources/vision-2040-goals.md
+- corpus/sources/workstream-kpi-framework-summary.md
+- corpus/templates/leadership-guide-template.md
+- corpus/principles/build-before-scale.md
+- corpus/principles/governance-removes-friction.md
+- corpus/principles/capabilities-before-departments.md
+- corpus/decisions/0001-use-leadership-guides-instead-of-job-descriptions.md
+- corpus/decisions/0002-use-source-summaries-for-handbook-alignment.md
+- corpus/guides/leadership-handbook/review-checklist.md
+- corpus/guides/leadership-handbook/source-reference-matrix.md
+- corpus/guides/leadership-handbook/lg01-governance-and-leadership.md
+- corpus/guides/leadership-handbook/lg02-organisation-design-and-capability.md
+- corpus/guides/leadership-handbook/lg03-campus-expansion-model.md
+- corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md
+- corpus/guides/leadership-handbook/lg05-aftergrad-missions-and-alumni.md
+- corpus/guides/leadership-handbook/lg06-finance-stewardship-and-sustainability.md
+- corpus/guides/leadership-handbook/lg07-data-insights-and-reporting.md
+- corpus/guides/leadership-handbook/lg08-communications-brand-and-engagement.md
+- corpus/guides/leadership-handbook/lg09-publications-translation-and-knowledge-resources.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Vision 2040 Leadership Handbook
 
 Owner: Vision 2040 PMO

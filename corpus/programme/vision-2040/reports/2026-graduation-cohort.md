@@ -1,3 +1,22 @@
+---
+id: programme-vision-2040-reports-2026-graduation-cohort
+title: 2026 Graduation Cohort
+purpose: This document records the graduation figures for the 2026 Rhema Nigeria 2-year diploma course cohort,
+  by campus and by programme level.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-10-23'
+retrieval: reference
+---
+
 # 2026 Graduation Cohort
 
 | Document | 2026 Graduation Cohort |

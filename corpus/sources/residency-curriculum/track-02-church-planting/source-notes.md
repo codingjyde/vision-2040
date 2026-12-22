@@ -1,3 +1,27 @@
+---
+id: sources-residency-curriculum-track-02-church-planting-source-notes
+title: Church planting source notes
+purpose: Repository record for Church planting source notes.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/incoming/CPE-CN-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/residency-curriculum/incoming/CPE-SH-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/residency-curriculum/incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/residency-curriculum/incoming/CPC-CN-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Leaders Developing
+  Leaders/Copy of 03LDR-03LDL UNIT2.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Church planting source notes
 
 ## Document Control

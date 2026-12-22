@@ -1,3 +1,24 @@
+---
+id: sources-vision-2040-study-guides-vision-2040-the-execution-plan-v0-4
+title: 'Vision 2040: The Execution Plan'
+purpose: To establish a common approach to developing and maintaining executable plans for the fifteen goals.
+kind: historical
+owner: null
+status: Superseded
+version: '0.4'
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/study-guides/index.md
+- docs/conflict-register.md
+approval_status: unapproved
+review_cycle: null
+provenance: Management Retreat 2026 study-guide register and CONFLICT-003.
+last_updated: null
+retrieval: excluded
+superseded_by: corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+---
+
 # RHEMA NIGERIA
 Management Retreat 2026
 

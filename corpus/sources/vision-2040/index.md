@@ -1,3 +1,22 @@
+---
+id: sources-vision-2040-index
+title: Vision 2040 Sources
+purpose: Preserve the source PDFs for Vision 2040 programme work, mined from the ChatGPT export. These files
+  are the originals. Other documents should reference them, not copy their content.
+kind: navigation
+owner: Rhema Nigeria
+status: Draft
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Vision 2040 Sources
 
 Owner: Rhema Nigeria
@@ -15,7 +34,8 @@ Status: Draft
 | [RHEMA-Nigeria-Vision-2040.pdf](RHEMA-Nigeria-Vision-2040.pdf) | Presentation deck, 18 December 2025 | ChatGPT export, conversation `Revise Vision 2040 Goals` (2026-12-13). Appeared in that conversation; not presented. Treated as the latest deck version because it is the only one preserved. Two earlier deck designs of the same presentation (6 pages each, 18 December 2025) are preserved as alternative-design-A.pdf and alternative-design-B.pdf. See `docs/conflict-register.md`, CONFLICT-001 and CONFLICT-006. |
 | [Reverse-Engineering-Vision-2040-Study-Guide-v1.1.pdf](Reverse-Engineering-Vision-2040-Study-Guide-v1.1.pdf) | v1.1 | ChatGPT export, conversation `Revise Vision 2040 Goals` (2026-12-13). Consolidated 29-chapter study guide for the Management Retreat 2026. |
 | [Vision-2040-The-Execution-Plan-v0.1.pdf](Vision-2040-The-Execution-Plan-v0.1.pdf) | v0.1 (128 pages) | Authentic copy from `C:\Users\jide\OneDrive\Documents\My Clients\Rhema Nigeria\Management Retreats\2026\Study Guides` (02, dated 17 December 2026). Preserved original. |
-| [Vision-2040-The-Execution-Plan-v0.5.pdf](Vision-2040-The-Execution-Plan-v0.5.pdf) | v0.5 (81 pages) | Authentic copy from the Management Retreats 2026 Study Guides folder (02, dated 21 December 2026). Management Discussion Draft, prepared by Rev. Jide Lawal. Latest version. |
+| [Vision-2040-The-Execution-Plan-v0.5.pdf](Vision-2040-The-Execution-Plan-v0.5.pdf) | v0.5 (81 pages) | Authentic copy from the Management Retreats 2026 Study Guides folder (02, dated 21 December 2026). Original Management Discussion Draft, prepared by Rev. Jide Lawal. See the corrected copy below. |
+| [Vision-2040-The-Execution-Plan-v0.5_updated.pdf](Vision-2040-The-Execution-Plan-v0.5_updated.pdf) | v0.5 with corrections | Governing management discussion draft recorded in CONFLICT-003 of the [conflict register](../../../docs/conflict-register.md). The [approved Vision 2040 Goals](../vision-2040-goals.md) control goal wording and numbering. |
 | [Vision-2040-The-Execution-Plan-v0.3.pdf](Vision-2040-The-Execution-Plan-v0.3.pdf) | v0.3 | ChatGPT export, conversation `Building the Operating System for Vision 2040` (2026-12-16). Chat content for this study guide reached v0.4 on 2026-12-16; the PDF is one version behind. See `docs/conflict-register.md`, CONFLICT-003. |
 | [Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.pdf](Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.pdf) | v0.1 (62 pages) | Authentic copy from the Management Retreats 2026 Study Guides folder (04, dated 17 December 2026). Preserved original; text version is in `study-guides/`. |
 | [Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf](Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf) | v0.1 (Version 1.0, June 2026) | ChatGPT export, conversation `Vision 2040 Review Assistance` (2026-07-02). Source for `corpus/sources/workstream-kpi-framework-summary.md`. |
@@ -29,7 +49,7 @@ Status: Draft
 | [Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf](Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf) | v0.2 | Full proposal for the Church Planting & Missions Residency grant package for the Church Planting Growth Fund, June 2026. ChatGPT export, conversation `Vision 2040 Church Planting`. |
 | [grant-packages-and-financial-policy.md](grant-packages-and-financial-policy.md) | 1.0.0 | Source summary of the grant packages, the January 2026 financial health analysis, the December 2025 goal reviews and the Strategy Lead justification. |
 | [financial-transformation-evidence.md](financial-transformation-evidence.md) | 1.0.0 | Source summary of the December 2026 financial transformation evidence for the Board Finance sub-committee, and the Northern Nigeria strategy draft. |
-| [study-guides/](study-guides/index.md) | — | Full study guide texts for the Management Retreat 2026: Reverse-Engineering v0.2, Execution Plan v0.4, Training the Leaders v0.1. Management discussion drafts, unapproved. |
+| [study-guides/](study-guides/index.md) | — | Full study guide texts for the Management Retreat 2026: Reverse-Engineering v1.1 and Training the Leaders v0.1 are discussion drafts. The Execution Plan v0.4 is an earlier draft superseded by the corrected v0.5 PDF. |
 | [IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf](IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf) | June 2026 | International RBTC expansion guidelines, attached in the `Financial Analysis` conversation (2026-12-17). Governing framework for expansion; geographical accountability without exclusive territorial rights. |
 | [Cleaning-Up-How-We-Collect-Fees-v0.1.pdf](Cleaning-Up-How-We-Collect-Fees-v0.1.pdf) | v0.1 | Fee collection reform deck, attached in the `Financial Transformation Plan` conversation (2026-12-08). Implemented in part with Paystack and n8n by September 2026. |
 | [Accounting-Best-Practices-v0.1.pdf](Accounting-Best-Practices-v0.1.pdf) | v0.1 | Accounting best practices document, attached in the `Financial Transformation Plan` conversation (2026-12-08). |

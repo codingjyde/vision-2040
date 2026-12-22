@@ -1,12 +1,29 @@
 ---
 id: LG4
 title: Training & Leadership Development
-official_workstream_name: Training & Leadership Development
-workstream: WS04
-version: 0.2.0
-status: Draft
+purpose: Guide for the Vision 2040 workstream leader, covering responsibilities, decision rights and expected
+  practices.
+kind: document
 owner: Vision 2040 PMO
+status: Draft
+version: 0.2.0
+classification: null
+workstream: WS04
+related_documents:
+- corpus/sources/workstreams-overview.md
+- corpus/sources/vision-2040-goals.md
+- corpus/sources/workstream-kpi-framework-summary.md
+- corpus/templates/leadership-guide-template.md
+- corpus/principles/build-before-scale.md
+- corpus/principles/capabilities-before-departments.md
+- corpus/guides/leadership-handbook/review-checklist.md
+approval_status: unapproved
+review_cycle: Quarterly during the 2026-2027 restructuring phase
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
 period: 2026-2027 Restructuring Phase
+official_workstream_name: Training & Leadership Development
 ---
 
 # Leadership Guide 04: Training & Leadership Development

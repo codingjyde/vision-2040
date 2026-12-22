@@ -1,3 +1,21 @@
+---
+id: templates-role-profile-template
+title: Role Profile
+purpose: Define a role, its responsibilities, and its relationship to the operating model.
+kind: template
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Role Profile
 
 Owner: To be assigned

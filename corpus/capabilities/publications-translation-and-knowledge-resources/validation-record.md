@@ -1,3 +1,23 @@
+---
+id: capabilities-publications-translation-and-knowledge-resources-validation-record
+title: 'Validation Record: Publications and Translation Capability'
+purpose: 'Repository record for Validation Record: Publications and Translation Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS09
+related_documents:
+- corpus/capabilities/publications-translation-and-knowledge-resources/index.md
+- corpus/programme/vision-2040/workstreams/publications-translation-and-knowledge-resources/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Publications and Translation Capability
 
 Document: Validation Record - Publications and Translation

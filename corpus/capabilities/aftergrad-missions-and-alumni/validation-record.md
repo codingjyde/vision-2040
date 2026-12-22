@@ -1,3 +1,23 @@
+---
+id: capabilities-aftergrad-missions-and-alumni-validation-record
+title: 'Validation Record: AfterGrad, Missions and Alumni Capability'
+purpose: 'Repository record for Validation Record: AfterGrad, Missions and Alumni Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS05
+related_documents:
+- corpus/capabilities/aftergrad-missions-and-alumni/index.md
+- corpus/programme/vision-2040/workstreams/aftergrad-missions-alumni/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: AfterGrad, Missions and Alumni Capability
 
 Document: Validation Record - AfterGrad, Missions and Alumni

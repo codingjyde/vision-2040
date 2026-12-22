@@ -1,3 +1,22 @@
+---
+id: capabilities-publications-translation-and-knowledge-resources-index
+title: Publications and Translation
+purpose: Hold durable knowledge for publications, translation, knowledge publishing, and intellectual asset
+  preservation.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS09
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Publications and Translation
 
 Owner: To be assigned

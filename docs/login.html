@@ -1,32 +1,30 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ask Erwin — Sign in</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<style>
-:root{--bg:#D9E1E2;--panel:#FFFFFF;--line:#C5BCB7;--ink:#1A1A1A;--mut:#5F6B76;--acc:#003DA5;--warm:#F1E6B2}
-*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
-h1{font-family:"Adobe Garamond Pro","EB Garamond",Garamond,Georgia,serif}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;max-width:920px;width:100%;display:grid;grid-template-columns:1fr 1fr;overflow:hidden;box-shadow:0 8px 32px rgba(0,61,165,.12)}
-.hero{background:#003DA5;display:flex;align-items:center;justify-content:center;padding:28px}
-.hero img{width:100%;max-width:360px;border-radius:12px;display:block}
-.form{padding:36px 40px;display:flex;flex-direction:column;justify-content:center}
-h1{font-size:34px;margin:0 0 6px}.gold{color:var(--acc)}
-p{color:var(--mut);line-height:1.5;margin:6px 0 24px}
-.btn-google{display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:15px;font-weight:600;cursor:pointer;width:100%}
-.btn-google:hover{border-color:var(--acc)}
-.note{font-size:13px;color:var(--mut);margin-top:18px}
-@media (max-width:720px){.card{grid-template-columns:1fr}.hero img{max-width:220px}}
-</style></head><body>
-<div class="card">
-<div class="hero"><img src="erwin.png" alt="Erwin"></div>
-<div class="form">
-<h1><span class="gold">Ask</span> Erwin</h1>
-<p>Vision 2040 organisational knowledge.<br>Ask, draft, and approve — with sources you can check.</p>
-<button class="btn-google"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18v5.94h7.75c4.51-4.18 7.07-10.34 7.07-17.59z"/><path fill="#FBBC05" d="M10.53 23.84c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 12.22 0 16.72 0 24s.92 11.78 2.56 15.53l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.94-5.79l-7.75-5.94c-2.15 1.45-4.92 2.3-8.19 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
-<p class="note">Team only. Your Google account is mapped to your Rhema Nigeria role and workstream memberships. Conversations are private to you and kept indefinitely.</p>
-<p class="note">Static mockup. This button does not sign in.</p>
-</div>
-</div>
-</body></html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in | Erwin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="brand/erwin.css" rel="stylesheet">
+</head>
+<body>
+  <main class="intro">
+    <section class="intro-card" aria-labelledby="erwin">
+      <div class="intro-art"><img src="brand/erwin.webp" alt="Erwin illustration" width="1024" height="1024"></div>
+      <div class="intro-content">
+        <div>
+          <h1 class="wordmark" id="erwin">Erwin</h1>
+          <p class="descriptor">Your Vision 2040 project assistant</p>
+        </div>
+        <p>Find the information. Move the work forward.</p>
+        <div class="stack">
+          <a class="button secondary" href="dashboard.html"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18v5.94h7.75c4.51-4.18 7.07-10.34 7.07-17.59z"/><path fill="#FBBC05" d="M10.53 23.84c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 12.22 0 16.72 0 24s.92 11.78 2.56 15.53l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.94-5.79l-7.75-5.94c-2.15 1.45-4.92 2.3-8.19 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</a>
+          <p class="note">Preview only. Continue to the team Dashboard without signing in.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

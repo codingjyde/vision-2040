@@ -1,3 +1,34 @@
+---
+id: sources-residency-curriculum-track-01-rhema-leadership-source-notes
+title: Rhema leadership source notes
+purpose: Repository record for Rhema leadership source notes.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/source-register.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 01-RHEMA Identity/Knowing
+  RHEMA/Copy of 01RI-01KR UNIT2.pdf
+- corpus/principles/build-before-scale.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Organizational
+  Administration/Copy of 02RO-01AD UNIT1.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Organizational
+  Administration/Copy of 02RO-01AD UNIT2.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Strategic
+  Planning/Copy of 02RO-02SP UNIT 1 NEW.pdf
+- corpus/sources/residency-curriculum/incoming/Establishing-Operating-Interdenominational-Bible-Training-Centers.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Graduation/Copy
+  of 02RO-07GRD UNIT1.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Rhema leadership source notes
 
 ## Document Control

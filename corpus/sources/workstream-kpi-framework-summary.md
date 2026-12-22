@@ -1,3 +1,23 @@
+---
+id: sources-workstream-kpi-framework-summary
+title: Workstream KPI Framework Summary
+purpose: This document summarises the KPI framework for the nine Vision 2040 workstreams.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 0.1.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf
+- corpus/decisions/0003-single-workstream-naming.md
+approval_status: unapproved
+review_cycle: null
+provenance: Extracted source summary as described in the document.
+last_updated: null
+retrieval: reference
+---
+
 # Workstream KPI Framework Summary
 
 Owner: Vision 2040 PMO

@@ -1,3 +1,21 @@
+---
+id: templates-capability-template
+title: Capability Name
+purpose: Define the enduring organisational capability.
+kind: template
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Capability Name
 
 Owner: To be assigned

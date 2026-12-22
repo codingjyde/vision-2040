@@ -1,3 +1,21 @@
+---
+id: decisions-0001-use-leadership-guides-instead-of-job-descriptions
+title: 'Decision 0001: Use Leadership Guides Instead of Job Descriptions'
+purpose: 'Repository record for Decision 0001: Use Leadership Guides Instead of Job Descriptions.'
+kind: document
+owner: Vision 2040 PMO
+status: Approved
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: approved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Decision 0001: Use Leadership Guides Instead of Job Descriptions
 
 Owner: Vision 2040 PMO

@@ -1,3 +1,27 @@
+---
+id: sources-residency-curriculum-track-01-rhema-leadership-draft-modules
+title: 'Track 01: Rhema leadership and campuses'
+purpose: 'Repository record for Track 01: Rhema leadership and campuses.'
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/guides/leadership-handbook/lg03-campus-expansion-model.md
+- corpus/principles/build-before-scale.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 01-RHEMA Identity/Knowing
+  RHEMA/Copy of 01RI-01KR UNIT2.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Organizational
+  Administration/Copy of 02RO-01AD UNIT1.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Track 01: Rhema leadership and campuses
 
 ## Document Control

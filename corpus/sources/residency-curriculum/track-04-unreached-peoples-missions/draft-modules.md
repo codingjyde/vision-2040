@@ -1,3 +1,25 @@
+---
+id: sources-residency-curriculum-track-04-unreached-peoples-missions-draft-modules
+title: 'Track 04: Missions among unreached peoples'
+purpose: 'Repository record for Track 04: Missions among unreached peoples.'
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/guides/leadership-handbook/lg05-aftergrad-missions-and-alumni.md
+- corpus/sources/residency-curriculum/incoming/Adopting a Missions Mindset.pdf
+- corpus/sources/residency-curriculum/incoming/Life Preparation.pdf
+- corpus/sources/residency-curriculum/incoming/How-To-Have-a-Missions-Minded-Church.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Track 04: Missions among unreached peoples
 
 ## Document Control

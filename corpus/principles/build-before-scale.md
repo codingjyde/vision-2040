@@ -1,3 +1,21 @@
+---
+id: principles-build-before-scale
+title: Build Before Scale
+purpose: Repository record for Build Before Scale.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Build Before Scale
 
 Owner: Vision 2040 PMO

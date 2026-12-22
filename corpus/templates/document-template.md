@@ -1,3 +1,21 @@
+---
+id: templates-document-template
+title: Document Title
+purpose: State why this document exists.
+kind: template
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Document Title
 
 Owner: To be assigned

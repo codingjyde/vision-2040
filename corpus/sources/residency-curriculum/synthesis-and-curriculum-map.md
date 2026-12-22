@@ -1,3 +1,29 @@
+---
+id: sources-residency-curriculum-synthesis-and-curriculum-map
+title: Residency synthesis and curriculum map
+purpose: Repository record for Residency synthesis and curriculum map.
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/source-register.md
+- corpus/sources/residency-curriculum/shared/additional-rlp-source-notes.md
+- corpus/sources/vision-2040-goals.md
+- corpus/sources/workstreams-overview.md
+- corpus/sources/residency-curriculum/shared/shared-foundation.md
+- corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md
+- corpus/sources/residency-curriculum/track-01-rhema-leadership/draft-modules.md
+- corpus/guides/leadership-handbook/lg03-campus-expansion-model.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Residency synthesis and curriculum map
 
 ## Document Control

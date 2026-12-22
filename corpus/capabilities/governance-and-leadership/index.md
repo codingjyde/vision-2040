@@ -1,3 +1,22 @@
+---
+id: capabilities-governance-and-leadership-index
+title: Governance and Leadership
+purpose: Hold durable knowledge for governance, PMO, decision rights, leadership accountability, and review
+  systems.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS01
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Governance and Leadership
 
 Owner: To be assigned

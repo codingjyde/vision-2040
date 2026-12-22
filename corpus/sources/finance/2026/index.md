@@ -1,3 +1,21 @@
+---
+id: sources-finance-2026-index
+title: RBTC Nigeria financial statements
+purpose: Repository record for RBTC Nigeria financial statements.
+kind: navigation
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-11'
+retrieval: excluded
+---
+
 # RBTC Nigeria financial statements
 
 ## Document Control

@@ -1,0 +1,106 @@
+{
+  "version": "1.0.0",
+  "status": "Proposed",
+  "approval_record": null,
+  "default_effect": "deny",
+  "identity": {
+    "provider": "google_oidc",
+    "canonical_issuer": "https://accounts.google.com",
+    "account_store": "postgresql",
+    "account_key": ["issuer", "subject"],
+    "required_account_fields": [
+      "issuer", "subject", "google_email", "active", "approval_record", "workstreams", "role_grants"
+    ],
+    "email_field": "google_email",
+    "verified_email_required": true,
+    "admission": "approved_active_binding",
+    "automatic_enrolment": false
+  },
+  "workstreams": ["WS01", "WS02", "WS03", "WS04", "WS05", "WS06", "WS07", "WS08", "WS09"],
+  "roles": {
+    "team_member": {"scope": "team", "authority_record_required": true},
+    "workstream_contributor": {"scope": "workstream", "authority_record_required": true},
+    "workstream_lead": {"scope": "workstream", "authority_record_required": true},
+    "decision_approver": {
+      "scope": "workstream_and_document_type",
+      "authority_record_required": true,
+      "authority": "first_release_decision_authority"
+    }
+  },
+  "decision_authorities": {
+    "first_release_decision_authority": {
+      "authority_record": "corpus/decisions/0004-erwin-first-release-approval-authority.md",
+      "workstreams": ["WS01", "WS02", "WS03", "WS04", "WS05", "WS06", "WS07", "WS08", "WS09"],
+      "document_type": "decision_record",
+      "account_binding_store": "postgresql",
+      "max_active_accounts": 1
+    }
+  },
+  "access_classes": {
+    "team": {
+      "read": [{"role": "team_member", "scope": "team"}],
+      "write": [],
+      "approve": []
+    },
+    "workstream": {
+      "read": [
+        {"role": "team_member", "scope": "workstream_membership"},
+        {"role": "decision_approver", "scope": "assigned_approval_task"}
+      ],
+      "write": [
+        {"role": "workstream_contributor", "scope": "workstream_membership"},
+        {"role": "workstream_lead", "scope": "workstream_membership"}
+      ],
+      "approve": [
+        {"role": "workstream_lead", "scope": "assigned_approval_task"},
+        {"role": "decision_approver", "scope": "assigned_approval_task"}
+      ]
+    },
+    "restricted": {
+      "read": [{"role": "team_member", "scope": "named_document_grant"}],
+      "write": [],
+      "approve": []
+    }
+  },
+  "write_rules": [
+    {
+      "document_type": "decision_record",
+      "classification": "workstream",
+      "directory": "corpus/programme/vision-2040/decisions",
+      "extension": ".md",
+      "operations": ["create_draft", "revise_own_draft"],
+      "draft_branch_required": true,
+      "draft_status": "Draft",
+      "draft_retrieval": "excluded",
+      "allowed_source_classes": ["team", "workstream"],
+      "require_same_workstream_for_workstream_sources": true,
+      "flag_mixed_source_classes_for_reviewer": true,
+      "on_unassigned_or_disallowed_source": "hold_for_review",
+      "approval_chain": "workstream_decision"
+    }
+  ],
+  "approval_chains": {
+    "workstream_decision": [
+      {"step": "workstream_review", "role": "workstream_lead", "decision": "recommend"},
+      {"step": "decision_approval", "role": "decision_approver", "decision": "approve"}
+    ]
+  },
+  "workflow": {
+    "unmatched_chain": "deny",
+    "missing_eligible_approver": "hold_pending",
+    "on_rejection": "close_without_commit",
+    "reject_self_approval": true,
+    "require_distinct_reviewers": true,
+    "require_human_task_action": true,
+    "bind_approval_to_exact_revision": true,
+    "invalidate_approvals_on_revision_change": true,
+    "recheck_access_and_authority_before_commit": true,
+    "allow_direct_main_write": false
+  },
+  "conversation_access": {
+    "default": "creator_only",
+    "general_sharing_enabled": false,
+    "approval_task_context": "assigned_task_authorised_projection",
+    "recheck_source_access_on_view": true
+  }
+}

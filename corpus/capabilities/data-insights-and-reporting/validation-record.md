@@ -1,3 +1,23 @@
+---
+id: capabilities-data-insights-and-reporting-validation-record
+title: 'Validation Record: Data and Reporting Capability'
+purpose: 'Repository record for Validation Record: Data and Reporting Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS07
+related_documents:
+- corpus/capabilities/data-insights-and-reporting/index.md
+- corpus/programme/vision-2040/workstreams/data-insights-and-reporting/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Data and Reporting Capability
 
 Document: Validation Record - Data and Reporting

@@ -1,3 +1,23 @@
+---
+id: capabilities-finance-stewardship-and-sustainability-validation-record
+title: 'Validation Record: Finance and Funding Capability'
+purpose: 'Repository record for Validation Record: Finance and Funding Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS06
+related_documents:
+- corpus/capabilities/finance-stewardship-and-sustainability/index.md
+- corpus/programme/vision-2040/workstreams/finance-stewardship-and-sustainability/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Finance and Funding Capability
 
 Document: Validation Record - Finance and Funding

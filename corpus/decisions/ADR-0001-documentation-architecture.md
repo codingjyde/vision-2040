@@ -1,3 +1,22 @@
+---
+id: decisions-adr-0001-documentation-architecture
+title: 'ADR-0001: Documentation Architecture'
+purpose: Record the decision to structure this repository using Org Kit principles with separate programme
+  and capability layers.
+kind: document
+owner: Rhema Nigeria
+status: Approved
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: approved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # ADR-0001: Documentation Architecture
 
 Owner: Rhema Nigeria

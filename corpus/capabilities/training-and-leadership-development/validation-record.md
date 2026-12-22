@@ -1,3 +1,23 @@
+---
+id: capabilities-training-and-leadership-development-validation-record
+title: 'Validation Record: Training and Leadership Development Capability'
+purpose: 'Repository record for Validation Record: Training and Leadership Development Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS04
+related_documents:
+- corpus/capabilities/training-and-leadership-development/index.md
+- corpus/programme/vision-2040/workstreams/training-leadership-development/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Training and Leadership Development Capability
 
 Document: Validation Record - Training and Leadership Development

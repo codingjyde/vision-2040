@@ -1,3 +1,22 @@
+---
+id: sources-vision-2040-goals
+title: Vision 2040 Goals
+purpose: This document states the approved Vision 2040 goals for use across the organisational knowledge repository.
+kind: document
+owner: Rhema Nigeria
+status: Approved
+version: 1.1.0
+classification: null
+workstream: null
+related_documents:
+- docs/conflict-register.md
+approval_status: approved
+review_cycle: null
+provenance: Approved Vision 2040 Goals and the recorded resolution of CONFLICT-001.
+last_updated: '2026-12-20'
+retrieval: default
+---
+
 # Vision 2040 Goals
 
 Document: Vision 2040 Goals

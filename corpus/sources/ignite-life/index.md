@@ -1,3 +1,22 @@
+---
+id: sources-ignite-life-index
+title: Ignite Life Sources
+purpose: Preserve third-party source material used for church growth and church planting training development.
+  This material is not Rhema Nigeria policy. Do not present its content as Rhema Nigeria teaching without review.
+kind: navigation
+owner: Rhema Nigeria
+status: Draft
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Ignite Life Sources
 
 Owner: Rhema Nigeria

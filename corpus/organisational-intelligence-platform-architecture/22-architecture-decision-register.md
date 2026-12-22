@@ -1,12 +1,45 @@
+---
+id: organisational-intelligence-platform-architecture-22-architecture-decision-register
+title: Architectural Decision Register
+purpose: Record Ask Erwin architecture decisions and their implementation references.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- specs/001-system-architecture/spec.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-22'
+retrieval: reference
+---
+
 # Architectural Decision Register
 
-**Version**: 1.0.0  
-**Date**: 2026-12-14  
-**Status**: Partial completion (16 of 30 decisions made)
+## Document Control
+
+| Field | Detail |
+|---|---|
+| Document | Architectural Decision Register |
+| Version | 1.0.1 |
+| Status | Draft |
+| Owner | Rhema Nigeria |
+| Last Updated | 2026-12-22 |
+| Supersedes | Version 1.0.0 |
+
+## Revision History
+
+| Version | Summary |
+|---|---|
+| 1.0.0 | Recorded the initial architecture decisions as at 2026-12-14. |
+| 1.0.1 | Recorded ARCH-017–030 from the dated feature specification and incorporated the approved ARCH-016 amendment. |
 
 ## Summary
 
-This register documents the architectural decisions made during the interactive decision process for the Rhema Nigeria Organisational Intelligence Platform. Sixteen decisions have been approved. Fourteen decisions remain pending.
+This register documents the architectural decisions made during the interactive decision process for the Rhema Nigeria Organisational Intelligence Platform. Decisions are recorded for ARCH-001 through ARCH-030. Implementation requirements and acceptance criteria are in the [system architecture feature specification](../../specs/001-system-architecture/spec.md).
 
 ## Approved Decisions
 
@@ -319,47 +352,153 @@ This register documents the architectural decisions made during the interactive 
 
 ### ARCH-016: Model Selection and Routing
 
-**Decision**: Alternative 1 - Single model (GPT 6 Luna) for all tasks, hosted-only
+**Decision**: Use a whitelisted NVIDIA NIM model as the hosted default and GPT 6 Luna via OpenRouter as fallback and permanent back-up. Server-local inference is prohibited.
 
-**Rationale**:
-- GPT 6 Luna used for all agent tasks across all personas
-- No routing complexity - All requests go to the same model
-- No local inference - GB10 hardware not used for the platform
-- GB10 hardware for local inference would be unreliable over the Internet for multiple users and limited in simultaneous sessions
+**Amended**: 2026-12-20. The [approved model amendment](../../docs/arch-016-amendment-byom.md#default-model-and-fallback) supersedes the 2026-12-14 decision to use GPT 6 Luna as the single hosted model.
 
-**Implications**:
-- All content (including potentially sensitive institutional intelligence) sent to hosted provider
-- Relying on provider's confidentiality guarantees and data handling policies
-- No fallback to local inference if provider unavailable
-- Content classification (ARCH-006) still enforced at repository service level
+**Model access**: Bring-your-own-model requests go through the repository service gateway with a versioned whitelist, admin approval, server-side key storage and document access filtering. ARCH-027 defines the treatment of external endpoints.
 
-**Important considerations**:
-- Ensure provider's data handling policy meets confidentiality requirements
-- Check OpenAI/Azure enterprise data policies (no retention or training on data)
-- No local fallback if hosted provider becomes unavailable
-
-**Reversibility**: Easily reversible
+**Implementation references**: [FR-017](../../specs/001-system-architecture/spec.md#fr-017), [FR-028](../../specs/001-system-architecture/spec.md#fr-028) and [Constitution Principle VI](../../.specify/memory/constitution.md#vi-hosted-models-gateway-enforced).
 
 ---
 
-## Pending Decisions
+### ARCH-017: Programme management data schema
 
-The following architectural decisions remain to be made:
+**Decided**: 2026-12-20
 
-- ARCH-017: Programme management data schema
-- ARCH-018: Programme reporting and dashboard architecture
-- ARCH-019: KPI tracking and measurement
-- ARCH-020: Capability validation approach
-- ARCH-021: User experience and interaction design
-- ARCH-022: Search and retrieval architecture
-- ARCH-023: Notification and task management
-- ARCH-024: Mobile accessibility approach
-- ARCH-025: Deployment and hosting strategy
-- ARCH-026: Observability and monitoring
-- ARCH-027: Local inference integration (if revisited)
-- ARCH-028: Error handling and recovery
-- ARCH-029: Extensibility and future modules
-- ARCH-030: Knowledge capture from conversations
+**Decision**: Keep workstream, capability and KPI definitions in Git. Store current programme state in PostgreSQL for workstreams, capabilities, deliverables, milestones, dependencies, risks, KPIs and Tasks. Dashboard aggregates may be materialised if they can be rebuilt from the source records.
+
+**Implementation reference**: [FR-037](../../specs/001-system-architecture/spec.md#fr-037).
+
+---
+
+### ARCH-018: Programme reporting and dashboard architecture
+
+**Decided**: 2026-12-21
+
+**Decision**: Use the ARCH-017 read model for the Dashboard and periodic reports. Show decisions and blockers first, then workstream health, Vision 2040 goal targets and model status. Link figures to their sources. Save periodic reports as Git documents through the approval workflow.
+
+**Implementation reference**: [FR-038](../../specs/001-system-architecture/spec.md#fr-038).
+
+---
+
+### ARCH-019: KPI tracking and measurement
+
+**Decided**: 2026-12-21
+
+**Decision**: Classify KPIs as On target, At risk or Not measured. Validate readings before scoring. Apply category weights within each workstream and show measurement coverage. Report programme-wide counts and assess 2028 readiness at phase gates.
+
+**Implementation reference**: [FR-039](../../specs/001-system-architecture/spec.md#fr-039).
+
+---
+
+### ARCH-020: Capability validation approach
+
+**Decided**: 2026-12-21
+
+**Decision**: Use four maturity levels: Designed, Piloted, Validated and Embedded. The owning workstream supplies the checklist, pilot results and adherence evidence. The PMO or a named approver outside the workstream signs off validation and the audit trail records the decision.
+
+**Implementation reference**: [FR-040](../../specs/001-system-architecture/spec.md#fr-040).
+
+---
+
+### ARCH-021: User experience and interaction design
+
+**Decided**: 2026-12-20
+
+**Decision**: Use a chat-first interface with top-level Dashboard, Conversations and Tasks tabs. Open the same conversation in a dismissible overlay from other pages on desktop. On smaller screens, open the full Conversations page.
+
+**Implementation reference**: [FR-021](../../specs/001-system-architecture/spec.md#fr-021) and [FR-036](../../specs/001-system-architecture/spec.md#fr-036).
+
+---
+
+### ARCH-022: Search and retrieval architecture
+
+**Decided**: 2026-12-20
+
+**Decision**: Combine full-text search and vector embeddings over document chunks. Filter by Access Class before ranking and cite the source document and version. Confirm chunking and embedding selections in the implementation plan.
+
+**Implementation reference**: [FR-034](../../specs/001-system-architecture/spec.md#fr-034).
+
+---
+
+### ARCH-023: Notification and task management
+
+**Decided**: 2026-12-21
+
+**Decision**: Use the Tasks tab as the system of record. Send one Zeptomail email per urgent Task and a daily digest of all outstanding Tasks. Record decisions on the Task and escalate an unactioned overdue Task once to the workstream owner or the PMO.
+
+**Implementation reference**: [FR-041](../../specs/001-system-architecture/spec.md#fr-041).
+
+---
+
+### ARCH-024: Mobile accessibility approach
+
+**Decided**: 2026-12-21
+
+**Decision**: Build a responsive web interface that meets WCAG 2.2 AA. Support reading conversations, the Dashboard and Tasks, sending Requests, and approving or rejecting Tasks on mobile. Keep Project creation, pinning and sharing administration on desktop.
+
+**Implementation reference**: [FR-042](../../specs/001-system-architecture/spec.md#fr-042).
+
+---
+
+### ARCH-025: Deployment and hosting strategy
+
+**Decided**: 2026-12-20
+
+**Decision**: Deploy the monorepo on one VPS in Docker, with one PostgreSQL instance and access to the Git store over SSH. Include PostgreSQL backups and the Git remote in deployment planning. Name an owner for patching and uptime before go-live.
+
+**Implementation reference**: [FR-035](../../specs/001-system-architecture/spec.md#fr-035).
+
+---
+
+### ARCH-026: Observability and monitoring
+
+**Decided**: 2026-12-21
+
+**Decision**: Use correlation IDs across request handling, retrieval, model gateway activity, repository errors and approval transitions. Monitor service health and queue depth. Alert for downtime, repeated fallback and queue growth. Keep operational logs for 90 days and audit records indefinitely. Keep credentials, raw prompts and conversation content out of operational logs.
+
+**Implementation reference**: [FR-045](../../specs/001-system-architecture/spec.md#fr-045).
+
+---
+
+### ARCH-027: Model endpoints and local inference
+
+**Decided**: 2026-12-21
+
+**Decision**: Allow external endpoints, including one hosted on a user’s machine, through the same bring-your-own-model gateway, vault, whitelist, access filtering and audit controls. Server-local inference is prohibited. Record reachability failures and fall back to the default model.
+
+**Implementation reference**: [FR-044](../../specs/001-system-architecture/spec.md#fr-044).
+
+---
+
+### ARCH-028: Error handling and recovery
+
+**Decided**: 2026-12-21
+
+**Decision**: Report failures by category, preserve Requests if saving a change fails, and leave pending approvals and Tasks intact. Use the correlation ID for idempotent retries, audit recovery actions and label degraded answers.
+
+**Implementation reference**: [FR-046](../../specs/001-system-architecture/spec.md#fr-046).
+
+---
+
+### ARCH-029: Extensibility and future modules
+
+**Decided**: 2026-12-21
+
+**Decision**: Route future modules and integrations through the repository service with the invoking user’s permissions. Record a new architecture decision for changes affecting access, models, retention or schema. Apply the existing requirements for citations, gateway use, approvals and audit.
+
+**Implementation reference**: [FR-047](../../specs/001-system-architecture/spec.md#fr-047).
+
+---
+
+### ARCH-030: Knowledge capture from conversations
+
+**Decided**: 2026-12-21
+
+**Decision**: Offer a capture for the user to accept or dismiss. Accepted captures become versioned drafts subject to approval, with provenance and the strictest classification of cited sources. Flag mixed classifications for review. Default to reactive suggestions and let each user opt into proactive suggestions.
+
+**Implementation reference**: [FR-043](../../specs/001-system-architecture/spec.md#fr-043).
 
 ---
 
@@ -387,11 +526,13 @@ The following architectural decisions remain to be made:
 - ARCH-015 → Determines workflow design
 - ARCH-016 → Determines model access pattern
 
-**Pending dependencies**:
-- ARCH-017 (pending) → Depends on ARCH-002
-- ARCH-018 (pending) → Depends on ARCH-002, ARCH-017
-- ARCH-022 (pending) → Depends on ARCH-001, ARCH-005
-- ARCH-025 (pending) → Depends on ARCH-016
+**Implementation dependencies**:
+- ARCH-017 depends on ARCH-002 for programme state.
+- ARCH-018 and ARCH-019 use the ARCH-017 model for reporting and KPI status.
+- ARCH-022 depends on ARCH-001, ARCH-005 and ARCH-006 for versioned sources, metadata and access filtering.
+- ARCH-025 must support the ARCH-016 hosted model arrangement.
+- ARCH-027 applies the ARCH-016 gateway rules to external endpoints.
+- ARCH-030 relies on ARCH-005, ARCH-006 and ARCH-009 for provenance, classification and approval.
 
 ---
 
@@ -400,7 +541,7 @@ The following architectural decisions remain to be made:
 1. **Repository visibility** was addressed as a blocking prerequisite before the formal decision process
 2. **ARCH-003 was revised** during the decision process when multiple users and access levels were discussed
 3. **ARCH-012** specifies core features only (no enterprise license)
-4. **ARCH-016** explicitly defers local inference usage due to reliability and concurrency concerns
+4. **ARCH-016** and **ARCH-027** record the current model routing and external endpoint rules
 5. All decisions should be revisited if implementation reveals blocking constraints
 
 ---

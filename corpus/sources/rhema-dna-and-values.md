@@ -1,3 +1,23 @@
+---
+id: sources-rhema-dna-and-values
+title: Rhema DNA and Values
+purpose: This document records Rhema DNA and the twelve values as presented in the updated Vision 2040 presentation.
+  It is a Draft source summary, not yet approved. When approved, it should become the single source of truth
+  for Rhema DNA and values, and other documents should reference this file rather than redefining them.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 0.1.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-21'
+retrieval: reference
+---
+
 # Rhema DNA and Values
 
 Document: Rhema DNA and Values

@@ -1,3 +1,24 @@
+---
+id: sources-goal-definitions-draft
+title: Measurable Definitions for Qualitative Vision 2040 Goals
+purpose: Goals 6, 11, 13 and 14 in [vision-2040-goals.md](vision-2040-goals.md) (v1.0.0, Approved) are qualitative
+  as written. This draft proposes a measurable definition for each, so progress can be tracked without relying
+  on assertion.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 0.1.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040-goals.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Measurable Definitions for Qualitative Vision 2040 Goals
 
 Document: Measurable Definitions for Qualitative Vision 2040 Goals

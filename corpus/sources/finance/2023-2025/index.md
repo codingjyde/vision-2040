@@ -1,3 +1,21 @@
+---
+id: sources-finance-2023-2025-index
+title: Rhema Nigeria financial statements, 2023 to 2025
+purpose: Repository record for Rhema Nigeria financial statements, 2023 to 2025.
+kind: navigation
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-11'
+retrieval: excluded
+---
+
 # Rhema Nigeria financial statements, 2023 to 2025
 
 ## Document Control

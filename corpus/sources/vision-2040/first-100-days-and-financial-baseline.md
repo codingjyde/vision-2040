@@ -1,3 +1,24 @@
+---
+id: sources-vision-2040-first-100-days-and-financial-baseline
+title: 'Source Summary: First 100 Days and Financial Baseline'
+purpose: Summarise the essence of the First 100 Days action plan and the financial baseline work developed
+  in ChatGPT conversations in December 2026. This summary does not replace the sources. The Regional Operating
+  Structure memo is preserved in [vision-2040/](index.md); the financial statements are preserved in `corpus/sources/finance/`.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: First 100 Days and Financial Baseline
 
 Document: Source Summary: First 100 Days and Financial Baseline

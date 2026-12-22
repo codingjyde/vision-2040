@@ -1,3 +1,34 @@
+---
+id: sources-residency-curriculum-shared-additional-rlp-source-notes
+title: Additional RLP source notes
+purpose: Repository record for Additional RLP source notes.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/source-register.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 01-RHEMA Identity/Knowing
+  RHEMA/Copy of 01RI-01KR UNIT3.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 01-RHEMA Identity/Maintaining
+  Doctrinal Integrity/Copy of 01RI-02DI UNIT-2.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Students/Copy
+  of 02RO-05ST UNIT 2.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Students/Copy
+  of 02RO-05ST UNIT 3.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Organizational
+  Administration/Copy of 02RO-01AD UNIT4.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 02-RHEMA Operations/Strategic
+  Planning/Copy of 02RO-02SP UNIT2 NEW.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Additional RLP source notes
 
 ## Document Control

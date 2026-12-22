@@ -1,3 +1,21 @@
+---
+id: programme-index
+title: Programme
+purpose: Hold programme execution material for major organisational programmes.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Programme
 
 Owner: Rhema Nigeria

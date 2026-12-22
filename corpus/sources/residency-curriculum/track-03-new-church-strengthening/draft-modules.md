@@ -1,3 +1,23 @@
+---
+id: sources-residency-curriculum-track-03-new-church-strengthening-draft-modules
+title: 'Track 03: Strengthening young churches'
+purpose: 'Repository record for Track 03: Strengthening young churches.'
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/ignite-life/Ignite-Life-2025-Big-Book.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Track 03: Strengthening young churches
 
 ## Document Control
@@ -27,7 +47,7 @@ In Acts 14:21–23, Paul and Barnabas return to disciples and strengthen them. R
 
 **Possible assessment evidence:** Listening questions, corrected findings, process map and supervisor feedback.
 
-**Source notes:** [DCPI Churches Planting Churches handout, contents, session 21](../incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf) includes nurturing a new church. [Ignite Life 2025, contents, PDF page 4](../incoming/IgniteLife2025BigBookDigitalVersion.pdf) lists assimilation and member-care practices. These are external resources with context-specific assumptions, not Rhema standards. The church’s leadership retains its decision rights.
+**Source notes:** [DCPI Churches Planting Churches handout, contents, session 21](../incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf) includes nurturing a new church. [Ignite Life 2025, contents, PDF page 4](../../ignite-life/Ignite-Life-2025-Big-Book.pdf) lists assimilation and member-care practices. These are external resources with context-specific assumptions, not Rhema standards. The church’s leadership retains its decision rights.
 
 ## Decisions required
 

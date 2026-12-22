@@ -1,3 +1,21 @@
+---
+id: programme-vision-2040-workstreams-index
+title: Vision 2040 Workstreams
+purpose: Track temporary workstreams established for the 2026-2027 restructuring phase.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Vision 2040 Workstreams
 
 Owner: Rhema Nigeria

@@ -1,3 +1,23 @@
+---
+id: capabilities-governance-and-leadership-validation-record
+title: 'Validation Record: Governance and Leadership Capability'
+purpose: 'Repository record for Validation Record: Governance and Leadership Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS01
+related_documents:
+- corpus/capabilities/governance-and-leadership/index.md
+- corpus/programme/vision-2040/workstreams/governance-leadership/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Governance and Leadership Capability
 
 Document: Validation Record - Governance and Leadership

@@ -1,3 +1,21 @@
+---
+id: sources-index
+title: Sources
+purpose: Preserve foundational source material and extracted facts.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Sources
 
 Owner: Rhema Nigeria

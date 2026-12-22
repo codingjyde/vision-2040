@@ -1,3 +1,22 @@
+---
+id: capabilities-training-and-leadership-development-index
+title: Training and Leadership Development
+purpose: Hold durable knowledge for training ecosystem design, curriculum architecture, faculty development,
+  and leadership formation.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS04
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Training and Leadership Development
 
 Owner: To be assigned

@@ -1,3 +1,21 @@
+---
+id: templates-onboarding-guide-template
+title: Onboarding Guide
+purpose: Help a person or team understand a role, capability, or workstream.
+kind: template
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Onboarding Guide
 
 Owner: To be assigned

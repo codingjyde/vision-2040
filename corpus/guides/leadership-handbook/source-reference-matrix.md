@@ -1,3 +1,28 @@
+---
+id: guides-leadership-handbook-source-reference-matrix
+title: Leadership Guide Source Reference Matrix
+purpose: Trace Leadership Guide content to its organisational source documents.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 0.1.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/workstreams-overview.md
+- corpus/sources/vision-2040-goals.md
+- corpus/sources/workstream-kpi-framework-summary.md
+- corpus/templates/leadership-guide-template.md
+- corpus/principles/build-before-scale.md
+- corpus/decisions/0001-use-leadership-guides-instead-of-job-descriptions.md
+- corpus/decisions/0002-use-source-summaries-for-handbook-alignment.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Leadership Guide Source Reference Matrix
 
 Owner: Vision 2040 PMO

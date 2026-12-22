@@ -1,3 +1,25 @@
+---
+id: sources-residency-curriculum-shared-shared-foundation
+title: 'Shared foundation: initial draft'
+purpose: 'Repository record for Shared foundation: initial draft.'
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md
+- corpus/sources/residency-curriculum/synthesis-and-curriculum-map.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Leadership
+  Foundations/Copy of 03LDR-01LF UNIT2.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Shared foundation: initial draft
 
 ## Document Control

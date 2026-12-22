@@ -1,3 +1,21 @@
+---
+id: templates-risk-record-template
+title: Risk Record
+purpose: Record and manage a significant risk.
+kind: template
+owner: null
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Risk Record
 
 Owner: To be assigned

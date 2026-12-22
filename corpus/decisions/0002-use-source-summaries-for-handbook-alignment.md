@@ -1,3 +1,21 @@
+---
+id: decisions-0002-use-source-summaries-for-handbook-alignment
+title: 'Decision 0002: Use Source Summaries for Handbook Alignment'
+purpose: 'Repository record for Decision 0002: Use Source Summaries for Handbook Alignment.'
+kind: document
+owner: Vision 2040 PMO
+status: Approved
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: approved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Decision 0002: Use Source Summaries for Handbook Alignment
 
 Owner: Vision 2040 PMO

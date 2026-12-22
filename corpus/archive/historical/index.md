@@ -1,3 +1,21 @@
+---
+id: archive-historical-index
+title: Historical
+purpose: Hold historical material retained for institutional memory.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Historical
 
 Owner: Rhema Nigeria

@@ -1,3 +1,22 @@
+---
+id: programme-vision-2040-reports-rbtc-international-rbtc-monthly-register
+title: International RBTC Monthly Register
+purpose: This register holds the month-by-month figures from the International RBTC Monthly Report Summary,
+  in a comparable time series.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-10-26'
+retrieval: reference
+---
+
 # International RBTC Monthly Register
 
 | Document | International RBTC Monthly Register |

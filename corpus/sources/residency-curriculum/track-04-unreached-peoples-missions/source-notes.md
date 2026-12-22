@@ -1,3 +1,29 @@
+---
+id: sources-residency-curriculum-track-04-unreached-peoples-missions-source-notes
+title: Missions source notes
+purpose: Repository record for Missions source notes.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/incoming/Discerning Your Assignment.pdf
+- corpus/sources/residency-curriculum/incoming/Adopting a Missions Mindset.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 05-General Issues/Cultural
+  Issues/Copy of 05GEN-01CI UNIT4.pdf
+- corpus/sources/residency-curriculum/incoming/Life Preparation.pdf
+- corpus/sources/residency-curriculum/incoming/Discipling-the-Nations.pdf
+- corpus/sources/residency-curriculum/incoming/How-To-Have-a-Missions-Minded-Church.pdf
+- corpus/sources/residency-curriculum/incoming/Missionary Manual - Bert Farias.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Missions source notes
 
 ## Document Control

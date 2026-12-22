@@ -1,3 +1,24 @@
+---
+id: sources-residency-curriculum-track-02-church-planting-draft-modules
+title: 'Track 02: Pioneering new churches'
+purpose: 'Repository record for Track 02: Pioneering new churches.'
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/guides/leadership-handbook/lg05-aftergrad-missions-and-alumni.md
+- corpus/sources/residency-curriculum/incoming/CPE-CN-eng-2015-v02-full-book-A4.pdf
+- corpus/sources/residency-curriculum/incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Track 02: Pioneering new churches
 
 ## Document Control

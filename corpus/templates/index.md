@@ -1,3 +1,21 @@
+---
+id: templates-index
+title: Templates
+purpose: Hold reusable blank document structures.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Templates
 
 Owner: Rhema Nigeria

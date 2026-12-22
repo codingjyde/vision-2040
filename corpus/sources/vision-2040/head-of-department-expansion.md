@@ -1,3 +1,26 @@
+---
+id: sources-vision-2040-head-of-department-expansion
+title: 'Source Summary: Head of Department, Expansion (January 2026)'
+purpose: Preserve the January 2026 job description drafted for the Head of Department, Expansion, who held
+  responsibility for Vision 2040. This is historical evidence, not a current role profile. Decision [0001](../../decisions/0001-use-leadership-guides-instead-of-job-descriptions.md)
+  (accepted 2026-07-09) replaced job descriptions with Leadership Guides. The role later appears as the Strategy
+  Lead and then as the Strategy & Vision 2040 function, a National Function in the Regional Operating Structure
+  proposal.
+kind: historical
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/decisions/0001-use-leadership-guides-instead-of-job-descriptions.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: excluded
+---
+
 # Source Summary: Head of Department, Expansion (January 2026)
 
 Document: Source Summary: Head of Department, Expansion (January 2026)

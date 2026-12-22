@@ -1,3 +1,23 @@
+---
+id: capabilities-campus-expansion-validation-record
+title: 'Validation Record: Campus Expansion Capability'
+purpose: 'Repository record for Validation Record: Campus Expansion Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS03
+related_documents:
+- corpus/capabilities/campus-expansion/index.md
+- corpus/programme/vision-2040/workstreams/campus-expansion-model/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Campus Expansion Capability
 
 Document: Validation Record — Campus Expansion

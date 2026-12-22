@@ -1,3 +1,23 @@
+---
+id: sources-vision-2040-rhema-leadership-pipeline-collaboration
+title: 'Source Summary: RHEMA Leadership Pipeline Collaboration'
+purpose: Record the correspondence with RHEMA Europe, Middle East and Africa about adapting the RHEMA Leadership
+  Pipeline for live delivery in Nigeria and West Africa. This is a record of an external collaboration, not
+  a policy document. Contact details from the original emails are omitted.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: RHEMA Leadership Pipeline Collaboration
 
 Document: Source Summary: RHEMA Leadership Pipeline Collaboration

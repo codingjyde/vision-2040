@@ -1,3 +1,21 @@
+---
+id: principles-capabilities-before-departments
+title: Capabilities Before Departments
+purpose: Repository record for Capabilities Before Departments.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Capabilities Before Departments
 
 Owner: Vision 2040 PMO

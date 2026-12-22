@@ -1,3 +1,21 @@
+---
+id: templates-meeting-paper-template
+title: Meeting Paper Title
+purpose: Prepare leaders to discuss or decide a matter.
+kind: template
+owner: null
+status: Draft
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Meeting Paper Title
 
 Owner: To be assigned

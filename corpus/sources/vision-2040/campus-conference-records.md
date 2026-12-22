@@ -1,3 +1,24 @@
+---
+id: sources-vision-2040-campus-conference-records
+title: 'Source Summary: Campus Conference Records'
+purpose: Preserve a user-supplied table of 59 campus records for 2019 to 2026, with Rhema Conference Friday
+  dates researched from official sources. This is reference data for future analysis of campus activity. It
+  is not a Vision 2040 programme document. Verified, provisional and unverified dates are labelled as such.
+  Do not treat provisional or unverified dates as confirmed.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: Campus Conference Records
 
 Document: Source Summary: Campus Conference Records

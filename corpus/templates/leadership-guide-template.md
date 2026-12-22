@@ -1,3 +1,21 @@
+---
+id: templates-leadership-guide-template
+title: Leadership Guide Template
+purpose: Repository record for Leadership Guide Template.
+kind: template
+owner: Vision 2040 PMO
+status: null
+version: 1.1.1
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: 'Primary Source Documents:'
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Leadership Guide Template
 
 Owner: Vision 2040 PMO

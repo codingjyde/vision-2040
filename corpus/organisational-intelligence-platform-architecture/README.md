@@ -1,8 +1,31 @@
+---
+id: organisational-intelligence-platform-architecture-readme
+title: Rhema Nigeria Organisational Intelligence Platform Architecture
+purpose: Repository record for Rhema Nigeria Organisational Intelligence Platform Architecture.
+kind: historical
+owner: null
+status: null
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/organisational-intelligence-platform-architecture/22-architecture-decision-register.md
+approval_status: null
+review_cycle: null
+provenance: Architecture package snapshot dated 2026-12-14.
+last_updated: null
+retrieval: excluded
+---
+
 # Rhema Nigeria Organisational Intelligence Platform Architecture
 
-**Version**: 1.0.0  
-**Date**: 2026-12-14  
-**Status**: Partial completion (16 of 30 architectural decisions made)
+| Field | Detail |
+|---|---|
+| Version | 1.0.1 |
+| Snapshot date | 2026-12-14 |
+| Snapshot status | Partial completion (16 of 30 architectural decisions made) |
+
+> This document describes the architecture at the snapshot date. See the [architecture decision register](22-architecture-decision-register.md) for the current decisions and the ARCH-016 amendment.
 
 ## Overview
 
@@ -123,3 +146,10 @@ For questions about this architectural discovery exercise, contact the Vision 20
 ---
 
 **End of README**
+
+## Revision History
+
+| Version | Summary |
+|---|---|
+| 1.0.0 | Recorded the 2026-12-14 snapshot. |
+| 1.0.1 | Identified the snapshot and linked to the current decision register. |

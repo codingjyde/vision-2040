@@ -1,18 +1,47 @@
-# Ask Erwin — Web UI Brand Colours
+# Erwin web UI implementation reference
 
-Status: Draft
+## Document Control
 
-| Role | Specification | Web Hex | Visual Character & UI Usage |
-|---|---|---|---|
-| Primary | `#003DA5` | `#003DA5` | Deep, authoritative cobalt blue. Primary CTA buttons, active navigation states, links, and key brand headers. |
-| Cool Neutral | PMS 7541 C | `#D9E1E2` | Crisp, pale misty gray-blue. Main page backgrounds, sidebar panels, and clean structural surfaces. |
-| Neutral | PMS 406 C | `#C5BCB7` | Mid-light taupe gray. Borders, dividers, disabled input backgrounds, and subtle card outlines. |
-| Warm Neutral | PMS 7499 C | `#F1E6B2` | Soft, sunlit cream-yellow. Callout banners, hover highlights, badges, or warm hero sections. |
+| Field | Detail |
+|---|---|
+| Document | Erwin web UI implementation reference |
+| Version | 1.0.0 |
+| Status | Draft |
+| Owner | Rhema Nigeria |
+| Last Updated | 2026-12-22 |
+| Supersedes | Draft Ask Erwin web UI brand colours |
 
-## Typography
+## Sources
 
-- **Wordmark and headings**: Adobe Garamond Pro. Web fallback stack:
-  `"Adobe Garamond Pro", "EB Garamond", Garamond, Georgia, serif`
-  (EB Garamond is the open-licensed web equivalent).
-- **Interface text**: Inter. Fallback stack:
-  `Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
+The [approved Erwin brand book](brand/erwin-brand-book.pdf) governs the product identity and voice. The [roadmap](../PLAN.md#approved-first-team-release-scope) governs first-team-release scope. Use the [preview screens](mockup.html) for examples of how those decisions appear together.
+
+## Identity and voice
+
+Use **Erwin** as the product name and wordmark. **Ask Erwin** is an optional action label. Introduce Erwin with the descriptor **Your Vision 2040 project assistant**. The approved tagline is **Find the information. Move the work forward.**
+
+Write in plain British English. Give the answer first, cite the source and its status, and identify what the reader needs to do next. Distinguish a draft decision from an approved record throughout the submission and review flow.
+
+## Colours and typography
+
+| Colour | Hex | Interface role |
+|---|---|---|
+| Erwin Ink | #29283F | Main text, navigation, primary buttons and user Requests |
+| Rhema Earth | #8A604D | Headings and restrained accents on light surfaces |
+| Paper Grey | #F3F3F1 | Page background and Erwin Response panels |
+| Clear White | #FFFFFF | Cards, main surfaces and text on Erwin Ink or Rhema Earth |
+
+Pair the wordmark in Erwin Ink with a white or Paper Grey surface. Use the reversed white wordmark on Erwin Ink. Keep clear space equal to the height of the E and keep Rhema Earth text on light surfaces. Use green, amber and red for status, with a text label alongside the colour.
+
+Use Adobe Garamond Pro Regular with added letter spacing for the wordmark. Use Manrope Bold for headings, Manrope Regular for body and chat text, and Manrope SemiBold for buttons and labels. The previews use Arial as the Manrope fallback and Georgia when Adobe Garamond Pro is unavailable.
+
+## Avatar
+
+The [supplied avatar](brand/erwin.webp) is the image source. Use the full illustration when introducing Erwin and a close circular crop at 32 px or larger beside chat Responses. The mockups use CSS for the crop.
+
+The brand book records publication follow-ups for the avatar likeness and the intended use of Adobe Garamond Pro.
+
+## Revision History
+
+| Version | Summary |
+|---|---|
+| 1.0.0 | Aligned the UI reference with the approved Erwin brand book. |

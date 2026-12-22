@@ -1,3 +1,23 @@
+---
+id: capabilities-communications-branding-and-engagement-validation-record
+title: 'Validation Record: Media and Communications Capability'
+purpose: 'Repository record for Validation Record: Media and Communications Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS08
+related_documents:
+- corpus/capabilities/communications-branding-and-engagement/index.md
+- corpus/programme/vision-2040/workstreams/communications-branding-and-engagement/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Media and Communications Capability
 
 Document: Validation Record - Media and Communications

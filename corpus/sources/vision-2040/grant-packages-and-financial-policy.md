@@ -1,3 +1,25 @@
+---
+id: sources-vision-2040-grant-packages-and-financial-policy
+title: 'Source Summary: Grant Packages and Financial Policy'
+purpose: Summarise the essence of the grant-seeking work, the early financial health analysis and the goal-by-goal
+  reviews developed in ChatGPT conversations between January and September 2026. This summary does not replace
+  the sources. The Church Planting and Missions Residency full proposal is preserved in [vision-2040/](index.md);
+  the financial statements are preserved in `corpus/sources/finance/`.
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: Grant Packages and Financial Policy
 
 Document: Source Summary: Grant Packages and Financial Policy

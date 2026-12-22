@@ -1,3 +1,32 @@
+---
+id: sources-residency-curriculum-shared-source-notes
+title: Shared foundation source notes
+purpose: Repository record for Shared foundation source notes.
+kind: document
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/source-register.md
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Leadership
+  Foundations/Copy of 03LDR-01LF UNIT1.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Leadership
+  Foundations/Copy of 03LDR-01LF UNIT2.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Leaders Developing
+  Leaders/Copy of 03LDR-03LDL UNIT2.pdf
+- corpus/sources/residency-curriculum/incoming/The-Making-of-a-Leader.pdf
+- corpus/sources/residency-curriculum/incoming/We-Are-Overcomers-Ebook.pdf
+- corpus/sources/residency-curriculum/incoming/RLP Courses Shared Folder/Category 03-Leadership/Organizational
+  Health/Copy of 03LDR-04OH UNIT 2.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Shared foundation source notes
 
 ## Document Control

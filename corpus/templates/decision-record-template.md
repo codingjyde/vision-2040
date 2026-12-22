@@ -1,3 +1,21 @@
+---
+id: templates-decision-record-template
+title: 'ADR-0000: Decision Title'
+purpose: Record a significant decision and its rationale.
+kind: template
+owner: null
+status: Proposed
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # ADR-0000: Decision Title
 
 Owner: To be assigned

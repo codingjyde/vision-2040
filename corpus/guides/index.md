@@ -1,3 +1,21 @@
+---
+id: guides-index
+title: Guides
+purpose: Hold explanatory, developmental, and onboarding material.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Guides
 
 Owner: Rhema Nigeria

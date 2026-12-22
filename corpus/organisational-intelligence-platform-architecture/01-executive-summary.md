@@ -1,8 +1,31 @@
+---
+id: organisational-intelligence-platform-architecture-01-executive-summary
+title: Executive Summary
+purpose: Repository record for Executive Summary.
+kind: historical
+owner: null
+status: null
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/organisational-intelligence-platform-architecture/22-architecture-decision-register.md
+approval_status: null
+review_cycle: null
+provenance: Architecture package snapshot dated 2026-12-14.
+last_updated: null
+retrieval: excluded
+---
+
 # Executive Summary
 
-**Version**: 1.0.0  
-**Date**: 2026-12-14  
-**Status**: Partial completion (16 of 30 architectural decisions made)
+| Field | Detail |
+|---|---|
+| Version | 1.0.1 |
+| Snapshot date | 2026-12-14 |
+| Snapshot status | Partial completion (16 of 30 architectural decisions made) |
+
+> This document describes the architecture at the snapshot date. See the [architecture decision register](22-architecture-decision-register.md) for the current decisions and the ARCH-016 amendment.
 
 ## Overview
 
@@ -162,3 +185,10 @@ These decisions can be deferred if they don't block initial implementation.
 ---
 
 **End of Executive Summary**
+
+## Revision History
+
+| Version | Summary |
+|---|---|
+| 1.0.0 | Recorded the 2026-12-14 snapshot. |
+| 1.0.1 | Identified the snapshot and linked to the current decision register. |

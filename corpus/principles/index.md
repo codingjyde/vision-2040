@@ -1,3 +1,21 @@
+---
+id: principles-index
+title: Principles
+purpose: Hold enduring organisational principles and decision filters.
+kind: scaffold
+owner: Rhema Nigeria
+status: null
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Principles
 
 Owner: Rhema Nigeria

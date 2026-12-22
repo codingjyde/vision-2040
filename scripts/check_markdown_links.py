@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -14,8 +16,17 @@ INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))")
 REFERENCE_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))")
 
 
+def repository_files(pathspec: str) -> list[Path]:
+    """List tracked and non-ignored new files, excluding local build dependencies."""
+    listing = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", pathspec],
+        cwd=ROOT,
+    )
+    return sorted({ROOT / os.fsdecode(name) for name in listing.split(b"\0") if name})
+
+
 def markdown_files() -> list[Path]:
-    return sorted(path for path in ROOT.rglob("*.md") if ".git" not in path.parts and "site" not in path.parts)
+    return [path for path in repository_files("*.md") if path.is_file()]
 
 
 def local_target(source: Path, raw_target: str) -> Path | None:

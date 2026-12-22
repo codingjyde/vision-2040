@@ -1,0 +1,661 @@
+# Metadata for reviewed non-Markdown sources. Unlisted files are excluded.
+files:
+  corpus/guides/leadership-handbook-msword/01 - Governance_Leadership_LG1.docx:
+    id: guides-leadership-handbook-msword-01-governance-leadership-lg1
+    title: Leadership Guide 01 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS01
+    related_documents:
+    - corpus/guides/leadership-handbook/lg01-governance-and-leadership.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg01-governance-and-leadership.md
+  corpus/guides/leadership-handbook-msword/02 - Organisation_Structure_LG2.docx:
+    id: guides-leadership-handbook-msword-02-organisation-structure-lg2
+    title: Leadership Guide 02 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS02
+    related_documents:
+    - corpus/guides/leadership-handbook/lg02-organisation-design-and-capability.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg02-organisation-design-and-capability.md
+  corpus/guides/leadership-handbook-msword/03 - Campus_Expansion_LG3.docx:
+    id: guides-leadership-handbook-msword-03-campus-expansion-lg3
+    title: Leadership Guide 03 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS03
+    related_documents:
+    - corpus/guides/leadership-handbook/lg03-campus-expansion-model.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg03-campus-expansion-model.md
+  corpus/guides/leadership-handbook-msword/04 - Training_Leadership_LG4.docx:
+    id: guides-leadership-handbook-msword-04-training-leadership-lg4
+    title: Leadership Guide 04 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS04
+    related_documents:
+    - corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md
+  corpus/guides/leadership-handbook-msword/05 - AfterGrad_Missions_Alumni_LG5.docx:
+    id: guides-leadership-handbook-msword-05-aftergrad-missions-alumni-lg5
+    title: Leadership Guide 05 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS05
+    related_documents:
+    - corpus/guides/leadership-handbook/lg05-aftergrad-missions-and-alumni.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg05-aftergrad-missions-and-alumni.md
+  corpus/guides/leadership-handbook-msword/06 - Finance_Stewardship_LG6.docx:
+    id: guides-leadership-handbook-msword-06-finance-stewardship-lg6
+    title: Leadership Guide 06 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/guides/leadership-handbook/lg06-finance-stewardship-and-sustainability.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg06-finance-stewardship-and-sustainability.md
+  corpus/guides/leadership-handbook-msword/07 - Data_Insights_Reporting_LG7.docx:
+    id: guides-leadership-handbook-msword-07-data-insights-reporting-lg7
+    title: Leadership Guide 07 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS07
+    related_documents:
+    - corpus/guides/leadership-handbook/lg07-data-insights-and-reporting.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg07-data-insights-and-reporting.md
+  corpus/guides/leadership-handbook-msword/08 - Communications_Brand_Engagement_LG8.docx:
+    id: guides-leadership-handbook-msword-08-communications-brand-engagement-lg8
+    title: Leadership Guide 08 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS08
+    related_documents:
+    - corpus/guides/leadership-handbook/lg08-communications-brand-and-engagement.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg08-communications-brand-and-engagement.md
+  corpus/guides/leadership-handbook-msword/09 - Publications_Translation_LG9.docx:
+    id: guides-leadership-handbook-msword-09-publications-translation-lg9
+    title: Leadership Guide 09 (Word copy)
+    purpose: Preserve the formatted Word edition.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS09
+    related_documents:
+    - corpus/guides/leadership-handbook/lg09-publications-translation-and-knowledge-resources.md
+    approval_status: null
+    review_cycle: null
+    provenance: Formatted edition matched to the Markdown Leadership Guide by the guide number.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/guides/leadership-handbook/lg09-publications-translation-and-knowledge-resources.md
+  corpus/sources/RHEMA Nigeria Vision 2040.pdf:
+    id: sources-rhema-nigeria-vision-2040
+    title: Vision 2040 presentation, additional copy
+    purpose: Preserve the original repository path for this byte-identical copy.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040-alternative-design-A.pdf
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: Same file bytes as the alternative design A preserved with the Vision 2040 sources.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040-alternative-design-A.pdf
+  corpus/sources/finance/2023-2025/2023 RHEMA NIGERIA FINANCIALS-1.pdf:
+    id: sources-finance-2023-2025-2023-rhema-nigeria-financials-1
+    title: 2023 RHEMA NIGERIA FINANCIALS-1
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2023-2025/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/finance/2023-2025/2024 RHEMA NIGERIA FINANCIALS.pdf:
+    id: sources-finance-2023-2025-2024-rhema-nigeria-financials
+    title: 2024 RHEMA NIGERIA FINANCIALS
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2023-2025/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/finance/2023-2025/2025 RHEMA NIGERIA FINANCIALS.pdf:
+    id: sources-finance-2023-2025-2025-rhema-nigeria-financials
+    title: 2025 RHEMA NIGERIA FINANCIALS
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2023-2025/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/finance/2026/Rhema Bible Training Center, Nigeria_Balance Sheet (2).xlsx:
+    id: sources-finance-2026-rhema-bible-training-center-nigeria-balance-sheet-2
+    title: Rhema Bible Training Center, Nigeria_Balance Sheet (2)
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2026/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/finance/2026/Rhema Bible Training Center, Nigeria_Profit and Loss (4).xlsx:
+    id: sources-finance-2026-rhema-bible-training-center-nigeria-profit-and-loss-4
+    title: Rhema Bible Training Center, Nigeria_Profit and Loss (4)
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2026/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/finance/2026/Rhema Bible Training Center, Nigeria_Profit and Loss (5).xlsx:
+    id: sources-finance-2026-rhema-bible-training-center-nigeria-profit-and-loss-5
+    title: Rhema Bible Training Center, Nigeria_Profit and Loss (5)
+    purpose: Preserve the original financial source for authorised stewardship work.
+    kind: document
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: WS06
+    related_documents:
+    - corpus/sources/finance/2026/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Original finance attachment listed in the adjacent financial source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/ignite-life/Ignite-Life-2025-Big-Book.pdf:
+    id: sources-ignite-life-ignite-life-2025-big-book
+    title: Ignite Life 2025 Big Book
+    purpose: Preserve a third-party training source under the editorial rule in its source index.
+    kind: document
+    owner: null
+    status: null
+    version: 2025 digital version
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/ignite-life/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Ignite Life source index and the 2026-12-21 import in the mining change log.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/residency-curriculum/incoming/IgniteLife2025BigBookDigitalVersion.pdf:
+    id: sources-residency-curriculum-incoming-ignitelife2025bigbookdigitalversion
+    title: Ignite Life 2025 Big Book, incoming copy
+    purpose: Preserve the incoming file as provenance for the curriculum project.
+    kind: duplicate
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/ignite-life/Ignite-Life-2025-Big-Book.pdf
+    approval_status: null
+    review_cycle: null
+    provenance: Same file bytes as the source preserved in the Ignite Life sources directory.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/sources/ignite-life/Ignite-Life-2025-Big-Book.pdf
+  corpus/sources/vision-2040/Accounting-Best-Practices-v0.1.pdf:
+    id: sources-vision-2040-accounting-best-practices-v0-1
+    title: Accounting Best Practices
+    purpose: Preserve the accounting practices document from the financial transformation work.
+    kind: document
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Building-the-Operating-System-for-Vision-2040-v0.2.pdf:
+    id: sources-vision-2040-building-the-operating-system-for-vision-2040-v0-2
+    title: Building the Operating System for Vision 2040
+    purpose: Preserve the management reference guide for the 2026 retreat session.
+    kind: document
+    owner: null
+    status: null
+    version: '0.2'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Cleaning-Up-How-We-Collect-Fees-v0.1.pdf:
+    id: sources-vision-2040-cleaning-up-how-we-collect-fees-v0-1
+    title: Cleaning Up How We Collect Fees
+    purpose: Preserve the presentation on fee collection reform.
+    kind: document
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/From-Financial-Survival-to-Financial-Strength-v0.1.pdf:
+    id: sources-vision-2040-from-financial-survival-to-financial-strength-v0-1
+    title: From Financial Survival to Financial Strength
+    purpose: Preserve the source used in the 2027–2028 Corporate Transformation Programme.
+    kind: document
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/IRBTC-2026-09-September-Report.pdf:
+    id: sources-vision-2040-irbtc-2026-09-september-report
+    title: International RBTC Monthly Report, September 2026
+    purpose: Preserve the agreed September 2026 baseline evidence.
+    kind: document
+    owner: null
+    status: null
+    version: 2026-09
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/programme/vision-2040/reports/rbtc/international-rbtc-monthly-register.md
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-005 confirms the figures as the baseline. The source does not record a document lifecycle
+      status.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/IRBTC-Expansion-Guidelines-for-International-RBTCs-202606.pdf:
+    id: sources-vision-2040-irbtc-expansion-guidelines-for-international-rbtcs-202606
+    title: Expansion Guidelines for International RBTCs
+    purpose: Preserve the June 2026 expansion guidelines referenced by the Vision 2040 source register.
+    kind: document
+    owner: null
+    status: null
+    version: 2026-06
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Management-Financial-Health-Review-v0.1.pdf:
+    id: sources-vision-2040-management-financial-health-review-v0-1
+    title: Management Financial Health Review
+    purpose: Preserve the financial health review shared in the financial transformation work.
+    kind: document
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Memo-Approval-in-Principle-Regional-Operating-Structure-v0.1.pdf:
+    id: sources-vision-2040-memo-approval-in-principle-regional-operating-structure-v0-1
+    title: Regional Operating Structure proposal
+    purpose: Preserve the proposed Regional Operating Structure.
+    kind: document
+    owner: null
+    status: Proposed
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/restructuring-and-regional-structure.md
+    - docs/conflict-register.md
+    approval_status: unapproved
+    review_cycle: null
+    provenance: CONFLICT-004 records verbal approval in principle and the absence of formal approval.
+    last_updated: null
+    retrieval: reference
+  corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040-alternative-design-A.pdf:
+    id: sources-vision-2040-rhema-nigeria-vision-2040-alternative-design-a
+    title: Vision 2040 presentation, alternative design A
+    purpose: Preserve an alternative design of the Vision 2040 presentation.
+    kind: historical
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040.pdf
+    - corpus/sources/vision-2040-goals.md
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-006 records the purpose and status of the presentation variants.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040-alternative-design-B.pdf:
+    id: sources-vision-2040-rhema-nigeria-vision-2040-alternative-design-b
+    title: Vision 2040 presentation, alternative design B
+    purpose: Preserve an alternative design of the Vision 2040 presentation.
+    kind: historical
+    owner: null
+    status: null
+    version: null
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040.pdf
+    - corpus/sources/vision-2040-goals.md
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-006 records the purpose and status of the presentation variants.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/RHEMA-Nigeria-Vision-2040.pdf:
+    id: sources-vision-2040-rhema-nigeria-vision-2040
+    title: Vision 2040 presentation, working deck
+    purpose: Preserve the working presentation as historical source material.
+    kind: historical
+    owner: null
+    status: null
+    version: '2025-12-18'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040-goals.md
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-001 and CONFLICT-006 identify the approved goals and the unapproved working deck.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Reverse-Engineering-Vision-2040-Study-Guide-v1.1.pdf:
+    id: sources-vision-2040-reverse-engineering-vision-2040-study-guide-v1-1
+    title: Reverse-Engineering Vision 2040 (PDF copy)
+    purpose: Preserve the PDF edition of the study guide.
+    kind: duplicate
+    owner: null
+    status: Draft
+    version: '1.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/study-guides/Reverse-Engineering-Vision-2040-Study-Guide-v1.1.md
+    - corpus/sources/vision-2040/study-guides/index.md
+    approval_status: unapproved
+    review_cycle: null
+    provenance: Management Retreat 2026 study-guide register identifies the text and PDF editions.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/sources/vision-2040/study-guides/Reverse-Engineering-Vision-2040-Study-Guide-v1.1.md
+  corpus/sources/vision-2040/Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.pdf:
+    id: sources-vision-2040-training-the-leaders-who-will-execute-vision-2040-v0-1
+    title: Training the Leaders Who Will Execute Vision 2040 (PDF copy)
+    purpose: Preserve the PDF edition of the study guide.
+    kind: duplicate
+    owner: null
+    status: Draft
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/study-guides/Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.md
+    - corpus/sources/vision-2040/study-guides/index.md
+    approval_status: unapproved
+    review_cycle: null
+    provenance: Management Retreat 2026 study-guide register identifies the text and PDF editions.
+    last_updated: null
+    retrieval: excluded
+    canonical: corpus/sources/vision-2040/study-guides/Training-the-Leaders-Who-Will-Execute-Vision-2040-v0.1.md
+  corpus/sources/vision-2040/Vision-2040-Church-Planting-and-Missions-Residency-Full-Proposal-v0.2.pdf:
+    id: sources-vision-2040-vision-2040-church-planting-and-missions-residency-full-proposal-v0-2
+    title: Vision 2040 Church Planting and Missions Residency proposal
+    purpose: Preserve the proposal supplied in the grant package.
+    kind: document
+    owner: null
+    status: Proposed
+    version: '0.2'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: unapproved
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: reference
+  corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.1.pdf:
+    id: sources-vision-2040-vision-2040-the-execution-plan-v0-1
+    title: 'Vision 2040: The Execution Plan v0.1'
+    purpose: Preserve this earlier or uncorrected edition of the Execution Plan.
+    kind: historical
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-003 records the earlier editions and the corrected governing draft.
+    last_updated: null
+    retrieval: excluded
+  corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.3.pdf:
+    id: sources-vision-2040-vision-2040-the-execution-plan-v0-3
+    title: 'Vision 2040: The Execution Plan v0.3'
+    purpose: Preserve this earlier or uncorrected edition of the Execution Plan.
+    kind: historical
+    owner: null
+    status: Superseded
+    version: '0.3'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-003 records the earlier editions and the corrected governing draft.
+    last_updated: null
+    retrieval: excluded
+    superseded_by: corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+  corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5.pdf:
+    id: sources-vision-2040-vision-2040-the-execution-plan-v0-5
+    title: 'Vision 2040: The Execution Plan v0.5'
+    purpose: Preserve this earlier or uncorrected edition of the Execution Plan.
+    kind: historical
+    owner: null
+    status: Superseded
+    version: '0.5'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+    - docs/conflict-register.md
+    approval_status: null
+    review_cycle: null
+    provenance: CONFLICT-003 records the earlier editions and the corrected governing draft.
+    last_updated: null
+    retrieval: excluded
+    superseded_by: corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf
+  corpus/sources/vision-2040/Vision-2040-The-Execution-Plan-v0.5_updated.pdf:
+    id: sources-vision-2040-vision-2040-the-execution-plan-v0-5-updated
+    title: 'Vision 2040: The Execution Plan v0.5 with corrections'
+    purpose: Provide the governing management discussion draft of the Execution Plan.
+    kind: document
+    owner: null
+    status: Draft
+    version: '0.5'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040-goals.md
+    - docs/conflict-register.md
+    approval_status: draft_approved
+    review_cycle: null
+    provenance: The resolution of CONFLICT-003 approved this corrected copy as the governing draft.
+    last_updated: '2026-12-22'
+    retrieval: reference
+  corpus/sources/vision-2040/Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf:
+    id: sources-vision-2040-vision2040-workstream-jd-kpi-framework-v0-1
+    title: Vision 2040 Workstream JD and KPI Framework
+    purpose: Preserve the source behind the Workstream KPI Framework Summary.
+    kind: document
+    owner: null
+    status: null
+    version: '0.1'
+    classification: null
+    workstream: null
+    related_documents:
+    - corpus/sources/vision-2040/index.md
+    approval_status: null
+    review_cycle: null
+    provenance: Vision 2040 programme source register.
+    last_updated: null
+    retrieval: excluded

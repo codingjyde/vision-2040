@@ -1,3 +1,22 @@
+---
+id: capabilities-data-insights-and-reporting-index
+title: Data and Reporting
+purpose: Hold durable knowledge for measurement, dashboards, reporting, data governance, and organisational
+  learning.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS07
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Data and Reporting
 
 Owner: To be assigned

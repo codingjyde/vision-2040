@@ -1,3 +1,21 @@
+---
+id: templates-workstream-charter-template
+title: Workstream Charter
+purpose: Define the mandate, scope, deliverables, and governance for a workstream.
+kind: template
+owner: null
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Workstream Charter
 
 Owner: To be assigned

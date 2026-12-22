@@ -1,3 +1,21 @@
+---
+id: capabilities-campus-expansion-index
+title: Campus Expansion
+purpose: Hold durable knowledge for launching, sustaining, assessing, and improving Rhema campuses.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS03
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Campus Expansion
 
 Owner: To be assigned

@@ -1,3 +1,23 @@
+---
+id: sources-vision-2040-study-guides-index
+title: Management Retreat 2026 Study Guides
+purpose: Preserve the full study guide texts developed for the Rhema Nigeria Management Retreat 2026, themed
+  "The Original Intent". These are management discussion drafts. None is approved. The companion PDFs are preserved
+  alongside them in [vision-2040/](../index.md).
+kind: navigation
+owner: Rhema Nigeria
+status: Draft
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Management Retreat 2026 Study Guides
 
 Owner: Rhema Nigeria

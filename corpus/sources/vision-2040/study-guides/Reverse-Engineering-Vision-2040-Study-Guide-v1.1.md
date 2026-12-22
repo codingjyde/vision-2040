@@ -1,3 +1,23 @@
+---
+id: sources-vision-2040-study-guides-reverse-engineering-vision-2040-study-guide-v1-1
+title: Reverse-Engineering Vision 2040
+purpose: Repository record for REVERSE-ENGINEERING VISION 2040.
+kind: document
+owner: null
+status: Draft
+version: '1.1'
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/study-guides/index.md
+- docs/conflict-register.md
+approval_status: unapproved
+review_cycle: null
+provenance: Management Retreat 2026 study-guide register and CONFLICT-008.
+last_updated: null
+retrieval: reference
+---
+
 # REVERSE-ENGINEERING VISION 2040
 
 ## From the Future We See to the Capabilities We Must Build Today

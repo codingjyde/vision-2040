@@ -1,3 +1,21 @@
+---
+id: templates-source-summary-template
+title: Source Summary
+purpose: Summarise a source document without replacing the source.
+kind: template
+owner: null
+status: Draft
+version: null
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Source Summary
 
 Owner: To be assigned

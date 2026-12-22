@@ -1,3 +1,24 @@
+---
+id: sources-residency-curriculum-source-register
+title: Residency source register
+purpose: Repository record for Residency source register.
+kind: document
+owner: null
+status: Draft
+version: 1.0.1
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/residency-curriculum/incoming/_Wealth-Transfer.pdf
+- corpus/sources/residency-curriculum/incoming/Adopting a Missions Mindset.pdf
+- corpus/sources/residency-curriculum/incoming/CPC-CN-eng-2015-v02-full-book-A4.pdf
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-11-05'
+retrieval: reference
+---
+
 # Residency source register
 
 ## Document Control
@@ -28,7 +49,7 @@ PDF and Office text was extracted where available. The legacy graduation documen
 | [Establishing and Operating Interdenominational Bible Training Centers](incoming/Establishing-Operating-Interdenominational-Bible-Training-Centers.pdf) | Russ Tatro | Rebekah Tatro | Living Word Missions | Unknown | PDF | Unconfirmed source; not policy | 01 | External school model; its requirements are not Rhema policy |
 | [Flowing With the Holy Ghost](incoming/Flowing-With-the-Holy-Ghost.pdf) | Russ Tatro | Rebekah Tatro | Living Word Missions | Unknown | PDF | Unconfirmed source; not policy | Shared; 01–04 | Doctrinal review required; not an authoritative Rhema standard |
 | [Having a Missions-Minded Church](incoming/How-To-Have-a-Missions-Minded-Church.pdf) | Jean-Claude Noah and Wendy Tatro (presenters) | Elisabeth Tatro | Living Word Missions; LEAD conference | 2015-10-08 | PDF | Unconfirmed source; not policy | 03–04 | External care examples require local adaptation |
-| [Ignite Life 2025 Big Book](incoming/IgniteLife2025BigBookDigitalVersion.pdf) | Not identified | Not recorded | Ignite Life conference | 2025 (conference title) | PDF | Unconfirmed source; not policy | 03; 01 | Church-specific procedures and US legal references do not transfer automatically |
+| [Ignite Life 2025 Big Book](../ignite-life/Ignite-Life-2025-Big-Book.pdf) | Not identified | Not recorded | Ignite Life conference | 2025 (conference title) | PDF | Unconfirmed source; not policy | 03; 01 | Church-specific procedures and US legal references do not transfer automatically |
 | [Life Preparation](incoming/Life%20Preparation.pdf) | Wendy Tatro (presenter) | Wendy | Living Word Missions seminar | Unknown | PDF | Unconfirmed source; not policy | 04; shared | Source requirements apply to Living Word Missions; not Residency admissions |
 | [Missionary Manual](incoming/Missionary%20Manual%20-%20Bert%20Farias.pdf) | Bert M. Farias | Not recorded | Source publisher not verified | Unknown | PDF | Unconfirmed source; not policy | 04 | Dated international examples; legal, health and safety details require current local verification |
 | [Missions Today](incoming/Missions%20Today.pdf) | Jean-Claude Noah (presenter) | Jean-Claude & Sundie Noah | Living Word Missions seminar | Unknown | PDF | Unconfirmed source; not policy | 04; shared | Contextual seminar handout |

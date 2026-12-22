@@ -1,3 +1,21 @@
+---
+id: guides-leadership-handbook-review-checklist
+title: Leadership Handbook Review Checklist
+purpose: Support review of the Vision 2040 Leadership Guides.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 0.1.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Leadership Handbook Review Checklist
 
 Owner: Vision 2040 PMO

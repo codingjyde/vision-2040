@@ -1,3 +1,23 @@
+---
+id: capabilities-organisation-design-and-capability-validation-record
+title: 'Validation Record: Organisation Design Capability'
+purpose: 'Repository record for Validation Record: Organisation Design Capability.'
+kind: document
+owner: null
+status: Draft
+version: 0.1.0
+classification: null
+workstream: WS02
+related_documents:
+- corpus/capabilities/organisation-design-and-capability/index.md
+- corpus/programme/vision-2040/workstreams/organisation-design-and-capability/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Validation Record: Organisation Design Capability
 
 Document: Validation Record - Organisation Design

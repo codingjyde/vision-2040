@@ -1,3 +1,21 @@
+---
+id: capabilities-finance-stewardship-and-sustainability-index
+title: Finance and Funding
+purpose: Hold durable knowledge for financial architecture, stewardship, funding, and sustainability systems.
+kind: scaffold
+owner: null
+status: null
+version: null
+classification: null
+workstream: WS06
+related_documents: []
+approval_status: null
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: excluded
+---
+
 # Finance and Funding
 
 Owner: To be assigned

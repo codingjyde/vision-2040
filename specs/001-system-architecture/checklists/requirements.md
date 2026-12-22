@@ -32,6 +32,6 @@
 ## Notes
 
 - Technology choices (Node.js, Mastra, PostgreSQL, Google Auth, CASL) appear only in the Input and Assumptions, as decided architecture. The requirements themselves are stated as behaviour.
-- ARCH-017 to ARCH-030 are flagged as dependencies and out of scope, per the constitution.
+- The initial review treated ARCH-017–030 as dependencies. The [architecture decision register](../../../corpus/organisational-intelligence-platform-architecture/22-architecture-decision-register.md#approved-decisions) now records them and links to the implementing requirements.
 - Validation run 2026-12-20: all items pass. Ready for `$speckit-clarify` or `$speckit-plan`.
-- Amended 2026-12-20 after mockup work: added User Stories 5 (Conversation Groups) and 6 (Tasks queue), FR-021–FR-026 (whole-page tabs, two-panel Tasks, originating conversation with collapse control, Request/Response/Conversation/Task vocabulary, hidden personas, brand palette and typography), SC-007–SC-008, and Project/Task/Conversation Group entities. Project chat visibility remains an open assumption.
+- Amended 2026-12-20 after mockup work: added User Stories 5 (Conversation Groups) and 6 (Tasks queue), FR-021–FR-026 (whole-page tabs, two-panel Tasks, originating conversation with collapse control, Request/Response/Conversation/Task vocabulary, hidden personas, brand palette and typography), SC-007–SC-008, and Project/Task/Conversation Group entities. Project chat visibility was open at that review and is now specified in FR-030 and FR-031.

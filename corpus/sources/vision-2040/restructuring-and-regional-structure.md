@@ -1,3 +1,25 @@
+---
+id: sources-vision-2040-restructuring-and-regional-structure
+title: 'Source Summary: Restructuring and Regional Structure'
+purpose: 'Summarise the essence of the restructuring work developed in ChatGPT conversations from April to
+  December 2026: the early 2026–2027 restructuring decks, the November 2026 decision on the Regional Operating
+  Structure, and the departmental reports prepared for the December 2026 Management Retreat. This summary does
+  not replace the sources. The Regional Operating Structure memo is preserved in [vision-2040/](index.md).'
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: Restructuring and Regional Structure
 
 Document: Source Summary: Restructuring and Regional Structure

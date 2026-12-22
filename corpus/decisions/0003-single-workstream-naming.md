@@ -1,3 +1,22 @@
+---
+id: decisions-0003-single-workstream-naming
+title: 'Decision 0003: Single Authoritative Workstream Naming'
+purpose: 'Repository record for Decision 0003: Single Authoritative Workstream Naming.'
+kind: document
+owner: Vision 2040 PMO
+status: Approved
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- docs/conflict-register.md
+approval_status: approved
+review_cycle: null
+provenance: Accepted workstream naming decision and the recorded resolution of CONFLICT-002.
+last_updated: null
+retrieval: default
+---
+
 # Decision 0003: Single Authoritative Workstream Naming
 
 Owner: Vision 2040 PMO

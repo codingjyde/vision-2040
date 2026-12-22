@@ -1,3 +1,24 @@
+---
+id: sources-vision-2040-financial-transformation-evidence
+title: 'Source Summary: Financial Transformation Evidence'
+purpose: Record the evidence base for financial reform gathered in December 2026, as stated by the user and
+  assessed in ChatGPT. This summary does not replace the sources. The financial statements are preserved in
+  `corpus/sources/finance/`; the proposed financial reform document is preserved in [vision-2040/](index.md).
+kind: document
+owner: Rhema Nigeria
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents:
+- corpus/sources/vision-2040/index.md
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: '2026-12-20'
+retrieval: reference
+---
+
 # Source Summary: Financial Transformation Evidence
 
 Document: Source Summary: Financial Transformation Evidence

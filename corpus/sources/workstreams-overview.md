@@ -1,3 +1,21 @@
+---
+id: sources-workstreams-overview
+title: Vision 2040 Workstreams Overview
+purpose: This source document defines the nine Vision 2040 workstreams for the 2026–2027 restructuring phase.
+kind: document
+owner: Vision 2040 PMO
+status: Draft
+version: 1.0.0
+classification: null
+workstream: null
+related_documents: []
+approval_status: unapproved
+review_cycle: null
+provenance: Repository document and Git history.
+last_updated: null
+retrieval: reference
+---
+
 # Vision 2040 Workstreams Overview
 
 Owner: Vision 2040 PMO
