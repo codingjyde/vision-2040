@@ -3,7 +3,7 @@
 // CSRF: erwin-csrf cookie (non-HttpOnly, set at callback) plus header.
 // State is checked BEFORE the pending login is burned (peek then consume).
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { unauthenticated, unavailable, forbidden } from '../common/errors.js';
+import { unauthenticated, unavailable, forbidden, AppError } from '../common/errors.js';
 import { authenticateClaims, isSessionValid, type IdentityProvider, type IdentityStore } from '../repository-service/identity.js';
 import { InMemoryPendingLogins } from '../repository-service/identity.js';
 import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
@@ -13,7 +13,7 @@ export interface AuthDeps {
   provider: IdentityProvider;
   pendingLogins?: InMemoryPendingLogins;
   sessionTtlSeconds: number;
-  redirectUri: string; cookieSecure: boolean;
+  redirectUri: string; cookieSecure: boolean; publicBaseUrl?: string;
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
@@ -25,9 +25,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     setCookie(reply, 'erwin_pending', p.id, 600, deps.cookieSecure);
     return reply.redirect(url.toString());
   });
+  const loginErrorUrl = (error: string): string => {
+    const base = deps.publicBaseUrl?.replace(/\/+$/, '');
+    return base ? `${base}/login?error=${error}` : `/login?error=${error}`;
+  };
   app.get('/auth/google/callback', async (req, reply) => {
     privateHeaders(req, reply);
     const q = req.query as Record<string, string>;
+    try {
     const pendingId = readCookies(req)['erwin_pending'];
     if (!pendingId || !q.state) throw unauthenticated('Login session missing');
     const peeked = pending.peek(pendingId);
@@ -37,12 +42,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
       callbackUrl: `${req.protocol}://${req.hostname}/auth/google/callback?${new URLSearchParams(q).toString()}`,
       state: p.state, nonce: p.nonce, codeVerifier: p.codeVerifier,
     });
-    const account = await authenticateClaims(deps.identityStore, claims);
+    let account;
+    try {
+      account = await authenticateClaims(deps.identityStore, claims);
+    } catch (e) {
+      // Browser flow: redirect, never leak JSON. Unprovisioned is distinct
+      // from other auth failures (inactive account, bad token, ...).
+      const unprovisioned = e instanceof AppError && e.category === 'unauthenticated' && e.message === 'Account not provisioned';
+      return reply.redirect(loginErrorUrl(unprovisioned ? 'unprovisioned' : 'auth_failed'));
+    }
     const session = await deps.identityStore.createSession(account.id, deps.sessionTtlSeconds);
+    try { await deps.identityStore.touchLastLogin?.(account.id); } catch { /* best-effort: never fail login */ }
     setCookie(reply, 'erwin_session', session.id, deps.sessionTtlSeconds, deps.cookieSecure);
     setCookie(reply, 'erwin-csrf', session.csrfToken, deps.sessionTtlSeconds, deps.cookieSecure, false);
     clearCookie(reply, 'erwin_pending', deps.cookieSecure);
     return reply.redirect('/dashboard');
+    } catch {
+      return reply.redirect(loginErrorUrl('auth_failed'));
+    }
   });
   app.post('/auth/logout', async (req: FastifyRequest, reply) => {
     privateHeaders(req, reply);

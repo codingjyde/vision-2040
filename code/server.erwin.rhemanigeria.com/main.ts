@@ -108,6 +108,7 @@ async function startWeb(config: Config) {
       provider: new GoogleOidcProvider(config.googleClientId, config.googleClientSecret),
       sessionTtlSeconds: config.sessionTtlSeconds,
       redirectUri: config.googleRedirectUri,
+      publicBaseUrl: config.publicBaseUrl,
       cookieSecure: config.nodeEnv === 'production',
     });
   }

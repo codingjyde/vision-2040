@@ -1,0 +1,221 @@
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, type ApiClient, type Conversation, type ResponseRecord } from '../api/client';
+import { AppShell } from '../components/chrome';
+import { Avatar } from '../components/Avatar';
+import { CitationChip } from '../components/CitationChip';
+import { navigate } from '../router';
+
+interface PendingRequest {
+  id: string;
+  text: string;
+  operationId: string | null;
+  failed?: boolean;
+  failureMessage?: string;
+}
+
+const POLL_DELAYS = [500, 1000, 2000, 3000];
+const MAX_POLL_ATTEMPTS = 30;
+const TRANSIENT_CATEGORIES = new Set(['provider_unavailable', 'unavailable', 'rate_limited']);
+const TERMINAL_CATEGORIES = new Set(['unauthenticated', 'forbidden', 'not_found', 'validation', 'conflict', 'stale_revision']);
+
+function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.category === 'rate_limited') return 'You have sent too many requests. Please wait a moment and try again.';
+    if (e.category === 'provider_unavailable' || e.category === 'unavailable') return 'Erwin is unavailable right now. Please try again shortly.';
+    return e.message;
+  }
+  return 'Something went wrong. Please try again.';
+}
+
+export function ResponseBubble({ response }: { response: ResponseRecord }) {
+  return (
+    <div className="response">
+      <Avatar state="idle" />
+      <div className="reply">
+        <p className="byline">Erwin</p>
+        <p>{response.text}</p>
+        <p className="note" style={{ marginTop: '0.5rem' }}>
+          Serving model: {response.servingModel}
+          {response.degraded ? ' · Degraded response' : ''}
+        </p>
+        {response.citations.length > 0 ? (
+          <p>
+            {response.citations.map((citation) => (
+              <CitationChip key={`${citation.documentId}-${citation.version ?? ''}`} citation={citation} />
+            ))}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function ChatView({ api, conversationId }: { api: ApiClient; conversationId: string }) {
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [responses, setResponses] = useState<ResponseRecord[]>([]);
+  const [pending, setPending] = useState<PendingRequest[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await api.getConversation(conversationId);
+        if (!cancelled && mounted.current) { setConversation(data.conversation); setResponses(data.responses); }
+      } catch (e) {
+        if (!cancelled && mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+      }
+    })();
+    const pendingTimers = timers.current;
+    return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
+  }, [api, conversationId]);
+
+  function schedulePoll(operationId: string, requestId: string, attempt: number): void {
+    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS) return;
+    const delay = POLL_DELAYS[Math.min(attempt, POLL_DELAYS.length - 1)];
+    timers.current.push(setTimeout(() => { if (mounted.current) void poll(operationId, requestId, attempt + 1); }, delay));
+  }
+
+  async function poll(operationId: string, requestId: string, attempt: number): Promise<void> {
+    if (!mounted.current) return;
+    try {
+      const operation = await api.getOperation(operationId);
+      if (!mounted.current) return;
+      if (operation.status === 'completed' && operation.response) {
+        setPending((current) => current.filter((p) => p.id !== requestId));
+        setResponses((current) => [...current, operation.response as ResponseRecord]);
+        return;
+      }
+      if (operation.status === 'failed') {
+        setPending((current) => current.map((p) => p.id === requestId
+          ? { ...p, failed: true, failureMessage: operation.errorCategory === 'provider_unavailable'
+              ? 'Erwin could not answer this request. Please try again.' : 'This request failed. Please try again.' }
+          : p));
+        return;
+      }
+      schedulePoll(operationId, requestId, attempt + 1);
+    } catch (e) {
+      if (!mounted.current) return;
+      if (e instanceof ApiError && TERMINAL_CATEGORIES.has(e.category)) {
+        setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+        return;
+      }
+      if (e instanceof ApiError && !TRANSIENT_CATEGORIES.has(e.category)) {
+        // Non-transient, non-terminal (e.g. internal): do not spin forever.
+        setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+        return;
+      }
+      schedulePoll(operationId, requestId, attempt + 1);
+    }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setError(null);
+    const requestId = crypto.randomUUID();
+    setPending((current) => [...current, { id: requestId, text, operationId: null }]);
+    setDraft('');
+    try {
+      const accepted = await api.sendRequest(conversationId, text);
+      if (!mounted.current) return;
+      if (accepted.operationId) {
+        setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId } : p));
+        void poll(accepted.operationId, requestId, 0);
+      } else {
+        setPending((current) => current.filter((p) => p.id !== requestId));
+        setError('Erwin accepted the request but returned no operation to track.');
+      }
+    } catch (e) {
+      setPending((current) => current.filter((p) => p.id !== requestId));
+      setError(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function exportConversation() {
+    try {
+      const data = await api.exportConversation(conversationId);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `conversation-${conversationId}.json`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function deleteConversation() {
+    try {
+      await api.deleteConversation(conversationId);
+      navigate('/conversations');
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <AppShell current="conversations">
+      <div className="panel">
+        <h1>{conversation?.title || 'Conversation'}</h1>
+        <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <button className="button secondary" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
+          {confirmingDelete ? (
+            <>
+              <button className="button" type="button" onClick={() => void deleteConversation()}>Confirm delete</button>
+              <button className="button secondary" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+            </>
+          ) : (
+            <button className="button secondary" type="button" onClick={() => setConfirmingDelete(true)}>Delete conversation</button>
+          )}
+        </p>
+        {error ? <p role="alert" style={{ marginTop: '1rem' }}>{error}</p> : null}
+        <div className="thread" style={{ marginTop: '1.5rem' }} aria-live="polite">
+          {pending.map((p) => (
+            <p key={p.id} className="request">{p.text}</p>
+          ))}
+          {responses.map((r) => <ResponseBubble key={r.id} response={r} />)}
+          {pending.filter((p) => !p.failed).length > 0 ? <p className="note">Erwin is preparing a response…</p> : null}
+          {pending.filter((p) => p.failed).map((p) => (
+            <p key={`${p.id}-failed`} role="alert">{p.failureMessage}</p>
+          ))}
+          {responses.length === 0 && pending.length === 0 ? (
+            <p className="note">No messages yet. Ask Erwin a question below.</p>
+          ) : null}
+        </div>
+        <form className="compose" style={{ marginTop: '1.5rem' }} onSubmit={(e) => void submit(e)}>
+          <label htmlFor="composer">Ask Erwin</label>
+          <div className="fields">
+            <textarea
+              id="composer"
+              rows={3}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder="Ask about Vision 2040…"
+            />
+            <button className="button" type="submit" disabled={!draft.trim() || sending}>Send</button>
+          </div>
+          <p className="note">Enter sends. Shift + Enter adds a new line.</p>
+        </form>
+      </div>
+    </AppShell>
+  );
+}

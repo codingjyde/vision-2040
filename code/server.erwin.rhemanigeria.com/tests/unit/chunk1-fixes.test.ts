@@ -48,7 +48,8 @@ test('auth callback redirects to /dashboard, sets erwin-csrf, state checked befo
   const { app } = await authApp(store, pending);
   // Wrong state must not burn the pending login.
   let res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=wrong&code=x', headers: { cookie: `erwin_pending=${p.id}` } });
-  assert.equal(res.statusCode, 401);
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.headers.location, '/login?error=auth_failed');
   assert.ok(pending.peek(p.id), 'pending login not burned on state mismatch');
   res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=x', headers: { cookie: `erwin_pending=${p.id}` } });
   assert.equal(res.statusCode, 302);
@@ -74,6 +75,30 @@ test('auth callback redirects to /dashboard, sets erwin-csrf, state checked befo
   // Header + cookie + server session all match -> 204.
   res = await app.inject({ method: 'POST', url: '/auth/logout', headers: { cookie: `${sessionCookie}; ${csrfCookie}`, 'x-csrf-token': csrf } });
   assert.equal(res.statusCode, 204);
+});
+
+test('auth callback redirects unprovisioned and bad-token to app sign-in errors', async () => {
+  class BadProvider implements IdentityProvider {
+    async buildAuthorizationUrl() { return { url: new URL('https://accounts.google.com/o/oauth2/v2/auth'), state: 'state-1', nonce: 'nonce-1', codeVerifier: 'verifier-1' }; }
+    async exchangeCallback(): Promise<never> { throw new Error('bad token'); }
+  }
+  const build = async (provider: IdentityProvider) => {
+    const pending = new InMemoryPendingLogins();
+    const app = Fastify();
+    app.setErrorHandler((_err, _req, reply) => reply.code(500).send({ category: 'internal' }));
+    registerAuthRoutes(app, { identityStore: new InMemoryIdentityStore(), provider, pendingLogins: pending, sessionTtlSeconds: 600, redirectUri: 'http://127.0.0.1:3000/auth/google/callback', cookieSecure: false, publicBaseUrl: 'https://app.example.test' });
+    await app.ready();
+    const p = pending.create('http://127.0.0.1:3000/auth/google/callback', 'state-1', 'nonce-1', 'verifier-1');
+    return { app, p };
+  };
+  let { app, p } = await build(new FakeProvider());
+  let res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=x', headers: { cookie: `erwin_pending=${p.id}` } });
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.headers.location, 'https://app.example.test/login?error=unprovisioned');
+  ({ app, p } = await build(new BadProvider()));
+  res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=bad', headers: { cookie: `erwin_pending=${p.id}` } });
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.headers.location, 'https://app.example.test/login?error=auth_failed');
 });
 
 test('PKCE/state: generatePkce challenge differs from verifier and is deterministic', () => {
