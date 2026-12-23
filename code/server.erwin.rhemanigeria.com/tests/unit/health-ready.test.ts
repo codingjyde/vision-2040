@@ -19,7 +19,7 @@ function mockPool(latest: string | null, failPing = false): pg.Pool {
   } as unknown as pg.Pool;
 }
 
-async function ready(pool: pg.Pool | null, options: Record<string, string> = {}) {
+async function ready(pool: pg.Pool | null, options: { nodeEnv?: string; policyPath?: string; installError?: () => boolean } = {}) {
   const app = Fastify();
   registerHealthRoutes(app, pool, { migrationsDir, ...options });
   const res = await app.inject({ method: 'GET', url: '/health/ready' });
