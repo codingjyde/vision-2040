@@ -26,8 +26,8 @@ services:
     environment:
       DATABASE_URL: postgres://erwin:erwin_local_only@db:5432/erwin
       MODE: all
-      PORT: "3000"
+      PORT_WEB: "20400"
       HOST: "0.0.0.0"
-    ports: ["3000:3000"]
+    ports: ["20400:20400"]
     depends_on:
       migrate: { condition: service_completed_successfully }

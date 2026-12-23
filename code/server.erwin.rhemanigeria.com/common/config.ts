@@ -33,8 +33,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const nodeEnv = env.NODE_ENV ?? 'development';
   const mode = parseMode(env.MODE); // validated before any other field is trusted
   const production = nodeEnv === 'production';
-  const port = Number(env.PORT ?? 3000);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw validationError('Invalid PORT');
+  const port = Number(env.PORT_WEB ?? 20400);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw validationError('Invalid PORT_WEB');
   const sessionTtlSeconds = Number(env.SESSION_TTL_SECONDS ?? 43200);
   if (!Number.isInteger(sessionTtlSeconds) || sessionTtlSeconds <= 0) throw validationError('Invalid SESSION_TTL_SECONDS');
   const publicBaseUrl = env.PUBLIC_BASE_URL ?? 'http://127.0.0.1:3000';
