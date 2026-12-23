@@ -4,6 +4,7 @@ import { AppError, conflict, forbidden, notFound, unavailable, validationError }
 import type { AccessPolicy, ServerBinding } from './authorisation.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import type { PgBindingStore } from './pg-stores.js';
+import { takeApproverLock, takeSessionLock, takeDraftLock } from '../common/lock-order.js';
 function emitTask(events: EventBus | undefined, type: 'task.created' | 'task.updated', t: { id: string; assigneeId: string | null }): void { if (t.assigneeId) publishSafe(events, makeEvent(type, { accountId: t.assigneeId, taskId: t.id })); }
 
 export type DraftState = 'pending_review' | 'pending_approval' | 'approved_for_publication' | 'authoritative' | 'rejected' | 'returned_to_review';
@@ -16,6 +17,11 @@ export interface ApprovalStore {
   getDraft(id: string): Promise<DecisionDraft | null>;
   findDraftByIdempotency(conversationId: string, key: string): Promise<DecisionDraft | null>;
   updateDraft(id: string, patch: Partial<DecisionDraft>): Promise<DecisionDraft>;
+  updateDraftIfRevision?(id: string, patch: Partial<DecisionDraft>, expectedRevision: number): Promise<DecisionDraft>;
+  updateTaskIfStatus?(id: string, patch: Partial<Task>, expectedStatuses: Task['status'][]): Promise<Task>;
+  takeSessionLock?(accountId: string): Promise<void>;
+  takeDraftLock?(draftId: string): Promise<void>;
+  takeApproverLock?(): Promise<void>;
   addApproval(a: Approval): Promise<Approval>;
   deleteDraft(id: string): Promise<void>;
   withTransaction<T>(fn: (tx: ApprovalStore) => Promise<T>): Promise<T>;
@@ -36,6 +42,11 @@ export class InMemoryApprovalStore implements ApprovalStore {
   async getDraft(id: string) { return this.drafts.get(id) ?? null; }
   async findDraftByIdempotency(c: string, k: string) { return [...this.drafts.values()].find((x) => x.conversationId === c && x.idempotencyKey === k) ?? null; }
   async updateDraft(id: string, patch: Partial<DecisionDraft>) { const d = this.drafts.get(id); if (!d) throw notFound('Draft not found'); Object.assign(d, patch, { updatedAt: new Date().toISOString() }); return d; }
+  async updateDraftIfRevision(id: string, patch: Partial<DecisionDraft>, expectedRevision: number) { const d = this.drafts.get(id); if (!d) throw notFound('Draft not found'); if (d.revision !== expectedRevision) throw new AppError('stale_revision', 'Draft revision is stale'); Object.assign(d, patch, { updatedAt: new Date().toISOString() }); return d; }
+  async updateTaskIfStatus(id: string, patch: Partial<Task>, expected: Task['status'][]) { const t = this.tasks.get(id); if (!t) throw notFound('Task not found'); if (!expected.includes(t.status)) throw conflict('Task already resolved'); Object.assign(t, patch, { updatedAt: new Date().toISOString() }); return t; }
+  async takeSessionLock() {}
+  async takeDraftLock() {}
+  async takeApproverLock() {}
   async addApproval(a: Approval) { if (this.approvals.some((x) => x.draftId === a.draftId && x.draftRevision === a.draftRevision && x.step === a.step)) throw conflict('One decision per step and revision'); this.approvals.push({ ...a }); return a; }
   async deleteDraft(id: string) { this.drafts.delete(id); }
   async withTransaction<T>(fn: (tx: ApprovalStore) => Promise<T>): Promise<T> { const snap = { drafts: new Map([...this.drafts].map(([k, v]) => [k, { ...v }])), approvals: this.approvals.map((a) => ({ ...a })), tasks: new Map([...this.tasks].map(([k, v]) => [k, { ...v }])), comments: this.comments.map((c) => ({ ...c })) }; try { return await fn(this); } catch (e) { this.drafts = snap.drafts; this.approvals = snap.approvals; this.tasks = snap.tasks; this.comments = snap.comments; throw e; } }
@@ -60,13 +71,17 @@ export class PgApprovalStore implements ApprovalStore {
   async deleteDraft(id: string) { await this.pool.query('DELETE FROM decision_drafts WHERE id=$1', [id]); }
   bindingStore?: PgBindingStore | undefined;
   async withTransaction<T>(fn: (tx: ApprovalStore) => Promise<T>): Promise<T> { const client = await (this.pool as pg.Pool).connect(); try { await client.query('BEGIN'); const tx = new PgApprovalStore(client as never); tx.bindingStore = this.bindingStore; const r = await fn(tx); await client.query('COMMIT'); return r; } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); } }
-  async takeApproverLock(): Promise<void> { await this.pool.query('SELECT pg_advisory_xact_lock($1)', [904004n]); }
+  async takeApproverLock(): Promise<void> { await takeApproverLock(this.pool as never); }
+  async takeSessionLock(accountId: string): Promise<void> { await takeSessionLock(this.pool as never, accountId); }
+  async takeDraftLock(draftId: string): Promise<void> { await takeDraftLock(this.pool as never, draftId); }
   async listDecisionApproversTx(workstream: string): Promise<ServerBinding[]> { if (!this.bindingStore) throw unavailable('Decision approver binding lookup is missing; failing closed'); return this.bindingStore.listDecisionApproversTx(this.pool as pg.PoolClient, workstream); }
   async loadBindingTx(accountId: string): Promise<ServerBinding> { if (!this.bindingStore) throw unavailable('Server binding lookup is missing; failing closed'); return this.bindingStore.loadBindingOn(this.pool as pg.PoolClient, accountId); }
   async createDraft(d: DecisionDraft) { try { await this.pool.query(`INSERT INTO decision_drafts (id,requester_id,editor_id,conversation_id,request_id,workstream,classification,document_type,target_path,branch,revision,revision_hash,policy_version,chain,state,source_classes,mixed_source_flag,idempotency_key,pr_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, [d.id, d.requesterId, d.editorId, d.conversationId, d.requestId, d.workstream, d.classification, d.documentType, d.targetPath, d.branch, d.revision, d.revisionHash, d.policyVersion, d.chain, d.state, JSON.stringify(d.sourceClasses), d.mixedSourceFlag, d.idempotencyKey, d.prNumber]); } catch (e: unknown) { if ((e as { code?: string }).code === '23505') throw conflict('Duplicate idempotency key'); throw e; } return d; }
   async getDraft(id: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM decision_drafts WHERE id=$1', [id]); return rows[0] ? toDraft(rows[0]) : null; }
   async findDraftByIdempotency(c: string, k: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM decision_drafts WHERE conversation_id=$1 AND idempotency_key=$2', [c, k]); return rows[0] ? toDraft(rows[0]) : null; }
   async updateDraft(id: string, patch: Partial<DecisionDraft>) { const cur = await this.getDraft(id); if (!cur) throw notFound('Draft not found'); const next = { ...cur, ...patch, updatedAt: new Date().toISOString() }; await this.pool.query('UPDATE decision_drafts SET requester_id=$2,editor_id=$3,conversation_id=$4,request_id=$5,workstream=$6,classification=$7,document_type=$8,target_path=$9,branch=$10,revision=$11,revision_hash=$12,policy_version=$13,chain=$14,state=$15,source_classes=$16,mixed_source_flag=$17,idempotency_key=$18,pr_number=$19,updated_at=now() WHERE id=$1', [next.id, next.requesterId, next.editorId, next.conversationId, next.requestId, next.workstream, next.classification, next.documentType, next.targetPath, next.branch, next.revision, next.revisionHash, next.policyVersion, next.chain, next.state, JSON.stringify(next.sourceClasses), next.mixedSourceFlag, next.idempotencyKey, next.prNumber]); return next; }
+  async updateDraftIfRevision(id: string, patch: Partial<DecisionDraft>, expectedRevision: number) { const cur = await this.getDraft(id); if (!cur) throw notFound('Draft not found'); if (cur.revision !== expectedRevision) throw new AppError('stale_revision', 'Draft revision is stale'); const next = { ...cur, ...patch, updatedAt: new Date().toISOString() }; const { rowCount } = await this.pool.query('UPDATE decision_drafts SET requester_id=$2,editor_id=$3,conversation_id=$4,request_id=$5,workstream=$6,classification=$7,document_type=$8,target_path=$9,branch=$10,revision=$11,revision_hash=$12,policy_version=$13,chain=$14,state=$15,source_classes=$16,mixed_source_flag=$17,idempotency_key=$18,pr_number=$19,updated_at=now() WHERE id=$1 AND revision=$20', [next.id, next.requesterId, next.editorId, next.conversationId, next.requestId, next.workstream, next.classification, next.documentType, next.targetPath, next.branch, next.revision, next.revisionHash, next.policyVersion, next.chain, next.state, JSON.stringify(next.sourceClasses), next.mixedSourceFlag, next.idempotencyKey, next.prNumber, expectedRevision]); if (rowCount !== 1) throw new AppError('stale_revision', 'Draft revision is stale'); return next; }
+  async updateTaskIfStatus(id: string, patch: Partial<Task>, expected: Task['status'][]) { const cur = await this.getTask(id); if (!cur) throw notFound('Task not found'); if (!expected.includes(cur.status)) throw conflict('Task already resolved'); const next = { ...cur, ...patch, updatedAt: new Date().toISOString() }; const { rowCount } = await this.pool.query('UPDATE tasks SET kind=$2,assignee_id=$3,draft_id=$4,draft_revision=$5,step=$6,status=$7,due_at=$8,escalated=$9,updated_at=now() WHERE id=$1 AND status = ANY($10)', [next.id, next.kind, next.assigneeId, next.draftId, next.draftRevision, next.step, next.status, next.dueAt, next.escalated, expected]); if (rowCount !== 1) throw conflict('Task already resolved'); return next; }
   async addApproval(a: Approval) { try { await this.pool.query('INSERT INTO approvals (id,draft_id,draft_revision,revision_hash,step,actor_id,decision,authority_record,policy_version,comment,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [a.id, a.draftId, a.draftRevision, a.revisionHash, a.step, a.actorId, a.decision, a.authorityRecord, a.policyVersion, a.comment, a.idempotencyKey]); } catch (e: unknown) { if ((e as { code?: string }).code === '23505') throw conflict('One decision per step and revision'); throw e; } return a; }
   async approvalsFor(draftId: string, revision: number) { const { rows } = await this.pool.query<Row>('SELECT * FROM approvals WHERE draft_id=$1 AND draft_revision=$2', [draftId, revision]); return rows.map(toApproval); }
   async findApprovalByIdempotency(draftId: string, key: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM approvals WHERE draft_id=$1 AND idempotency_key=$2', [draftId, key]); return rows[0] ? toApproval(rows[0]) : null; }
@@ -126,9 +141,10 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   }
   const approval: Approval = { id: randomUUID(), draftId: draft.id, draftRevision: draft.revision, revisionHash: draft.revisionHash, step: step.step, actorId: input.actorId, decision: input.decision, authorityRecord, policyVersion: deps.policy.version, comment: input.comment ?? '', idempotencyKey: input.idempotencyKey, createdAt: new Date().toISOString() };
   const mutate = async (tx: ApprovalStore): Promise<DecideResult> => {
-    // Pg path: take the approver advisory lock (904004, same as grantRole)
-    // inside the transaction before any sole-approver/binding revalidation.
+    // Lock order (common/lock-order.ts): approver (904004) -> session -> draft.
     await (tx as { takeApproverLock?: () => Promise<void> }).takeApproverLock?.();
+    await (tx as { takeSessionLock?: (id: string) => Promise<void> }).takeSessionLock?.(input.actorId);
+    await (tx as { takeDraftLock?: (id: string) => Promise<void> }).takeDraftLock?.(draft.id);
     const loadBindingTx = async (id: string) => { const m = (tx as { loadBindingTx?: (id: string) => Promise<ServerBinding> }).loadBindingTx; return m ? m.call(tx, id) : deps.loadBinding(id); };
     const approversTx = async (ws: string) => { const m = (tx as { listDecisionApproversTx?: (ws: string) => Promise<ServerBinding[]> }).listDecisionApproversTx; return m ? m.call(tx, ws) : deps.bindingLookup!.listDecisionApprovers(ws); };
     // Decision 0004: re-validate inside the transaction against fresh state.
@@ -158,25 +174,27 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
       const approvers = await approversTx(curDraft.workstream);
       const distinct = [...new Set(approvers.filter((b) => b.active && hasRole(b, 'decision_approver', curDraft.workstream)).map((b) => b.accountId))];
       if (distinct.length !== 1 || distinct[0] !== input.actorId) throw forbidden('Final approval requires the sole active decision approver');
+      const actorGrants = curBinding.roles.filter((g) => g.role === 'decision_approver' && g.workstream === curDraft.workstream);
+      if (!actorGrants.some((g) => g.documentType === null || g.documentType === curDraft.documentType)) throw forbidden('Decision approver grant document type does not match draft');
       txAuthority = authRec;
     }
     approval.draftRevision = curDraft.revision; approval.revisionHash = curDraft.revisionHash; approval.step = expectedStep.step; approval.authorityRecord = txAuthority;
     await tx.addApproval(approval);
     if (input.decision === 'reject') {
-      const done = await tx.updateTask(curTask.id, { status: 'rejected' });
-      const d = await tx.updateDraft(curDraft.id, { state: 'rejected' });
+      const done = await (tx.updateTaskIfStatus ? tx.updateTaskIfStatus(curTask.id, { status: 'rejected' }, ['open', 'pending']) : tx.updateTask(curTask.id, { status: 'rejected' }));
+      const d = await (tx.updateDraftIfRevision ? tx.updateDraftIfRevision(curDraft.id, { state: 'rejected' }, curDraft.revision) : tx.updateDraft(curDraft.id, { state: 'rejected' }));
       return { task: done, draft: d, approval, nextTask: null };
     }
-    const done = await tx.updateTask(curTask.id, { status: 'completed' });
+    const done = await (tx.updateTaskIfStatus ? tx.updateTaskIfStatus(curTask.id, { status: 'completed' }, ['open', 'pending']) : tx.updateTask(curTask.id, { status: 'completed' }));
     const idx = curChain.indexOf(expectedStep);
     if (idx === curChain.length - 1) {
-      const d = await tx.updateDraft(curDraft.id, { state: 'approved_for_publication' });
+      const d = await (tx.updateDraftIfRevision ? tx.updateDraftIfRevision(curDraft.id, { state: 'approved_for_publication' }, curDraft.revision) : tx.updateDraft(curDraft.id, { state: 'approved_for_publication' }));
       return { task: done, draft: d, approval, nextTask: null };
     }
     const nextStep = curChain[idx + 1]!;
     const assignee = await deps.resolveApprover(nextStep.role, curDraft.workstream);
     const nextTask = await createStepTask(tx, curDraft, nextStep, assignee);
-    const d = await tx.updateDraft(curDraft.id, { state: nextStep.step === 'decision_approval' ? 'pending_approval' : 'pending_review' });
+    const d = await (tx.updateDraftIfRevision ? tx.updateDraftIfRevision(curDraft.id, { state: nextStep.step === 'decision_approval' ? 'pending_approval' : 'pending_review' }, curDraft.revision) : tx.updateDraft(curDraft.id, { state: nextStep.step === 'decision_approval' ? 'pending_approval' : 'pending_review' }));
     return { task: done, draft: d, approval, nextTask };
   };
   const result = deps.store.withTransaction ? await deps.store.withTransaction(mutate) : await mutate(deps.store);
@@ -186,18 +204,21 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   return result;
 }
 export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined; verifyRevisionHash?: ((hash: string) => Promise<boolean>) | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
-  const draft = await deps.store.getDraft(draftId); if (!draft) throw notFound('Draft not found');
-  if (draft.state === 'authoritative' || draft.state === 'rejected') throw conflict('Draft cannot be revised in state ' + draft.state);
-  if (editorId !== draft.requesterId && editorId !== draft.editorId) throw forbidden('Only requester or editor may revise');
   if (deps.verifyRevisionHash && !(await deps.verifyRevisionHash(revisionHash))) throw validationError('revisionHash is not verifiable in Git');
-  const next = await deps.store.updateDraft(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId });
-  const open = (await deps.store.tasksForDraft(draftId)).filter((t) => t.status === 'open' || t.status === 'pending');
-  for (const t of open) {
-    const closed = await deps.store.updateTask(t.id, { status: 'closed' });
-    emitTask(deps.events, 'task.updated', closed);
-  }
-  const first = { step: 'workstream_review', role: 'workstream_lead', decision: 'recommend' };
-  const assignee = await deps.resolveApprover(first.role, next.workstream);
-  const nextTask = await createStepTask(deps.store, next, first, assignee, 'approval', deps.events);
-  return { draft: next, nextTask };
+  const doRevise = async (store: ApprovalStore): Promise<{ draft: DecisionDraft; nextTask: Task | null }> => {
+    // Lock order: session (editor) -> draft. No approver/global lock relevant.
+    await store.takeSessionLock?.(editorId);
+    await store.takeDraftLock?.(draftId);
+    const draft = await store.getDraft(draftId); if (!draft) throw notFound('Draft not found');
+    if (draft.state === 'authoritative' || draft.state === 'rejected') throw conflict('Draft cannot be revised in state ' + draft.state);
+    if (editorId !== draft.requesterId && editorId !== draft.editorId) throw forbidden('Only requester or editor may revise');
+    const next = await (store.updateDraftIfRevision ? store.updateDraftIfRevision(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId }, draft.revision) : store.updateDraft(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId }));
+    const open = (await store.tasksForDraft(draftId)).filter((t) => t.status === 'open' || t.status === 'pending');
+    for (const t of open) { const closed = await (store.updateTaskIfStatus ? store.updateTaskIfStatus(t.id, { status: 'closed' }, ['open', 'pending']) : store.updateTask(t.id, { status: 'closed' })); emitTask(deps.events, 'task.updated', closed); }
+    const first = { step: 'workstream_review', role: 'workstream_lead', decision: 'recommend' };
+    const assignee = await deps.resolveApprover(first.role, next.workstream);
+    const nextTask = await createStepTask(store, next, first, assignee, 'approval', deps.events);
+    return { draft: next, nextTask };
+  };
+  return deps.store.withTransaction ? deps.store.withTransaction(doRevise) : doRevise(deps.store);
 }

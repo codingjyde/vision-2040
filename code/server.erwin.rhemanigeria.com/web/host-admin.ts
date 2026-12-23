@@ -55,6 +55,11 @@ function parseLimit(q: Record<string, unknown>): number {
 }
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 function isIsoDate(v: string): boolean { return ISO_DATE_RE.test(v) && !Number.isNaN(Date.parse(v)); }
+function auditCursorOf(q: Record<string, unknown>): string | undefined {
+  if (typeof q.cursor !== 'string' || !q.cursor) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\|[^\s\x00-\x1F\x7F]+$/.test(q.cursor)) return q.cursor;
+  throw badRequest('cursor is invalid');
+}
 function cursorOf(q: Record<string, unknown>): string | undefined {
   if (typeof q.cursor !== 'string' || !q.cursor) return undefined;
   if (/^\d+$/.test(q.cursor)) return q.cursor;
@@ -256,7 +261,7 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
   app.get('/api/host/audit', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
     if (str(q, 'actorKind') !== undefined && str(q, 'actorKind') !== 'host_admin') throw forbidden('Broader audit inspection is not authorised');
-    const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as PgAuditStoreFilters;
+    const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: auditCursorOf(q) }) as PgAuditStoreFilters;
     const listFiltered = (audit as { listFiltered?: (f: PgAuditStoreFilters) => Promise<{ events: unknown[]; nextCursor?: string }> }).listFiltered;
     let events: unknown[]; let nextCursor: string | undefined;
     if (typeof listFiltered === 'function') { const r = await listFiltered.call(audit, filters); events = r.events; nextCursor = r.nextCursor; }

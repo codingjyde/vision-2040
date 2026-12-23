@@ -318,16 +318,16 @@ test('Phase 1: bad dates and malformed cursors return 400 envelope, never 500', 
   await app.close();
 });
 test('keyset cursor ISO|id resumes via stub listFiltered; malformed keyset rejected', async () => {
-  const cursor = '2026-01-02T00:00:00.000Z|evt-1';
+  const cursor = '2026-01-02T00:00:00.000000Z|evt-1';
   const audit = new InMemoryAuditStore();
   (audit as unknown as { listFiltered: unknown }).listFiltered = async (f: { cursor?: string }) => {
     assert.equal(f.cursor, cursor);
-    return { events: [{ id: 'evt-2' }], nextCursor: '2026-01-03T00:00:00.000Z|evt-2' };
+    return { events: [{ id: 'evt-2' }], nextCursor: '2026-01-03T00:00:00.000000Z|evt-2' };
   };
   const app = createHostAdminApp(deps(seed(), audit));
   const r = await app.inject({ method: 'GET', url: `/api/host/audit?cursor=${encodeURIComponent(cursor)}`, headers: admin });
   assert.equal(r.statusCode, 200);
-  assert.equal((r.json() as { nextCursor: string }).nextCursor, '2026-01-03T00:00:00.000Z|evt-2');
+  assert.equal((r.json() as { nextCursor: string }).nextCursor, '2026-01-03T00:00:00.000000Z|evt-2');
   for (const bad of ['2026-01-02T00:00:00.000Z|', 'not-a-date|evt-1', '2026-01-02T00:00:00.000Z|bad id', '2026-01-02T00:00:00.000Z']) {
     assert.equal((await app.inject({ method: 'GET', url: `/api/host/audit?cursor=${encodeURIComponent(bad)}`, headers: admin })).statusCode, 400, bad);
   }

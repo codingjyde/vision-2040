@@ -126,7 +126,7 @@ async function startWeb(config: Config) {
       provider: new GoogleOidcProvider(config.googleClientId, config.googleClientSecret),
       sessionTtlSeconds: config.sessionTtlSeconds,
       redirectUri: config.googleRedirectUri,
-      cookieSecure: config.nodeEnv === 'production',
+      cookieSecure: config.nodeEnv === 'production', eventBus,
     });
   }
   if (pool) (app as unknown as { bindingStore: PgBindingStore }).bindingStore = new PgBindingStore(pool);
@@ -154,7 +154,7 @@ async function startWeb(config: Config) {
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       }, config, agent, gateway, egress);
       void pgGenerations.loadActive().then((g) => { cached = g; }).catch(() => { cached = null; });
-      registerConversationRoutes(app, deps);
+      registerConversationRoutes(app, { ...deps, production: config.nodeEnv === 'production' });
       // Chunk 3 routes share the approved policy. Approver resolution and
       // the GitHub publish boundary are not yet bound in production, so
       // drafts/tasks resolve no approver (held pending) and publication is
@@ -167,6 +167,7 @@ async function startWeb(config: Config) {
       const convStore = deps.store;
       demoEventDeps = { store: convStore, approvalStore, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) };
       registerDecisionDraftRoutes(app, {
+        production: config.nodeEnv === 'production',
         eventBus, store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: () => cached, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
         loadBinding, resolveApprover,
         conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
@@ -174,6 +175,7 @@ async function startWeb(config: Config) {
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
       registerTaskRoutes(app, {
+        production: config.nodeEnv === 'production',
         eventBus, featureFlags: featureFlagService, store: approvalStore, conversations: convStore, policy, bindingLookup,
         checker: { canView: async () => false }, loadBinding, resolveApprover,
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),

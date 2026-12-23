@@ -4,6 +4,7 @@ import { createDecisionDraftApp } from '../../web/decision-drafts.js';
 import { InMemoryApprovalStore } from '../../repository-service/approval.js';
 import { FakeGitWrite } from '../../repository-service/decision-draft.js';
 import type { AccessPolicy, ServerBinding } from '../../repository-service/authorisation.js';
+import { FeatureFlagService } from '../../repository-service/feature-flags.js';
 const pol = {
   version: '1.0.0', status: 'Approved', approval_record: 'fixture-approval', default_effect: 'deny', workstreams: ['WS07'], roles: {},
   decision_authorities: { first_release_decision_authority: { max_active_accounts: 1, authority_record: 'corpus/decisions/0004-erwin-first-release-approval-authority.md' } },
@@ -14,7 +15,8 @@ const pol = {
 const binding: ServerBinding = { accountId: 'author', active: true, roles: [{ role: 'workstream_contributor', workstream: 'WS07', documentType: null }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 };
 function makeApp(enabled = true) {
   const store = new InMemoryApprovalStore(); const git = new FakeGitWrite();
-  const app = createDecisionDraftApp({ store, policy: pol, git, enabled, loadBinding: async () => binding, resolveApprover: async () => 'lead', conversationExists: async () => true, requestBelongs: async () => true, requireAccount: async (req) => { const id = req.headers['x-account-id']; if (typeof id !== 'string') throw new Error('x'); return { id }; } });
+  const featureFlags = new FeatureFlagService({ getFeatureFlag: async (k) => ({ key: k, enabled: k === 'decision_drafts', description: null, updatedAt: '', updatedByAccountId: null }), listFeatureFlags: async () => [] });
+  const app = createDecisionDraftApp({ store, policy: pol, git, enabled, featureFlags, loadBinding: async () => binding, resolveApprover: async () => 'lead', conversationExists: async () => true, requestBelongs: async () => true, requireAccount: async (req) => { const id = req.headers['x-account-id']; if (typeof id !== 'string') throw new Error('x'); return { id }; } });
   return { app, store, git };
 }
 const payload = { requestId: 'r1', workstream: 'WS07', documentType: 'decision_record', title: 'Denied Then Allowed', content: '# D', sourceClasses: ['workstream'], sourceWorkstreams: ['WS07'], idempotencyKey: 'k1' };

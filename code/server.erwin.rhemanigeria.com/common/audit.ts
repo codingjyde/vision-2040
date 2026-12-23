@@ -60,7 +60,8 @@ export interface PgAuditStoreFilters { actorKind?: string; actorId?: string; act
 export class PgAuditStore implements AuditStore {
   constructor(private readonly pool: pg.Pool) {}
   private toEvent(r: Record<string, unknown>): AuditEvent {
-    return { id: r.id as string, actorAccountId: (r.actor_account_id as string | null) ?? null, actorKind: r.actor_kind as AuditEvent['actorKind'], action: r.action as string, subjectType: r.subject_type as string, subjectId: r.subject_id as string, workstream: (r.workstream as string | null) ?? null, correlationId: r.correlation_id as string, createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at), detailHash: (r.detail_hash as string | null) ?? null };
+    const createdAt = typeof r.created_at_text === 'string' ? r.created_at_text : r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at);
+    return { id: r.id as string, actorAccountId: (r.actor_account_id as string | null) ?? null, actorKind: r.actor_kind as AuditEvent['actorKind'], action: r.action as string, subjectType: r.subject_type as string, subjectId: r.subject_id as string, workstream: (r.workstream as string | null) ?? null, correlationId: r.correlation_id as string, createdAt, detailHash: (r.detail_hash as string | null) ?? null };
   }
   async append(e: Omit<AuditEvent, 'id' | 'createdAt'>): Promise<AuditEvent> {
     const { rows } = await this.pool.query<Record<string, unknown>>('INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [randomUUID(), e.actorAccountId, e.actorKind, e.action, e.subjectType, e.subjectId, e.workstream, e.correlationId, e.detailHash]);
@@ -96,11 +97,11 @@ export class PgAuditStore implements AuditStore {
       where.push(`(created_at, id) > ($${params.length - 1}, $${params.length})`);
     }
     // Fetch limit + 1 to detect a next page without a count query.
-    const { rows } = await this.pool.query<Record<string, unknown>>('SELECT * FROM audit_events ' + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY created_at, id LIMIT $' + (params.length + 1), [...params, limit + 1]);
+    const { rows } = await this.pool.query<Record<string, unknown>>('SELECT *, to_char(created_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS created_at_text FROM audit_events ' + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY created_at, id LIMIT $' + (params.length + 1), [...params, limit + 1]);
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     const events = page.map((r) => this.toEvent(r));
     const last = page[page.length - 1];
-    return hasMore && last ? { events, nextCursor: `${last.created_at instanceof Date ? (last.created_at as Date).toISOString() : String(last.created_at)}|${last.id as string}` } : { events };
+    return hasMore && last ? { events, nextCursor: `${typeof last.created_at_text === 'string' ? last.created_at_text : last.created_at instanceof Date ? (last.created_at as Date).toISOString() : String(last.created_at)}|${last.id as string}` } : { events };
   }
 }

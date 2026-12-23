@@ -21,6 +21,7 @@ import { searchIndex, canRead } from '../retrieval/search.js';
 import type { IndexGeneration } from '../retrieval/generations.js';
 import type { ErwinAgent } from '../agents/agent.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
+import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import type { EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible } from '../agents/gateway.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
@@ -49,6 +50,7 @@ export interface ConversationDeps {
   requireAccount(req: FastifyRequest): Promise<{ id: string }>;
   eventBus?: EventBus;
   featureFlags?: FeatureFlagService | undefined;
+  production?: boolean;
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -149,6 +151,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
   });
   app.post('/api/conversations', async (req, reply) => {
     privateHeaders(req, reply);
+    await assertNotMaintenance(deps);
     const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
     requireCsrf(req, account);
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -164,7 +167,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!idempotencyKey || !text) throw validationError('idempotencyKey and text are required');
     const { id } = req.params as { id: string };
-    if (deps.featureFlags && await deps.featureFlags.isEnabled('maintenance_mode')) throw unavailable('Maintenance mode: mutations are blocked');
+    await assertNotMaintenance(deps);
     if (deps.featureFlags && !(await deps.featureFlags.isEnabled('conversations_enabled'))) throw unavailable('Conversations are disabled');
     if (deps.store.submitRequest) {
       const { request, replay, operation } = await deps.store.submitRequest({ conversationId: id, ownerId: account.id, idempotencyKey, text, correlationId: req.id });
@@ -193,6 +196,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
   });
   app.delete('/api/conversations/:id', async (req, reply) => {
     privateHeaders(req, reply);
+    await assertNotMaintenance(deps);
     const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
     requireCsrf(req, account);
     await deps.store.deleteConversation((req.params as { id: string }).id, account.id);

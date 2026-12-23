@@ -8,6 +8,7 @@ import { authenticateClaims, isSessionValid, type IdentityProvider, type Identit
 import type { AuditStore } from '../common/audit.js';
 import { InMemoryPendingLogins } from '../repository-service/identity.js';
 import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
+import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 
 export interface AuthDeps {
   identityStore: IdentityStore;
@@ -15,7 +16,7 @@ export interface AuthDeps {
   provider: IdentityProvider;
   pendingLogins?: InMemoryPendingLogins;
   sessionTtlSeconds: number;
-  redirectUri: string; cookieSecure: boolean;
+  redirectUri: string; cookieSecure: boolean; eventBus?: EventBus;
 }
 
 const RETURN_TO_PREFIXES = ['/users', '/errors', '/features', '/audit', '/conversations', '/app/', '/dashboard', '/tasks'];
@@ -86,6 +87,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
       safeEqual(header, session!.csrfToken) && safeEqual(cookieToken, session!.csrfToken) && safeEqual(header, cookieToken);
     if (!ok) throw forbidden('Anti-forgery check failed');
     await deps.identityStore.revokeSession(sessionId);
+    publishSafe(deps.eventBus, makeEvent('session.revoked', { accountId: session!.accountId }));
     clearCookie(reply, 'erwin_session', deps.cookieSecure);
     clearCookie(reply, 'erwin-csrf', deps.cookieSecure, false);
     return reply.code(204).send();

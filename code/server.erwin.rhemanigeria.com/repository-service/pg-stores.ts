@@ -7,14 +7,12 @@ import type { AccountRecord, IdentityStore, SessionRecord } from './identity.js'
 import type { AuditEvent, AuditStore } from '../common/audit.js';
 import type { ProvisionStore, ProvisionQueryable } from './provision-account.js';
 import type { RoleGrant, ServerBinding } from './authorisation.js';
+import { takeApproverLock } from '../common/lock-order.js';
 
 type Row = Record<string, unknown>;
 const s = (r: Row, k: string) => r[k] as string;
 const b = (r: Row, k: string) => r[k] as boolean;
 const n = (r: Row, k: string) => r[k] as string | null;
-// Advisory-lock key serialising Decision 0004 approver provisioning.
-const APPROVER_LOCK_KEY = 904004n;
-
 interface Queryable { query<T extends pg.QueryResultRow = Row>(text: string, params?: unknown[]): Promise<pg.QueryResult<T>>; }
 
 export class PgIdentityStore implements IdentityStore, ProvisionStore {
@@ -63,9 +61,11 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
       return true;
     } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
-  private async addRoleGrantQ(q: Queryable, grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> {
+  private async addRoleGrantQ(q: Queryable, grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<string> {
+    const id = randomUUID();
     await q.query('INSERT INTO role_grants (id, account_id, role, workstream, document_type, active) VALUES ($1,$2,$3,$4,$5,true)',
-      [randomUUID(), grant.accountId, grant.role, grant.workstream, grant.documentType]);
+      [id, grant.accountId, grant.role, grant.workstream, grant.documentType]);
+    return id;
   }
   private async countActiveDecisionApproversQ(q: Queryable, excludingAccountId?: string): Promise<number> {
     const { rows } = excludingAccountId
@@ -80,7 +80,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
     return rows[0] ? this.toAccount(rows[0]) : null;
   }
   async insertAccount(account: AccountRecord): Promise<void> { return this.insertAccountQ(this.pool, account); }
-  async addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> { return this.addRoleGrantQ(this.pool, grant); }
+  async addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> { await this.addRoleGrantQ(this.pool, grant); }
   async countActiveDecisionApprovers(excludingAccountId?: string): Promise<number> { return this.countActiveDecisionApproversQ(this.pool, excludingAccountId); }
 
   async runProvisionTransaction<T>(fn: (q: ProvisionQueryable) => Promise<T>): Promise<T> {
@@ -88,13 +88,16 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
     try {
       await client.query('BEGIN');
       // Serialise approver count-check + insert + grants across connections.
-      await client.query('SELECT pg_advisory_xact_lock($1)', [APPROVER_LOCK_KEY]);
+      await takeApproverLock(client as never);
       const q: ProvisionQueryable = {
         findByIssuerSubject: (issuer, subject) => this.findByIssuerSubjectQ(client, issuer, subject),
         findPendingInviteByEmail: (email) => this.findPendingInviteByEmailQ(client, email),
         countActiveDecisionApprovers: (excl) => this.countActiveDecisionApproversQ(client, excl),
         insertAccount: (account) => this.insertAccountQ(client, account),
         addRoleGrant: (grant) => this.addRoleGrantQ(client, grant),
+        addRoleGrantWithId: (grant) => this.addRoleGrantQ(client, grant),
+        addRoleGrantHistory: async (entry) => { await client.query('INSERT INTO role_grant_history (id, account_id, grant_id, role, workstream, document_type, action, changed_by_account_id, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), entry.accountId, entry.grantId, entry.role, entry.workstream, entry.documentType, entry.action, entry.changedByAccountId, entry.reason]); },
+        addMembership: async (m) => { await client.query('INSERT INTO memberships (id, account_id, workstream, active) VALUES ($1,$2,$3,true) ON CONFLICT (account_id, workstream) DO UPDATE SET active = true', [randomUUID(), m.accountId, m.workstream]); },
         writeAudit: async (event) => { await client.query('INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), event.actorAccountId, event.actorKind, event.action, event.subjectType, event.subjectId, event.workstream, event.correlationId, event.detailHash]); },
       };
       const result = await fn(q);

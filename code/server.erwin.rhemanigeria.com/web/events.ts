@@ -88,7 +88,7 @@ function openStream(deps: EventsDeps, req: FastifyRequest, reply: unknown, accou
   const unsubscribe = deps.bus
     ? deps.bus.subscribe((e) => e.type === 'session.revoked' ? e.accountId === accountId : (scope.conversationId ? e.conversationId === scope.conversationId : (e.type === 'model.status' || e.accountId === accountId)), (e) => {
         if (e.type === 'session.revoked') { endStream(); return; }
-        void recheckEvent(deps, accountId, e).then((ok) => { if (ok && !closed) writeSse(raw, e); });
+        void (async () => { try { await deps.requireAccount(req); } catch { endStream(); return; } const ok = await recheckEvent(deps, accountId, e); if (ok && !closed) writeSse(raw, e); })();
       })
     : () => undefined;
   raw.on('close', cleanup);

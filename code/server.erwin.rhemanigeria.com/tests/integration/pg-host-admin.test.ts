@@ -21,6 +21,6 @@ test('Pg revokeRole takes advisory lock and writes no history on miss', async ()
 });
 
 test('Pg grantRole maps unknown account to notFound inside transaction', async () => {
-  const { pool } = mockPool(() => ({ rows: [] }));
+  const { pool } = mockPool((sql) => sql.includes('suspended_at IS NULL') ? { rows: [{ x: 1 }] } : { rows: [] });
   await assert.rejects(() => new PgHostAdminStore(pool).grantRole({ accountId: 'ghost', role: 'editor', reason: 'r', actorId: 'a' }), (e: unknown) => (e as { category?: string }).category === 'not_found');
 });

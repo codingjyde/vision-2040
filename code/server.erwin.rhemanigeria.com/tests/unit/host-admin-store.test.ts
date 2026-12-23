@@ -185,7 +185,7 @@ test('Pg grantRole advisory lock and approver count check', async () => {
 });
 
 test("Pg revokeRole advisory lock 904006 and last-admin guard", async () => {
-  const { pool, calls } = mockPool((sql) => sql.includes("SELECT * FROM role_grants") ? { rows: [{ id: "g1", account_id: "u1", role: "host_admin", workstream: null, document_type: null, active: true }] } : sql.includes("COUNT(DISTINCT") ? { rows: [{ n: 0 }] } : { rows: [] });
+  const { pool, calls } = mockPool((sql) => sql.includes("suspended_at IS NULL") ? { rows: [{ x: 1 }] } : sql.includes("SELECT * FROM role_grants") ? { rows: [{ id: "g1", account_id: "u1", role: "host_admin", workstream: null, document_type: null, active: true }] } : sql.includes("COUNT(DISTINCT") ? { rows: [{ n: 0 }] } : { rows: [] });
   await assert.rejects(() => new PgHostAdminStore(pool).revokeRole("u1", "g1", "r", "a"), (e: unknown) => e instanceof AppError && e.category === "conflict");
   assert.ok(calls.some((c) => c.sql.includes("pg_advisory_xact_lock") && c.params?.[0] === 904006n || calls.some((c) => c.sql.includes("pg_advisory_xact_lock"))));
 });

@@ -26,7 +26,7 @@ export function isValidRepoPath(path: string): boolean {
   return !!path && !path.startsWith('/') && !path.includes(':') && !path.split('/').some((seg) => seg === '' || seg === '..' || seg === '.') && !path.includes('\\');
 }
 export class GitReadBoundary implements GitReadService {
-  constructor(private readonly runner: GitRunner, private readonly repoDir: string, private readonly audit: AuditStore) {}
+  constructor(private readonly runner: GitRunner, private readonly repoDir: string, private readonly audit: AuditStore, private readonly production: boolean = process.env.NODE_ENV === 'production') {}
   async resolveAuthoritativeCommit(ref: string): Promise<string> {
     if (!ref || ref.includes('..') || ref.startsWith('-')) throw unavailable('Invalid ref');
     try {
@@ -51,7 +51,7 @@ export class GitReadBoundary implements GitReadService {
         actorAccountId, actorKind: actorAccountId ? 'user' : 'system', action: 'git.read_blob',
         subjectType: 'document', subjectId: path, workstream: null, correlationId,
       });
-    } catch (err) { console.warn('git.read_blob audit failed:', err instanceof Error ? err.message : err); }
+    } catch (err) { if (this.production) throw unavailable('Git read audit failed; failing closed'); console.warn('git.read_blob audit failed:', err instanceof Error ? err.message : err); }
     return stdout;
   }
 }

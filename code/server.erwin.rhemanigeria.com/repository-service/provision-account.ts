@@ -15,7 +15,10 @@ export type ProvisionQueryable = {
   findPendingInviteByEmail?(email: string): Promise<AccountRecord | null>;
   countActiveDecisionApprovers(excludingAccountId?: string): Promise<number>;
   insertAccount(account: AccountRecord): Promise<void>;
-  addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void>;
+  addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void | string>;
+  addRoleGrantWithId?(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<string>;
+  addRoleGrantHistory?(entry: { accountId: string; grantId: string | null; role: string; workstream: string | null; documentType: string | null; action: 'granted' | 'revoked'; changedByAccountId: string | null; reason: string | null }): Promise<void>;
+  addMembership?(membership: { accountId: string; workstream: string }): Promise<void>;
   writeAudit?(event: Omit<AuditEvent, 'id' | 'createdAt'>): Promise<void>;
 };
 
@@ -89,8 +92,10 @@ async function inviteWithQueryable(q: ProvisionQueryable, input: InviteInput): P
     throw e;
   }
   for (const r of input.roles) {
-    await q.addRoleGrant({ accountId: account.id, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null });
+    const grantId = q.addRoleGrantWithId ? await q.addRoleGrantWithId({ accountId: account.id, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null }) : (await q.addRoleGrant({ accountId: account.id, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null }) ?? null);
+    if (q.addRoleGrantHistory) await q.addRoleGrantHistory({ accountId: account.id, grantId, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null, action: 'granted', changedByAccountId: input.invitedBy, reason: input.reason });
   }
+  for (const ws of [...new Set(input.workstreams)]) if (q.addMembership) await q.addMembership({ accountId: account.id, workstream: ws });
   if (input.audit && q.writeAudit) await q.writeAudit({ ...input.audit, subjectId: account.id });
   return account;
 }

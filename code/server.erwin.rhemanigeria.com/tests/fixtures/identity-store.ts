@@ -9,6 +9,8 @@ export class InMemoryIdentityStore implements IdentityStore, ProvisionStore {
   accounts = new Map<string, AccountRecord>(); // keyed by account id
   sessions = new Map<string, SessionRecord>();
   grants: { accountId: string; role: string; workstream: string | null; documentType: string | null }[] = [];
+  roleGrantHistory: { accountId: string; grantId: string | null; role: string; workstream: string | null; documentType: string | null; action: string; changedByAccountId: string | null; reason: string | null }[] = [];
+  memberships: { accountId: string; workstream: string }[] = [];
   async findByIssuerSubject(issuer: string, subject: string) {
     return [...this.accounts.values()].find((a) => a.issuer === issuer && a.subject === subject) ?? null;
   }
@@ -37,7 +39,9 @@ export class InMemoryIdentityStore implements IdentityStore, ProvisionStore {
     if (a.active && [...this.accounts.values()].some((x) => x.active && x.googleEmail.toLowerCase() === a.googleEmail.toLowerCase())) throw conflict('Account already provisioned');
     this.accounts.set(a.id, { ...a, googleEmail: a.googleEmail.toLowerCase() });
   }
-  async addRoleGrant(g: { accountId: string; role: string; workstream: string | null; documentType: string | null }) { this.grants.push(g); }
+  async addRoleGrant(g: { accountId: string; role: string; workstream: string | null; documentType: string | null }) { this.grants.push(g); return randomUUID(); }
+  async addRoleGrantHistory(e: { accountId: string; grantId: string | null; role: string; workstream: string | null; documentType: string | null; action: 'granted' | 'revoked'; changedByAccountId: string | null; reason: string | null }) { this.roleGrantHistory.push(e); }
+  async addMembership(m: { accountId: string; workstream: string }) { if (!this.memberships.some((x) => x.accountId === m.accountId && x.workstream === m.workstream)) this.memberships.push(m); }
   async countActiveDecisionApprovers(excludingAccountId?: string) {
     const ids = new Set(this.grants.filter((g) => g.role === 'decision_approver' && g.accountId !== excludingAccountId).map((g) => g.accountId));
     return ids.size;
