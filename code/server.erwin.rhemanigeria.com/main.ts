@@ -37,12 +37,14 @@ import { enqueuePublication } from './repository-service/git-publish.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Resolve the access policy from the repo root whether started in repo root or code/. */
+/** Resolve the access policy from the repo root whether started in repo root, code/, or code/server.erwin.rhemanigeria.com/. */
 function resolvePolicyPath(): string {
   const rel = 'corpus/governance/erwin-access-policy.json';
   if (existsSync(rel)) return rel;
   const parent = join(process.cwd(), '..', rel);
   if (existsSync(parent)) return parent;
+  const grandparent = join(process.cwd(), '..', '..', rel);
+  if (existsSync(grandparent)) return grandparent;
   return rel;
 }
 // NOTE: Chunk 3 production wiring is fail-closed. The live access policy is

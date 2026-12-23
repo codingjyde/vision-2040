@@ -16,7 +16,7 @@
 With Docker and Compose available, run the planned command from the repository root after the setup tasks are implemented.
 
 ~~~sh
-docker compose -f code/compose.yml up --build
+docker compose -f code/server.erwin.rhemanigeria.com/compose.yml up --build
 ~~~
 
 Compose brings up a disposable PostgreSQL database with pgvector, runs migrations and starts the web and worker modules. Open the local preview at http://127.0.0.1:3000. The loopback-only fixture profile provides synthetic accounts, a local Git fixture and deterministic model and email adapters. Production startup rejects the fixture profile. Confirm that a developer can start and ask the first cited question within the SC-005 budget.
@@ -32,8 +32,8 @@ Compose brings up a disposable PostgreSQL database with pgvector, runs migration
 The automation tasks expose these commands in the local image.
 
 ~~~sh
-docker compose -f code/compose.yml exec erwin npm run test:acceptance
-docker compose -f code/compose.yml exec erwin npm run test:release
+docker compose -f code/server.erwin.rhemanigeria.com/compose.yml exec erwin npm run test:acceptance
+docker compose -f code/server.erwin.rhemanigeria.com/compose.yml exec erwin npm run test:release
 ~~~
 
 Use the approved pilot provider route and corpus classifications to complete real-source acceptance and the 20-concurrent-user check. Verify runtime health, backup and restore, Task mail receipts and protected Git branch behaviour before approving the first team rollout. See [release prerequisites](plan.md#release-prerequisites).

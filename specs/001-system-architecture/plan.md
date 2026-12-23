@@ -21,7 +21,7 @@ Deliver three increments in order. First, verify private, cited question answeri
 
 | Area | First-release decision |
 |---|---|
-| Runtime | Node.js 24 LTS, TypeScript 6.0.3 and npm. One Node package under code/ with a committed lockfile. |
+| Runtime | Node.js 24 LTS, TypeScript 6.0.3 and npm. One Node package under code/server.erwin.rhemanigeria.com/ with a committed lockfile. |
 | Web and identity | Fastify 5.12.10, server-rendered pages and shared browser CSS using the [Erwin brand reference](../../docs/brand.md). Google OIDC via openid-client 6.9.1. Server-side authorisation with @casl/ability 7.1.4. |
 | Model and memory | Apache-2.0 Mastra core 1.91.0, @mastra/memory 1.45.0 and @mastra/pg 1.41.1. Start agents in process through the repository service's model gateway. PostgreSQL-backed memory with policy-filtered history. |
 | Storage and deployment | Private Git through SSH for source documents, PostgreSQL 17 with pgvector 1.0.0 for operational data and derived retrieval. pg 8.23.1 and node-pg-migrate 9.0.1 for application SQL and migrations. Docker on one VPS as specified by ARCH-025. |
@@ -49,7 +49,7 @@ The post-design review found no required exception to the [constitution](../../.
 The planning artefacts are [research](research.md), [data model](data-model.md), [interfaces](contracts/interfaces.md), [quickstart](quickstart.md) and [tasks](tasks.md).
 
 ~~~text
-code/
+code/server.erwin.rhemanigeria.com/
 ├── package.json, package-lock.json, tsconfig.json
 ├── Dockerfile, compose.yml, compose.production.yml, .env.example
 ├── migrations/
@@ -62,7 +62,7 @@ code/
 └── tests/               fixture, contract, integration, browser and acceptance runs
 ~~~
 
-Use one image and an application entry point at code/main.ts. MODE=all runs web and worker together. MODE=web serves the interface and can read an existing index while the background worker is stopped. MODE=worker runs the background jobs. The repository service, retrieval and agents operate as modules within the same codebase.
+Use one image and an application entry point at code/server.erwin.rhemanigeria.com/main.ts. MODE=all runs web and worker together. MODE=web serves the interface and can read an existing index while the background worker is stopped. MODE=worker runs the background jobs. The repository service, retrieval and agents operate as modules within the same codebase.
 
 ## Milestones and release checks
 
