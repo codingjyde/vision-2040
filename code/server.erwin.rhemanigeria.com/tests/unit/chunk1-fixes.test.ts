@@ -86,7 +86,7 @@ test('auth callback redirects unprovisioned and bad-token to app sign-in errors'
     const pending = new InMemoryPendingLogins();
     const app = Fastify();
     app.setErrorHandler((_err, _req, reply) => reply.code(500).send({ category: 'internal' }));
-    registerAuthRoutes(app, { identityStore: new InMemoryIdentityStore(), provider, pendingLogins: pending, sessionTtlSeconds: 600, redirectUri: 'http://127.0.0.1:3000/auth/google/callback', cookieSecure: false, publicBaseUrl: 'https://app.example.test' });
+    registerAuthRoutes(app, { identityStore: new InMemoryIdentityStore(), provider, pendingLogins: pending, sessionTtlSeconds: 600, redirectUri: 'http://127.0.0.1:3000/auth/google/callback', cookieSecure: false });
     await app.ready();
     const p = pending.create('http://127.0.0.1:3000/auth/google/callback', 'state-1', 'nonce-1', 'verifier-1');
     return { app, p };
@@ -94,11 +94,40 @@ test('auth callback redirects unprovisioned and bad-token to app sign-in errors'
   let { app, p } = await build(new FakeProvider());
   let res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=x', headers: { cookie: `erwin_pending=${p.id}` } });
   assert.equal(res.statusCode, 302);
-  assert.equal(res.headers.location, 'https://app.example.test/login?error=unprovisioned');
+  assert.equal(res.headers.location, '/login?error=unprovisioned');
   ({ app, p } = await build(new BadProvider()));
   res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=bad', headers: { cookie: `erwin_pending=${p.id}` } });
   assert.equal(res.statusCode, 302);
-  assert.equal(res.headers.location, 'https://app.example.test/login?error=auth_failed');
+  assert.equal(res.headers.location, '/login?error=auth_failed');
+});
+
+test('auth returnTo: validated, stored in pending, used on callback; invalid falls back to /dashboard', async () => {
+  const store = new InMemoryIdentityStore();
+  await store.insertAccount({ id: 'acct-1', issuer: claims.issuer, subject: claims.subject, googleEmail: 'a@x', emailVerified: true, active: true, approvalRecord: '0004' });
+  const { app, pending } = await authApp(store);
+  const start = async (url: string) => {
+    const res = await app.inject({ method: 'GET', url });
+    assert.equal(res.statusCode, 302);
+    const cookie = setCookies(res).find((c) => c.startsWith('erwin_pending='))!;
+    return cookie.split(';')[0]!.split('=')[1]!;
+  };
+  const finish = async (pendingId: string) => {
+    const res = await app.inject({ method: 'GET', url: '/auth/google/callback?state=state-1&code=x', headers: { cookie: `erwin_pending=${pendingId}` } });
+    assert.equal(res.statusCode, 302);
+    return res.headers.location;
+  };
+  let id = await start('/auth/google?returnTo=%2Fusers');
+  assert.equal(pending.peek(id)?.returnTo, '/users');
+  assert.equal(await finish(id), '/users');
+  id = await start('/auth/google?returnTo=https%3A%2F%2Fevil.example');
+  assert.equal(pending.peek(id)?.returnTo, undefined);
+  id = await start('/auth/google?returnTo=%2F%2Fevil.example');
+  assert.equal(pending.peek(id)?.returnTo, undefined);
+  assert.equal(await finish(await start('/auth/google?returnTo=%2F%2Fevil.example')), '/dashboard');
+  assert.equal(await finish(await start('/auth/google?returnTo=%2Fsecret')), '/dashboard');
+  // CSRF-absent-cookie: no cookies at all -> unauthenticated, no session.
+  const res = await app.inject({ method: 'POST', url: '/auth/logout' });
+  assert.equal(res.statusCode, 401);
 });
 
 test('PKCE/state: generatePkce challenge differs from verifier and is deterministic', () => {

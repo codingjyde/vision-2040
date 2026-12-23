@@ -23,7 +23,7 @@ export function SignIn() {
             <p role="alert" className="note">{message}</p>
           ) : null}
           <p>
-            <a className="button" href="/auth/google">Sign in with Google</a>
+            <a className="button" href="/auth/google?returnTo=%2Fconversations">Sign in with Google</a>
           </p>
         </div>
       </div>

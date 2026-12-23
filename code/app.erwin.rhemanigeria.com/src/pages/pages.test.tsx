@@ -32,7 +32,7 @@ describe('Sign-in', () => {
     render(<SignIn />);
     expect(screen.getByText('Your Vision 2040 project assistant')).toBeInTheDocument();
     expect(screen.getByText('Find the information. Move the work forward.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Sign in with Google/ })).toHaveAttribute('href', '/auth/google');
+    expect(screen.getByRole('link', { name: /Sign in with Google/ })).toHaveAttribute('href', '/auth/google?returnTo=%2Fconversations');
   });
 
   it('shows plain copy for unprovisioned and auth_failed errors', () => {

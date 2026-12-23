@@ -15,7 +15,16 @@ export interface AuthDeps {
   provider: IdentityProvider;
   pendingLogins?: InMemoryPendingLogins;
   sessionTtlSeconds: number;
-  redirectUri: string; cookieSecure: boolean; publicBaseUrl?: string;
+  redirectUri: string; cookieSecure: boolean;
+}
+
+const RETURN_TO_PREFIXES = ['/users', '/errors', '/features', '/audit', '/conversations', '/app/', '/dashboard', '/tasks'];
+export function validateReturnTo(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/dashboard';
+  let url: URL;
+  try { url = new URL(raw, 'http://local'); } catch { return '/dashboard'; }
+  if (url.origin !== 'http://local') return '/dashboard';
+  return RETURN_TO_PREFIXES.some((prefix) => prefix.endsWith('/') ? raw.startsWith(prefix) : raw === prefix || raw.startsWith(prefix + '/')) ? raw : '/dashboard';
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
@@ -23,14 +32,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
   app.get('/auth/google', async (req, reply) => {
     privateHeaders(req, reply);
     const { url, state, nonce, codeVerifier } = await deps.provider.buildAuthorizationUrl({ redirectUri: deps.redirectUri });
-    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier);
+    const returnTo = validateReturnTo((req.query as Record<string, unknown>)?.returnTo);
+    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier, 600, returnTo === '/dashboard' ? undefined : returnTo);
     setCookie(reply, 'erwin_pending', p.id, 600, deps.cookieSecure);
     return reply.redirect(url.toString());
   });
-  const loginErrorUrl = (error: string): string => {
-    const base = deps.publicBaseUrl?.replace(/\/+$/, '');
-    return base ? `${base}/login?error=${error}` : `/login?error=${error}`;
-  };
+  const loginErrorUrl = (error: string): string => `/login?error=${error}`;
   app.get('/auth/google/callback', async (req, reply) => {
     privateHeaders(req, reply);
     const q = req.query as Record<string, string>;
@@ -58,7 +65,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     setCookie(reply, 'erwin_session', session.id, deps.sessionTtlSeconds, deps.cookieSecure);
     setCookie(reply, 'erwin-csrf', session.csrfToken, deps.sessionTtlSeconds, deps.cookieSecure, false);
     clearCookie(reply, 'erwin_pending', deps.cookieSecure);
-    return reply.redirect('/dashboard');
+    return reply.redirect(p.returnTo ?? '/dashboard');
     } catch {
       return reply.redirect(loginErrorUrl('auth_failed'));
     }
