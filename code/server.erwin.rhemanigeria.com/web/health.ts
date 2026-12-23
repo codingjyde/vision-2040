@@ -1,7 +1,8 @@
 // Health endpoints (T012). /health/live never touches the database.
-// /health/ready checks, when configured: DB ping, migration currency
-// (latest pgmigrations row, extension-stripped, equals the highest migration file), and
-// in production that the access policy file is present and parseable.
+// /health/ready checks, when configured: route installation succeeded, DB ping,
+// migration currency (latest pgmigrations row, extension-stripped, equals the
+// highest migration file), and that the access policy file is present and
+// parseable in every environment (in production it must also be Approved).
 // Minimal disclosure: no versions, hosts, or error details.
 import type { FastifyInstance } from 'fastify';
 import { readFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ export interface ReadinessOptions {
   nodeEnv?: string;
   policyPath?: string;
   migrationsDir?: string;
+  installError?: () => boolean;
 }
 
 function highestMigrationFile(dir: string): string | null {
@@ -33,9 +35,12 @@ export async function checkReadiness(pool: pg.Pool | null, options: ReadinessOpt
       if (!rows[0] || rows[0].name.replace(/\.(ts|js)$/i, '') !== expected.replace(/\.(ts|js)$/i, '')) return false;
     } catch { return false; }
   }
-  if (options.nodeEnv === 'production' && options.policyPath) {
-    try { JSON.parse(await readFile(options.policyPath, 'utf8')) as unknown; }
-    catch { return false; }
+  if (options.installError?.()) return false;
+  if (options.policyPath) {
+    try {
+      const parsed = JSON.parse(await readFile(options.policyPath, 'utf8')) as { status?: unknown };
+      if (options.nodeEnv === 'production' && parsed.status !== 'Approved') return false;
+    } catch { return false; }
   }
   return true;
 }

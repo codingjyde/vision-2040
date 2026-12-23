@@ -21,7 +21,20 @@ services:
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:?required}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?required}
       GIT_REMOTE: ${GIT_REMOTE:?required}
-      DECISION_DRAFTS_ENABLED: "false"
+      DECISION_DRAFTS_ENABLED: ${DECISION_DRAFTS_ENABLED:-false}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-43200}
+      HOST_ADMIN_SESSION_TTL_SECONDS: ${HOST_ADMIN_SESSION_TTL_SECONDS:-900}
+      HOST_ADMIN_ENABLED: ${HOST_ADMIN_ENABLED:-false}
+      GIT_AUTHORITATIVE_REF: ${GIT_AUTHORITATIVE_REF:-refs/heads/main}
+      GIT_READONLY_USER: ${GIT_READONLY_USER:-}
+      PROVIDER_BASE_URL: ${PROVIDER_BASE_URL:-}
+      PROVIDER_API_KEY: ${PROVIDER_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-}
+      EMBED_MODEL: ${EMBED_MODEL:-}
+      PROVIDER_FALLBACK_MODELS: ${PROVIDER_FALLBACK_MODELS:-}
+      EGRESS_CONTENT_CLASSES: ${EGRESS_CONTENT_CLASSES:-team,workstream}
+      PROVIDER_APPROVALS: ${PROVIDER_APPROVALS:-}
+      ERWIN_OPERATOR_ID: ${ERWIN_OPERATOR_ID:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_REPO: ${GITHUB_REPO:-}
       ZEPTOMAIL_ENDPOINT: ${ZEPTOMAIL_ENDPOINT:-}
@@ -36,6 +49,8 @@ services:
         condition: service_healthy
     expose:
       - "20400"
+    labels:
+      - "traefik.enable=false"
     # No host port: TLS termination is handled by the proxy below.
   app:
     build: ../app.erwin.rhemanigeria.com
@@ -62,6 +77,8 @@ services:
       - "traefik.http.routers.erwin-host.tls.certresolver=letsencrypt"
       - "traefik.http.services.erwin-host.loadbalancer.server.port=20403"
   migrate:
+    labels:
+      - "traefik.enable=false"
     # Build the build stage, not production: npm run migrate builds first
     # (dist/migrations) and needs devDependencies present.
     build:
@@ -75,6 +92,8 @@ services:
         condition: service_healthy
     restart: "no"
   postgres:
+    labels:
+      - "traefik.enable=false"
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-erwin}
@@ -96,6 +115,7 @@ services:
       - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
       - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
       - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
     ports:
       - "80:80"
       - "443:443"

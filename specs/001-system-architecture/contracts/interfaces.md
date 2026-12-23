@@ -5,10 +5,10 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release interface contracts |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
-| Last Updated | 2026-12-22 |
+| Last Updated | 2026-12-23 |
 | Supersedes | None |
 
 These are the same-origin application and worker contracts for the [implementation plan](../plan.md). All protected routes resolve the current session, acting account and permission scope on the server. Apply request validation, anti-forgery checks for authenticated mutations, and no-store caching for private content. The API returns a correlation ID and an error category. Use an indistinguishable unavailable result for inaccessible and missing resources.
@@ -19,6 +19,7 @@ These are the same-origin application and worker contracts for the [implementati
 |---|---|---|
 | GET /auth/google and GET /auth/google/callback | Authorisation redirect and callback. Establish the server session after the verified and active account binding, then redirect to the Dashboard. | One-use state and nonce, PKCE and verified Google token claims. |
 | POST /auth/logout | Revoke the session and return 204. | Current session and anti-forgery check. |
+| GET /api/me | Return the current signed-in user's minimal profile (`id`, `email`, `displayName`, `roles`, `workstreams`, `active`) for the app shell header and UI gating. Returns `401` when unauthenticated or suspended. | Authenticated session only. Never return session tokens, OAuth issuer subjects, secrets, or other users' data. Set `Cache-Control: no-store`. |
 | GET /dashboard, GET /conversations, GET /tasks | Server-rendered views with shared tabs. The Dashboard reads authorised decisions and blockers, the fifteen approved goal targets and model status. | Each page limits records to the current account and action. |
 | GET /conversations/:id and GET /tasks/:id | Render an owned conversation or an assigned Task with a collapsible authorised conversation projection. Desktop can open the same conversation in an overlay. Mobile opens the page. | Scope is checked again for each conversation, Task and source. |
 | POST /api/conversations | Create a private conversation, return 201 with its ID. | Server assigns the owner. |
@@ -50,3 +51,4 @@ Ordinary job payloads reference records by ID. Do not include raw conversation, 
 | Version | Summary |
 |---|---|
 | 1.0.0 | Defined the first-release web, repository and background job contracts. |
+| 1.0.1 | Added `GET /api/me` current-user profile contract. |

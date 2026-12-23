@@ -1,13 +1,12 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { unauthenticated, unavailable, validationError } from '../common/errors.js';
-import { privateHeaders, requireCsrf, registerFormParser, sendError } from './http.js';
+import { privateHeaders, requireCsrf, sendError } from './http.js';
 import { createDecisionDraft, type GitWrite } from '../repository-service/decision-draft.js';
 import type { ApprovalStore } from '../repository-service/approval.js';
 import { reviseDraft } from '../repository-service/approval.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 export interface DecisionDraftDeps { featureFlags?: import("../repository-service/feature-flags.js").FeatureFlagService | undefined; getRequest?: (requestId: string) => Promise<import('../repository-service/conversations.js').RequestRecord | null>; getGeneration?: () => import('../retrieval/generations.js').IndexGeneration | null; canRead?: (doc: { id: string; path: string; classification: string | null; workstream: string | null }, binding: import("../repository-service/authorisation.js").ServerBinding) => boolean; verifyRevisionHash?: (hash: string) => Promise<boolean>; eventBus?: import('../common/events.js').EventBus; store: ApprovalStore; policy: AccessPolicy; git: GitWrite; enabled: boolean; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; conversationExists: (conversationId: string, ownerId: string) => Promise<boolean>; requestBelongs: (requestId: string, conversationId: string) => Promise<boolean>; requireAccount(req: FastifyRequest): Promise<{ id: string; session?: { csrfToken: string } }>; onCreated?: (draftId: string) => Promise<void>; }
 export function registerDecisionDraftRoutes(app: FastifyInstance, deps: DecisionDraftDeps): void {
-  registerFormParser(app as never);
   app.post('/api/conversations/:id/decision-drafts', async (req, reply) => {
     privateHeaders(req, reply);
     if (deps.featureFlags ? !(await deps.featureFlags.isEnabled('decision_drafts')) : !deps.enabled) throw unavailable('Decision drafts are disabled');

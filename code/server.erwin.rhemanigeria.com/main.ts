@@ -7,7 +7,7 @@ import { loadConfig, type Config } from './common/config.js';
 import { parseMode, shouldStartWeb, shouldStartWorker } from './common/mode.js';
 import { createPool } from './common/database.js';
 import { AppError } from './common/errors.js';
-import { sendError, notFoundEnvelope } from './web/http.js';
+import { sendError, notFoundEnvelope, registerFormParser } from './web/http.js';
 import { registerHealthRoutes } from './web/health.js';
 import { registerAuthRoutes } from './web/auth.js';
 import { registerMeRoutes } from './web/me.js';
@@ -108,6 +108,8 @@ function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egr
 
 async function startWeb(config: Config) {
   const app = Fastify({ logger: false });
+  let installError = false;
+  registerFormParser(app as never); // Once only: duplicate registration throws FST_ERR_CTP_ALREADY_PRESENT.
   const pool = createPool(config.databaseUrl);
   featureFlagService = pool ? new FeatureFlagService(new PgHostAdminStore(pool)) : undefined;
   void primeFeatureFlagCache();
@@ -115,7 +117,8 @@ async function startWeb(config: Config) {
   eventBusRef = eventBus;
   if (pool) void (eventBus as PgEventBus).start();
   let demoEventDeps: { store: import('./repository-service/conversations.js').ConversationStore; approvalStore?: import('./repository-service/approval.js').ApprovalStore; requireAccount: (req: import('fastify').FastifyRequest) => Promise<{ id: string }> } | undefined;
-  registerHealthRoutes(app, pool, { nodeEnv: config.nodeEnv, policyPath: resolvePolicyPath(), migrationsDir: join(process.cwd(), 'dist', 'migrations') });
+  registerHealthRoutes(app, pool, { nodeEnv: config.nodeEnv, policyPath: resolvePolicyPath(), migrationsDir: join(process.cwd(), 'dist', 'migrations'), installError: () => installError });
+  try {
   if (pool && config.googleClientId && config.googleClientSecret) {
     registerAuthRoutes(app, {
       identityStore: new PgIdentityStore(pool),
@@ -206,6 +209,10 @@ async function startWeb(config: Config) {
     registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, onFeatureToggled: (key) => featureFlagService?.invalidate(key), requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
   }
   if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
+  } catch (e) {
+    installError = true;
+    console.error('required route installation failed:', e instanceof Error ? e.message : e);
+  }
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
   app.setErrorHandler((err, req, reply) => {
     if (isHostPath(req.url)) return hostErrorHandler(err, req, reply);

@@ -51,3 +51,26 @@ test('health/ready: production with missing policy -> 503', async () => {
   });
   assert.equal(res.statusCode, 503);
 });
+
+test('health/ready: installError -> 503', async () => {
+  const res = await ready(mockPool(highestMigration), { installError: () => true });
+  assert.equal(res.statusCode, 503);
+});
+
+test('health/ready: production with Proposed policy -> 503; development Proposed -> 200', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'erwin-policy-'));
+  const policyPath = join(dir, 'policy.json');
+  writeFileSync(policyPath, JSON.stringify({ status: 'Proposed' }));
+  assert.equal((await ready(mockPool(highestMigration), { nodeEnv: 'production', policyPath })).statusCode, 503);
+  assert.equal((await ready(mockPool(highestMigration), { nodeEnv: 'development', policyPath })).statusCode, 200);
+});
+
+test('health/ready: missing policy in development -> 503', async () => {
+  const res = await ready(mockPool(highestMigration), {
+    nodeEnv: 'development', policyPath: '/definitely/missing/erwin-access-policy.json',
+  });
+  assert.equal(res.statusCode, 503);
+});

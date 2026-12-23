@@ -15,7 +15,9 @@ services:
       timeout: 3s
       retries: 10
   migrate:
-    build: .
+    build:
+      context: .
+      target: build
     command: ["npm", "run", "migrate"]
     environment:
       DATABASE_URL: postgres://erwin:erwin_local_only@db:5432/erwin

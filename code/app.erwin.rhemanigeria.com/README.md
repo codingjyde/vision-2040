@@ -31,6 +31,23 @@ Production reverse proxy: serve the SPA for `/app/*` and
 proxy-only (iframe embeds and direct visits), so the live Model Status
 card and Tasks badge render in production.
 
+## Production callback URLs (both origins, one server endpoint)
+
+Both origins proxy `/auth/*` to the same server callback endpoint
+(`GET /auth/google/callback` on `erwin:20400`), so a single
+`GOOGLE_REDIRECT_URI` is registered with Google:
+
+- Main app: `GOOGLE_REDIRECT_URI=https://erwin.rhemanigeria.com/auth/google/callback`
+  (the app origin; set this value in `compose.production.yml`).
+- Host: `https://host.erwin.rhemanigeria.com/auth/google/callback` reaches
+  the same server endpoint through the host nginx `/auth/` proxy. Sign-in
+  links pass `?returnTo=...` (e.g. `/users` on host, `/conversations` on
+  app) and the server returns to that same-origin path after the callback.
+  Do not register a second Google client for the host origin.
+- `/api/host/*` is proxied only by the host origin; the app nginx returns
+  404 for it. Traefik discovery is explicit per service
+  (`traefik.enable=true` on app/host, `false` on erwin/migrate/postgres).
+
 ## Scripts
 
 - `npm run dev` — development server
