@@ -50,6 +50,7 @@ All endpoints return `application/json` and use standard error envelopes (`{ err
 |---|---|---|---|
 | `GET` | `/api/host/users` | List every user account | Supports `?status=active\|suspended`, `?search=`, `?role=`, pagination. Returns `id`, `google_email`, `active`, `created_at` (sign-up date), `last_login_at`, `last_active_at`, `suspended_at`, active role summary. |
 | `GET` | `/api/host/users/:id` | Get full profile for one user | Includes current memberships, active role grants, document read grants, and active session count (never session tokens). |
+| `POST` | `/api/host/users/invite` | Invite a new user by email | Body: `{ googleEmail, displayName?, workstreams, roles, reason }`. Creates a pending account with `subject = null` and `email_verified = false`. On first Google OIDC sign-in with `email_verified = true` matching `googleEmail`, the server permanently binds `issuer` + `subject`. Writes `audit_events`. |
 | `POST` | `/api/host/users/:id/suspend` | Suspend a user | Body: `{ reason }`. Sets `active = false`, `suspended_at = now()`, `suspension_reason`, revokes all active sessions immediately, and writes `audit_events`. |
 | `POST` | `/api/host/users/:id/reinstate` | Reinstate a suspended user | Body: `{ reason }`. Sets `active = true`, clears `suspended_at`/`suspension_reason`, and writes `audit_events`. |
 
@@ -130,3 +131,4 @@ Security controls (authentication, CSRF, access policy enforcement, and audit lo
 | 1.0.0 | Initial draft of DevOps Host Admin API specification. |
 | 1.0.1 | Added `feature_flags` table and `/api/host/features` toggle endpoints. |
 | 1.0.2 | Added default feature flag seed keys and security boundary rule. |
+| 1.0.3 | Added `POST /api/host/users/invite` for invite-by-email with first-login `issuer` + `subject` binding. |

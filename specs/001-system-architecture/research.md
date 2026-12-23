@@ -27,7 +27,7 @@ Use the [approved ARCH-016 arrangement](../../docs/arch-016-amendment-byom.md#de
 
 ## Identity and permissions
 
-**Decision.** Pin openid-client 6.9.1 and @casl/ability 7.1.4. Use server-side Google Authorization Code with PKCE, one-use state and nonce. Bind a verified issuer and stable subject to an active provisioned account. Keep verified email for roster matching and notifications. Generate abilities from the current PostgreSQL bindings and versioned policy, and enforce them at operation time.
+**Decision.** Pin openid-client 6.9.1 and @casl/ability 7.1.4. Use server-side Google Authorization Code with PKCE, one-use state and nonce. Admins invite users by email with assigned roles and workstreams (with `subject` initially unset / pending first login). On the user's first Google OIDC sign-in with `email_verified = true` matching an invited account, bind the verified `issuer` and stable `subject` permanently and activate the binding. All subsequent sign-ins match strictly on `issuer` + `subject`. Keep verified email for roster matching and notifications. Generate abilities from the current PostgreSQL bindings and versioned policy, and enforce them at operation time.
 
 **Rationale.** This implements ARCH-007 and the [access policy](../../docs/repository-access.md#google-identity-and-assignments). Considered Google-domain admission for provisioning. An approved individual binding is required by the proposed pilot policy. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [openid-client v6.9.1](https://github.com/panva/openid-client/releases/tag/v6.9.1) · [CASL](https://github.com/stalniy/casl)
 
