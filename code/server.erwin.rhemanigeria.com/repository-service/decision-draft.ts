@@ -12,10 +12,18 @@ export interface GitWrite { createBranch(branch: string): Promise<string>; write
 const run = promisify(execFile);
 export class LocalGitWrite implements GitWrite {
   private worktrees = new Map<string, string>();
-  constructor(private readonly repoDir: string) {}
+  constructor(private readonly repoDir: string, private readonly draftRoot?: string) {}
   private async git(cwd: string, ...args: string[]) { return (await run('git', [...args], { cwd })).stdout.trim(); }
   async createBranch(branch: string): Promise<string> {
-    const dir = await import('node:os').then((os) => import('node:path').then((p) => p.join(os.tmpdir(), `erwin-wt-${randomUUID()}`)));
+    const { join } = await import('node:path');
+    let dir: string;
+    if (this.draftRoot) {
+      const { mkdir } = await import('node:fs/promises');
+      dir = join(this.draftRoot, `erwin-wt-${randomUUID()}`);
+      await mkdir(this.draftRoot, { recursive: true });
+    } else {
+      dir = await import('node:os').then((os) => join(os.tmpdir(), `erwin-wt-${randomUUID()}`));
+    }
     await this.git(this.repoDir, 'worktree', 'add', '-b', branch, dir);
     this.worktrees.set(branch, dir);
     return branch;

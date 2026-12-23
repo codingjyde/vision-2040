@@ -107,7 +107,7 @@ function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egr
 }
 
 async function startWeb(config: Config) {
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, trustProxy: config.trustedProxies });
   let installError = false;
   registerFormParser(app as never); // Once only: duplicate registration throws FST_ERR_CTP_ALREADY_PRESENT.
   const pool = createPool(config.databaseUrl);
@@ -125,7 +125,7 @@ async function startWeb(config: Config) {
       audit: new PgAuditStore(pool),
       provider: new GoogleOidcProvider(config.googleClientId, config.googleClientSecret),
       sessionTtlSeconds: config.sessionTtlSeconds,
-      redirectUri: config.googleRedirectUri,
+      redirectUri: config.googleRedirectUri, allowedOrigins: config.oauthAllowedOrigins,
       cookieSecure: config.nodeEnv === 'production', eventBus,
     });
   }
@@ -135,7 +135,7 @@ async function startWeb(config: Config) {
     registerMeRoutes(app, { identityStore: meIdentityStore, requireAccount: sessionAccountResolver(meIdentityStore), loadBinding: (id) => new PgBindingStore(pool).loadBinding(id) });
   }
   if (config.gitRemote) {
-    const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
+    const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
     (app as unknown as { gitReadBoundary: GitReadBoundary }).gitReadBoundary = boundary;
     (app as unknown as { gitReadBoundary: GitReadBoundary; gitAuthoritativeRef: string }).gitAuthoritativeRef = config.gitAuthoritativeRef;
   }
@@ -166,7 +166,7 @@ async function startWeb(config: Config) {
       demoEventDeps = { store: convStore, approvalStore, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) };
       registerDecisionDraftRoutes(app, {
         production: config.nodeEnv === 'production',
-        eventBus, store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } }, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
+        eventBus, store: approvalStore, policy, git: new LocalGitWrite(config.gitRepoRoot, config.gitDraftWorktree), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } }, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
         loadBinding, resolveApprover,
         conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
         requestBelongs: async (rid, cid) => { const r = await convStore.getRequestById(rid); return r?.conversationId === cid; },
@@ -179,12 +179,13 @@ async function startWeb(config: Config) {
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
       registerDashboardRoutes(app, {
-        store: approvalStore, programme: new PgDashboardStore(pool), goals: config.nodeEnv === 'production' || config.gitRemote ? new GitGoalsSource(new GitReadBoundary(new LocalGitRunner(), process.cwd(), new PgAuditStore(pool)), config.gitAuthoritativeRef) : new FixtureGoalsSource(),
+        store: approvalStore, programme: new PgDashboardStore(pool), goals: config.nodeEnv === 'production' || config.gitRemote ? new GitGoalsSource(new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)), config.gitAuthoritativeRef) : new FixtureGoalsSource(),
         getModelStatus: () => ({ status: gateway ? 'available' : 'unavailable', endpoint: config.providerBaseUrl ?? null, model: config.chatModel ?? null }),
         loadBinding,
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
     } catch (e) {
+      installError = true;
       console.error('conversation routes not registered: policy/index verification failed:', e instanceof Error ? e.message : e);
     }
   } else if (config.demoMode && config.fixtureMode) {
@@ -253,11 +254,11 @@ async function startWorker(config: Config) {
     loadBinding,
     requireAccount: async () => { throw new AppError('unauthenticated', 'Worker has no HTTP account context'); },
   }, config, agent, gateway, egress);
-  const reconcileState = pool && config.gitRemote && pgGenerations ? new ReconcileState(generationStore, { gitReader: new GitReadBoundary(new LocalGitRunner(), process.cwd(), pool ? new PgAuditStore(pool) : new InMemoryAuditStore()), authoritativeRef: config.gitAuthoritativeRef, publisher: async (gen) => { await pgGenerations.publishGeneration(gen); },
+  const reconcileState = pool && config.gitRemote && pgGenerations ? new ReconcileState(generationStore, { gitReader: new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore()), authoritativeRef: config.gitAuthoritativeRef, publisher: async (gen) => { await pgGenerations.publishGeneration(gen); },
     headResolver: async (commit) => {
       if (!config.gitRemote) return false;
       try {
-        const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
+        const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
         return (await boundary.resolveAuthoritativeCommit(config.gitAuthoritativeRef)) === commit;
       } catch { return false; }
     },

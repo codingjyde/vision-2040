@@ -30,6 +30,14 @@ services:
       MODE: all
       PORT_WEB: "20400"
       HOST: "0.0.0.0"
+      GIT_REPO_ROOT: ${GIT_REPO_ROOT:-/repo}
+      GIT_DRAFT_WORKTREE: ${GIT_DRAFT_WORKTREE:-/drafts}
     ports: ["20400:20400"]
+    volumes:
+      - ../../:/repo:ro
+      - erwin-drafts:/drafts
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+volumes:
+  erwin-drafts:

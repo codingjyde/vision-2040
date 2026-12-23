@@ -26,6 +26,14 @@ services:
       HOST_ADMIN_SESSION_TTL_SECONDS: ${HOST_ADMIN_SESSION_TTL_SECONDS:-900}
       HOST_ADMIN_ENABLED: ${HOST_ADMIN_ENABLED:-false}
       GIT_AUTHORITATIVE_REF: ${GIT_AUTHORITATIVE_REF:-refs/heads/main}
+      GIT_REPO_ROOT: /repo
+      GIT_DRAFT_WORKTREE: /drafts
+      # Traefik runs on the Docker bridge network, whose subnets fall in the
+      # private ranges 172.16.0.0/12 (default bridge) and 10.0.0.0/8 (custom
+      # Docker networks). Default to those so forwarded headers from Traefik
+      # are trusted; override with the exact subnet of your proxy network.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8}
+      OAUTH_ALLOWED_ORIGINS: ${OAUTH_ALLOWED_ORIGINS:-https://erwin.rhemanigeria.com,https://host.erwin.rhemanigeria.com}
       GIT_READONLY_USER: ${GIT_READONLY_USER:-}
       PROVIDER_BASE_URL: ${PROVIDER_BASE_URL:-}
       PROVIDER_API_KEY: ${PROVIDER_API_KEY:-}
@@ -42,6 +50,7 @@ services:
       ZEPTOMAIL_FROM: ${ZEPTOMAIL_FROM:-}
     volumes:
       - ../../:/repo:ro
+      - erwin-drafts:/drafts
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -126,5 +135,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - letsencrypt:/letsencrypt
 volumes:
+  erwin-drafts:
   pgdata:
   letsencrypt:

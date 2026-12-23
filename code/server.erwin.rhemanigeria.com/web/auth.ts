@@ -9,6 +9,7 @@ import type { AuditStore } from '../common/audit.js';
 import { InMemoryPendingLogins } from '../repository-service/identity.js';
 import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
+import { isAllowedOrigin } from '../common/config.js';
 
 export interface AuthDeps {
   identityStore: IdentityStore;
@@ -17,6 +18,15 @@ export interface AuthDeps {
   pendingLogins?: InMemoryPendingLogins;
   sessionTtlSeconds: number;
   redirectUri: string; cookieSecure: boolean; eventBus?: EventBus;
+  allowedOrigins?: string[];
+}
+
+export function requestOrigin(req: FastifyRequest, allowedOrigins: readonly string[] | undefined): string | undefined {
+  if (!allowedOrigins) return undefined;
+  const host = req.headers.host;
+  if (typeof host !== 'string' || !host) return undefined;
+  const origin = `${req.protocol}://${host}`;
+  return isAllowedOrigin(origin, allowedOrigins) ? origin : undefined;
 }
 
 const RETURN_TO_PREFIXES = ['/users', '/errors', '/features', '/audit', '/conversations', '/app/', '/dashboard', '/tasks'];
@@ -34,7 +44,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     privateHeaders(req, reply);
     const { url, state, nonce, codeVerifier } = await deps.provider.buildAuthorizationUrl({ redirectUri: deps.redirectUri });
     const returnTo = validateReturnTo((req.query as Record<string, unknown>)?.returnTo);
-    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier, 600, returnTo === '/dashboard' ? undefined : returnTo);
+    const origin = requestOrigin(req, deps.allowedOrigins);
+    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier, 600, returnTo === '/dashboard' ? undefined : returnTo, origin);
     setCookie(reply, 'erwin_pending', p.id, 600, deps.cookieSecure);
     return reply.redirect(url.toString());
   });
@@ -48,8 +59,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     const peeked = pending.peek(pendingId);
     if (!peeked || peeked.state !== q.state) throw unauthenticated('State mismatch');
     const p = pending.consume(pendingId); // burn only after state matches
+    // callbackUrl must ALWAYS use the single Google-registered
+    // deps.redirectUri. The stored pending origin is never used here: it is
+    // only retained for the post-login returnTo/redirect decision below
+    // (the redirect target is a validated relative path, never an origin).
+    // Re-validating p.origin against allowedOrigins would not make it a
+    // registered redirect URI, so it must not influence the token exchange.
     const claims = await deps.provider.exchangeCallback({
-      callbackUrl: `${req.protocol}://${req.hostname}/auth/google/callback?${new URLSearchParams(q).toString()}`,
+      callbackUrl: `${deps.redirectUri}?${new URLSearchParams(q).toString()}`,
       state: p.state, nonce: p.nonce, codeVerifier: p.codeVerifier,
     });
     let account;

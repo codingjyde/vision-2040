@@ -23,6 +23,66 @@ export interface Config {
   operatorId: string | undefined;
   hostAdminEnabled: boolean;
   hostAdminSessionTtlSeconds: number;
+  trustedProxies: string[] | false;
+  oauthAllowedOrigins: string[];
+  gitRepoRoot: string;
+  gitDraftWorktree: string;
+}
+
+export const DEFAULT_OAUTH_ALLOWED_ORIGINS = [
+  'https://erwin.rhemanigeria.com', 'https://host.erwin.rhemanigeria.com',
+  'http://127.0.0.1:20400', 'http://127.0.0.1:20401', 'http://127.0.0.1:20403',
+  'http://localhost:20400', 'http://localhost:20401', 'http://localhost:20403',
+];
+
+function isValidIpv4(value: string): boolean {
+  const parts = value.split('.');
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+function isValidIp(value: string): boolean {
+  if (value.includes(':')) {
+    try { return !!new URL(`http://[${value}]`).hostname; } catch { return false; }
+  }
+  return isValidIpv4(value);
+}
+function isValidHostname(value: string): boolean {
+  if (!value || value.length > 253 || value.includes('_') || value.includes('..')) return false;
+  return value.split('.').every((label) => label.length >= 1 && label.length <= 63 && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label));
+}
+function isValidTrustedProxyEntry(entry: string): boolean {
+  if (entry.includes('/')) {
+    const [addr, prefix] = entry.split('/');
+    if (!addr || prefix === undefined || !/^\d+$/.test(prefix)) return false;
+    const bits = Number(prefix);
+    if (addr.includes(':')) return isValidIp(addr) && bits <= 128;
+    return isValidIpv4(addr) && bits <= 32;
+  }
+  // All-numeric dotted entries are IPv4 attempts, never hostnames.
+  if (/^[0-9.]+$/.test(entry)) return isValidIpv4(entry);
+  return isValidIp(entry) || isValidHostname(entry);
+}
+export function parseTrustedProxies(raw: string | undefined, production: boolean): string[] | false {
+  if (raw === undefined) return production ? false : ['127.0.0.1', '::1'];
+  const entries = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (entries.length === 0) return false;
+  if (entries.some((e) => e.toLowerCase() === 'true' || e === '*')) throw validationError('TRUSTED_PROXIES must list explicit CIDRs or hostnames, never true/*');
+  if (entries.some((e) => !isValidTrustedProxyEntry(e))) throw validationError('TRUSTED_PROXIES entries must be valid CIDRs, IP addresses or hostnames');
+  return entries;
+}
+
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (!raw) return [...DEFAULT_OAUTH_ALLOWED_ORIGINS];
+  const origins = raw.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
+    let u: URL;
+    try { u = new URL(s); } catch { throw validationError('OAUTH_ALLOWED_ORIGINS entries must be valid origins'); }
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) throw validationError('OAUTH_ALLOWED_ORIGINS entries must be valid http(s) origins');
+    return u.origin;
+  });
+  return [...new Set(origins)];
+}
+
+export function isAllowedOrigin(origin: string, allowedOrigins: readonly string[]): boolean {
+  try { return allowedOrigins.includes(new URL(origin).origin); } catch { return false; }
 }
 
 function requireHttpUrl(value: string, name: string): void {
@@ -86,5 +146,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Explicit opt-in only: any value other than the string 'true' is disabled.
     hostAdminEnabled: env.HOST_ADMIN_ENABLED === 'true',
     hostAdminSessionTtlSeconds: hostAdminSessionTtlSeconds,
+    trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES, production),
+    oauthAllowedOrigins: parseAllowedOrigins(env.OAUTH_ALLOWED_ORIGINS),
+    gitRepoRoot: env.GIT_REPO_ROOT || process.cwd(),
+    gitDraftWorktree: env.GIT_DRAFT_WORKTREE || `${env.GIT_REPO_ROOT || process.cwd()}/.erwin-drafts`,
   };
 }

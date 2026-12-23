@@ -59,11 +59,11 @@ export class GoogleOidcProvider implements IdentityProvider {
 // and are not shared across web instances, so multi-instance / rolling
 // restarts drop in-flight logins (user retries). Acceptable for the single-
 // instance pilot; a shared store is a known follow-up, not built here.
-export interface PendingLogin { id: string; state: string; nonce: string; codeVerifier: string; redirectUri: string; expiresAt: number; used: boolean; returnTo?: string | undefined; }
+export interface PendingLogin { id: string; state: string; nonce: string; codeVerifier: string; redirectUri: string; expiresAt: number; used: boolean; returnTo?: string | undefined; origin?: string | undefined; }
 export class InMemoryPendingLogins {
   private store = new Map<string, PendingLogin>();
-  create(redirectUri: string, state: string, nonce: string, codeVerifier: string, ttlSeconds = 600, returnTo?: string): PendingLogin {
-    const p: PendingLogin = { id: randomUUID(), state, nonce, codeVerifier, redirectUri, expiresAt: Date.now() + ttlSeconds * 1000, used: false, returnTo };
+  create(redirectUri: string, state: string, nonce: string, codeVerifier: string, ttlSeconds = 600, returnTo?: string, origin?: string): PendingLogin {
+    const p: PendingLogin = { id: randomUUID(), state, nonce, codeVerifier, redirectUri, expiresAt: Date.now() + ttlSeconds * 1000, used: false, returnTo, origin };
     this.store.set(p.id, p); return p;
   }
   peek(id: string): PendingLogin | null {

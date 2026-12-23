@@ -20,9 +20,31 @@ export class LocalGitRunner implements GitRunner {
   }
 }
 
+export const MANAGED_CORPUS_PREFIXES = ['corpus/', 'docs/', 'specs/'] as const;
+export interface LsTreeEntry { path: string; blobId: string; mode: string; }
+export function isManagedCorpusPath(path: string): boolean {
+  if (!path || /zone\.identifier/i.test(path)) return false;
+  if (path.split('/').some((seg) => seg.startsWith('.'))) return false;
+  return (MANAGED_CORPUS_PREFIXES as readonly string[]).some((p) => path.startsWith(p));
+}
+export function parseLsTreeZ(raw: string | Buffer): LsTreeEntry[] {
+  const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+  const entries: LsTreeEntry[] = [];
+  for (const record of text.split('\0')) {
+    if (!record) continue;
+    const tab = record.indexOf('\t');
+    if (tab <= 0) continue;
+    const [mode, type, blobId] = record.slice(0, tab).split(' ');
+    const path = record.slice(tab + 1);
+    if (type !== 'blob' || !/^[0-9a-f]{40}$/.test(blobId ?? '') || !isManagedCorpusPath(path)) continue;
+    entries.push({ path, blobId: blobId!, mode: mode ?? '' });
+  }
+  return entries;
+}
 export interface GitReadService {
   resolveAuthoritativeCommit(ref: string): Promise<string>;
   listFiles?(commit: string): Promise<string[]>;
+  listEntries?(commit: string): Promise<LsTreeEntry[]>;
   readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>;
   readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>;
   isKnownCommit?(hash: string): Promise<boolean>;
@@ -40,9 +62,17 @@ export class GitReadBoundary implements GitReadService {
       return stdout.trim();
     } catch { throw unavailable('Authoritative ref could not be resolved'); }
   }
-  async listFiles(commit: string): Promise<string[]> {
+  async listEntries(commit: string): Promise<LsTreeEntry[]> {
     if (!/^[0-9a-f]{40}$/.test(commit)) throw unavailable('Invalid commit');
-    try { const { stdout } = await this.runner.run(['ls-tree', '-r', '--name-only', commit], this.repoDir); return stdout.split('\n').map((s) => s.trim()).filter(Boolean); } catch { throw unavailable('File list could not be read'); }
+    try {
+      const raw = this.runner.runBuffer
+        ? (await this.runner.runBuffer(['ls-tree', '-z', '-r', commit], this.repoDir)).stdout
+        : (await this.runner.run(['ls-tree', '-z', '-r', commit], this.repoDir)).stdout;
+      return parseLsTreeZ(raw);
+    } catch { throw unavailable('File list could not be read'); }
+  }
+  async listFiles(commit: string): Promise<string[]> {
+    return (await this.listEntries(commit)).map((e) => e.path);
   }
   async isKnownCommit(hash: string): Promise<boolean> {
     if (!/^[0-9a-f]{40}$/.test(hash)) return false;
