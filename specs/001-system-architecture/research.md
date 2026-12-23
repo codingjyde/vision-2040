@@ -17,11 +17,11 @@
 
 **Rationale.** Fastify supplies the HTTP boundary for the existing lightweight UI design, request validation and testing. Repository modules and workers run from the same package. Considered a separate front-end build and a framework-owned agent API. Those patterns add distinct build or request boundaries to the pilot. [Node.js releases](https://nodejs.org/en/about/previous-releases) · [Fastify testing](https://fastify.dev/docs/latest/Guides/Testing/) · [TypeScript releases](https://www.typescriptlang.org/download/)
 
-## Mastra and the hosted gateway
+## Agent layer and the hosted gateway
 
-**Decision.** Pin @mastra/core 1.91.0, @mastra/memory 1.45.0 and @mastra/pg 1.41.1. Use non-enterprise exports in-process. Supply the guarded model implementation to Mastra. Derive resource and thread scope from the signed-in user, project past Messages through current access rules, and disable automatic titles and independent semantic or observational recall.
+**Decision.** Defer `@mastra/core`, `@mastra/memory` and `@mastra/pg`. Use the custom in-process gateway-routed persona layer (`agents/agent.ts`) and PostgreSQL-backed memory interface (`agents/memory.ts`). Derive resource and thread scope from the signed-in user and project past Messages through current access rules.
 
-**Rationale.** The selected versions fit the Node runtime and the core package peer ranges. Erwin owns authorisation, rate control and provider egress. Considered the Mastra server adapters and built-in automatic recall for feature discovery. Keep the repository service as the entry point to media, messages, provider calls and tools. [Mastra release and licence](https://github.com/mastra-ai/mastra/blob/@mastra%2Fcore@1.91.0/LICENSE.md) · [Mastra model configuration](https://mastra.ai/models#custom-base-url) · [Mastra Memory](https://mastra.ai/reference/memory/memory-class) · [Mastra storage](https://mastra.ai/docs/storage)
+**Rationale.** Erwin's first-release priorities are fail-closed access control, strict provider egress, rate limiting, fallback routing and auditability. A thin custom layer gives direct control over every prompt, citation and PostgreSQL read with fewer dependencies and lower upgrade churn. Mastra can be added later behind the same `agents/` interface if complex multi-step agent workflows or framework tooling become necessary.
 
 Use the [approved ARCH-016 arrangement](../../docs/arch-016-amendment-byom.md#default-model-and-fallback) and the [NVIDIA embedding profile](retrieval-design.md#chunking-and-embeddings). Require the approved model IDs, gateway credentials and permitted content classes as deployment inputs. The product's displayed fallback name does not establish an endpoint identifier. Use hosted adapters for live operation and deterministic fakes in the isolated fixture environment.
 
