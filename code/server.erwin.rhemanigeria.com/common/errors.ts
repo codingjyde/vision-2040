@@ -18,5 +18,8 @@ export const unauthenticated = (m = 'Authentication required') => new AppError('
 export const forbidden = (m = 'Not permitted') => new AppError('forbidden', m);
 export const notFound = (m = 'Not found') => new AppError('not_found', m);
 export const validationError = (m = 'Validation failed') => new AppError('validation', m);
+// Phase 1: date/cursor validation returns 400, not the 422 validationError default.
+// Category stays 'validation'; only the status differs, by design.
+export const badRequest = (m = 'Bad request') => new AppError('validation', m, 400);
 export const conflict = (m = 'Conflict') => new AppError('conflict', m);
 export const unavailable = (m = 'Service unavailable') => new AppError('unavailable', m);

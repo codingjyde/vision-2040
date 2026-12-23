@@ -16,6 +16,7 @@ export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boole
 // fallback on non-401 errors. A 401 is handled by the client redirect.
 export function ShellHeader({ accountLabel, api }: { accountLabel?: string; api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
   const [label, setLabel] = useState(accountLabel ?? 'Signed in');
+  const [signOutError, setSignOutError] = useState('');
   const client = useMemo(() => api ?? createApiClient(), [api]);
   useEffect(() => {
     if (accountLabel !== undefined) return;
@@ -27,15 +28,15 @@ export function ShellHeader({ accountLabel, api }: { accountLabel?: string; api?
     return () => { cancelled = true; };
   }, [client, accountLabel]);
   async function signOut() {
+    try { await client.logout(); } catch (e) { setSignOutError(e instanceof Error ? e.message : 'Sign out failed'); return; }
     closeAllConnections();
-    try { await client.logout(); } catch { /* redirect regardless */ }
     window.location.assign('/');
   }
   return (
     <header className="shell-header erwin-on-ink">
       <Wordmark reversed />
       <span className="account">{label}</span>
-      <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>
+      <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>{signOutError ? <span role="alert">{signOutError}</span> : null}
     </header>
   );
 }

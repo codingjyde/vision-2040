@@ -5,7 +5,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { unauthenticated, validationError, notFound, conflict, forbidden } from '../common/errors.js';
-import { privateHeaders, readCookies, safeEqual } from './http.js';
+import { privateHeaders, readCookies, safeEqual, sendError } from './http.js';
 import { registerSourceRoutes } from './source.js';
 import { registerOperationRoutes } from './operations.js';
 import { renderLogin } from './views/login.js';
@@ -191,10 +191,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
 export async function createConversationApp(deps: ConversationDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   registerConversationRoutes(app, deps);
-  app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof Error && 'category' in err) { const e = err as unknown as { category: string; statusCode: number; message: string }; return reply.code(e.statusCode).send({ category: e.category, message: e.message }); }
-    return reply.code(500).send({ category: 'internal', message: 'Internal error' });
-  });
+  app.setErrorHandler((err, req, reply) => sendError(err, req, reply));
   return app;
 }
 export { notFound, conflict };

@@ -45,7 +45,8 @@ export interface HostUserDetail extends HostUser {
 }
 export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
 export interface ListUsersQuery { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
-export interface ListUsersResponse { users: HostUser[]; nextCursor?: string; }
+export interface PagedResponse<T> { items: T[]; nextCursor?: string; }
+export type ListUsersResponse = PagedResponse<HostUser>;
 export interface InviteRoleInput { role: string; workstream?: string | null; documentType?: string | null; }
 export interface InviteInput { googleEmail: string; displayName?: string | null; workstreams: string[]; roles: InviteRoleInput[]; reason: string; }
 export interface InvitedUser { id: string; googleEmail: string; displayName: string | null; active: boolean; subject: null; emailVerified: boolean; roles: InviteRoleInput[]; workstreams: string[]; }
@@ -56,7 +57,7 @@ export interface RoleGrantHistoryEntry {
   changedByAccountId: string | null; reason: string | null;
 }
 export interface HistoryQuery { from?: string; to?: string; limit?: number; cursor?: string; }
-export interface HistoryResponse { entries: RoleGrantHistoryEntry[]; nextCursor?: string; }
+export type HistoryResponse = PagedResponse<RoleGrantHistoryEntry>;
 export interface Reconstruction {
   roles: { id: string | null; role: string; workstream: string | null; documentType: string | null; active: boolean }[];
   workstreamGrants: string[]; documentReadGrants: string[];
@@ -73,7 +74,7 @@ export interface ErrorEvent {
 }
 export interface ErrorEventDetail extends ErrorEvent { accountEmail?: string; }
 export interface ErrorsQuery { accountId?: string; category?: string; source?: 'server' | 'web'; from?: string; to?: string; limit?: number; cursor?: string; }
-export interface ErrorsResponse { events: ErrorEvent[]; nextCursor?: string; }
+export type ErrorsResponse = PagedResponse<ErrorEvent>;
 export interface FeatureFlag { key: string; enabled: boolean; description: string | null; updatedAt: string; updatedByAccountId: string | null; }
 export interface AuditEvent {
   id: string; actorAccountId: string | null; actorKind: string; action: string;
@@ -81,7 +82,7 @@ export interface AuditEvent {
   correlationId: string; createdAt: string; detailHash: string | null;
 }
 export interface AuditQuery { actorId?: string; action?: string; subjectId?: string; from?: string; to?: string; limit?: number; cursor?: string; }
-export interface AuditResponse { events: AuditEvent[]; nextCursor?: string; }
+export type AuditResponse = PagedResponse<AuditEvent>;
 
 export function readCookie(name: string): string | undefined {
   if (typeof document === 'undefined') return undefined;
@@ -139,19 +140,35 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (!parsed) {
         throw new ApiError(STATUS_TO_CATEGORY[response.status] ?? 'internal', 'Unexpected server response', response.status);
       }
-      const body = (data ?? {}) as { error?: { category?: unknown; message?: unknown; correlationId?: unknown } };
+      const body = (data ?? {}) as { error?: { category?: unknown; message?: unknown; correlationId?: unknown }; category?: unknown; message?: unknown; correlationId?: unknown };
       const envelope = body.error;
-      const category = envelope && typeof envelope.category === 'string' && (CATEGORIES as string[]).includes(envelope.category)
-        ? (envelope.category as ErrorCategory)
+      const pick = (v: unknown): v is string => typeof v === 'string';
+      const rawCategory = pick(envelope?.category) ? envelope.category : body.category;
+      const category = pick(rawCategory) && (CATEGORIES as string[]).includes(rawCategory)
+        ? (rawCategory as ErrorCategory)
         : (STATUS_TO_CATEGORY[response.status] ?? 'internal');
+      const correlationId = pick(envelope?.correlationId) ? envelope.correlationId : pick(body.correlationId) ? body.correlationId : undefined;
       throw new ApiError(
         category,
-        envelope && typeof envelope.message === 'string' ? envelope.message : `Request failed (${response.status})`,
+        pick(envelope?.message) ? envelope.message : pick(body.message) ? body.message : `Request failed (${response.status})`,
         response.status,
-        envelope && typeof envelope.correlationId === 'string' ? envelope.correlationId : undefined,
+        correlationId,
       );
     }
     return data as T;
+  }
+
+  // Runtime shape check for paged lists: never let pages render undefined.
+  async function requestPaged<T>(path: string): Promise<PagedResponse<T>> {
+    const data: unknown = await request<unknown>(path);
+    if (!data || typeof data !== 'object' || !Array.isArray((data as { items?: unknown }).items)) {
+      throw new ApiError('unavailable', 'Unexpected list response shape', 503);
+    }
+    const nextCursor = (data as { nextCursor?: unknown }).nextCursor;
+    if (nextCursor !== undefined && typeof nextCursor !== 'string') {
+      throw new ApiError('unavailable', 'Unexpected list response shape', 503);
+    }
+    return data as PagedResponse<T>;
   }
 
   return {
@@ -164,7 +181,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
       const qs = params.toString();
-      return request<ListUsersResponse>(`/api/host/users${qs ? `?${qs}` : ''}`);
+      return requestPaged<HostUser>(`/api/host/users${qs ? `?${qs}` : ''}`);
     },
     getUser: (id: string) => request<HostUserDetail>(`/api/host/users/${encodeURIComponent(id)}`),
     inviteUser: (input: InviteInput) => request<InvitedUser>('/api/host/users/invite', { method: 'POST', body: JSON.stringify(input) }),
@@ -177,14 +194,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
       const qs = params.toString();
-      return request<HistoryResponse>(`/api/host/users/${encodeURIComponent(id)}/permissions/history${qs ? `?${qs}` : ''}`);
+      return requestPaged<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/permissions/history${qs ? `?${qs}` : ''}`);
     },
     getPermissionsAt: (id: string, timestamp: string) =>
       request<Reconstruction>(`/api/host/users/${encodeURIComponent(id)}/permissions/at?timestamp=${encodeURIComponent(timestamp)}`),
     grantRole: (id: string, input: GrantRoleInput) =>
       request<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/roles`, { method: 'POST', body: JSON.stringify(input) }),
     revokeRole: (id: string, grantId: string, reason: string) =>
-      request<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/roles/${encodeURIComponent(grantId)}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }),
+      request<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/roles/${encodeURIComponent(grantId)}`, { method: 'DELETE', body: JSON.stringify({ reason }) }),
     previewDashboard: (userId: string) => request<PreviewDashboard>(`/api/host/preview/${encodeURIComponent(userId)}/dashboard`),
     previewTasks: (userId: string) => request<PreviewTasks>(`/api/host/preview/${encodeURIComponent(userId)}/tasks`),
     previewConversations: (userId: string) => request<PreviewConversations>(`/api/host/preview/${encodeURIComponent(userId)}/conversations`),
@@ -198,7 +215,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
       const qs = params.toString();
-      return request<ErrorsResponse>(`/api/host/errors${qs ? `?${qs}` : ''}`);
+      return requestPaged<ErrorEvent>(`/api/host/errors${qs ? `?${qs}` : ''}`);
     },
     getError: (id: string) => request<ErrorEventDetail>(`/api/host/errors/${encodeURIComponent(id)}`),
     listAudit: (query: AuditQuery = {}) => {
@@ -211,7 +228,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.to) params.set('to', query.to);
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
-      return request<AuditResponse>(`/api/host/audit?${params.toString()}`);
+      return requestPaged<AuditEvent>(`/api/host/audit?${params.toString()}`);
     },
     listFeatures: () => request<FeatureFlag[]>('/api/host/features'),
     setFeature: (key: string, enabled: boolean, reason: string) =>

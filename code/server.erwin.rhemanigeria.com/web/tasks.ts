@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { notFound, unauthenticated, validationError } from '../common/errors.js';
-import { privateHeaders, requireCsrf, registerFormParser } from './http.js';
+import { privateHeaders, requireCsrf, registerFormParser, sendError } from './http.js';
 import type { ApprovalStore } from '../repository-service/approval.js';
 import { decideOnTask } from '../repository-service/approval.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
@@ -31,4 +31,4 @@ export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
     const c = await deps.store.addComment({ id: randomUUID(), taskId: t.id, authorId: a.id, body: b.body, createdAt: new Date().toISOString() }); return reply.code(201).send({ comment: c });
   });
 }
-export function createTaskApp(deps: TaskDeps): FastifyInstance { const app = Fastify({ logger: false }); registerTaskRoutes(app, deps); app.setErrorHandler((err, _r, reply) => { const e = err as { category?: string; statusCode?: number; message?: string }; return reply.code(e.statusCode ?? 500).send({ category: e.category ?? 'internal', message: e.message ?? 'Internal error' }); }); return app; }
+export function createTaskApp(deps: TaskDeps): FastifyInstance { const app = Fastify({ logger: false }); registerTaskRoutes(app, deps); app.setErrorHandler((err, req, reply) => sendError(err, req, reply)); return app; }

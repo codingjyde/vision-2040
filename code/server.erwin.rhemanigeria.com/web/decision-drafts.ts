@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { unauthenticated, unavailable, validationError } from '../common/errors.js';
-import { privateHeaders, requireCsrf, registerFormParser } from './http.js';
+import { privateHeaders, requireCsrf, registerFormParser, sendError } from './http.js';
 import { createDecisionDraft, type GitWrite } from '../repository-service/decision-draft.js';
 import type { ApprovalStore } from '../repository-service/approval.js';
 import { reviseDraft } from '../repository-service/approval.js';
@@ -29,4 +29,4 @@ export function registerDecisionDraftRoutes(app: FastifyInstance, deps: Decision
     return reply.code(200).send({ draft: result.draft, taskId: result.nextTask?.id ?? null });
   });
 }
-export function createDecisionDraftApp(deps: DecisionDraftDeps): FastifyInstance { const app = Fastify({ logger: false }); registerDecisionDraftRoutes(app, deps); app.setErrorHandler((err, _r, reply) => { const e = err as { category?: string; statusCode?: number; message?: string }; return reply.code(e.statusCode ?? 500).send({ category: e.category ?? 'internal', message: e.message ?? 'Internal error' }); }); return app; }
+export function createDecisionDraftApp(deps: DecisionDraftDeps): FastifyInstance { const app = Fastify({ logger: false }); registerDecisionDraftRoutes(app, deps); app.setErrorHandler((err, req, reply) => sendError(err, req, reply)); return app; }

@@ -5,7 +5,7 @@ import { ApiError, type ApiClient } from './api/client';
 
 function stubApi(listError?: unknown): ApiClient {
   return {
-    listUsers: vi.fn(async () => { if (listError) throw listError; return { users: [] }; }),
+    listUsers: vi.fn(async () => { if (listError) throw listError; return { items: [] }; }),
     getMe: vi.fn(async () => ({ id: 'a', email: 'a@example.org', displayName: null, roles: [], workstreams: [], active: true })),
     getUser: vi.fn(), inviteUser: vi.fn(), suspendUser: vi.fn(), reinstateUser: vi.fn(), logout: vi.fn(),
   } as unknown as ApiClient;

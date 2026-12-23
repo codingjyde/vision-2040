@@ -19,7 +19,7 @@ const history = [{
 
 function stub(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
-    getUser: vi.fn(async () => user), getRoleHistory: vi.fn(async () => ({ entries: history })),
+    getUser: vi.fn(async () => user), getRoleHistory: vi.fn(async () => ({ items: history })),
     grantRole: vi.fn(async () => history[0]), revokeRole: vi.fn(async () => ({ ...history[0], action: 'revoked' as const })),
     getPermissionsAt: vi.fn(async () => ({ roles: [{ id: 'g1', role: 'editor', workstream: 'Training', documentType: null, active: true }], workstreamGrants: ['Training'], documentReadGrants: [] })),
     ...overrides,

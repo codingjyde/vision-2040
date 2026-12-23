@@ -5,6 +5,7 @@
 // becomes 401, matching unauthenticated() in common/errors.ts.
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { notFound, unauthenticated } from '../common/errors.js';
+import { sendError } from './http.js';
 import type { EventBus, ErwinEvent } from '../common/events.js';
 import type { ConversationStore } from '../repository-service/conversations.js';
 import type { ApprovalStore } from '../repository-service/approval.js';
@@ -102,9 +103,6 @@ export function registerEventRoutes(app: FastifyInstance, deps: EventsDeps): voi
 export function createEventsApp(deps: EventsDeps): FastifyInstance {
   const app = Fastify({ logger: false });
   registerEventRoutes(app, deps);
-  app.setErrorHandler((err, _r, reply) => {
-    const e = err as { category?: string; statusCode?: number; message?: string };
-    return reply.code(e.statusCode ?? 500).send({ category: e.category ?? 'internal', message: e.message ?? 'Internal error' });
-  });
+  app.setErrorHandler((err, req, reply) => sendError(err, req, reply));
   return app;
 }

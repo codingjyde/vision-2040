@@ -56,7 +56,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
     setLoading(true); setError(null);
     try {
       const res = await api.listUsers({ ...filters, cursor: cur });
-      setUsers(res.users); setNextCursor(res.nextCursor); setCursor(cur); setCursorUsed(cur !== undefined);
+      setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur); setCursorUsed(cur !== undefined);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load users.');
     } finally { setLoading(false); }

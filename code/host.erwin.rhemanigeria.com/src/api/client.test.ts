@@ -15,7 +15,7 @@ beforeEach(() => { document.cookie = 'erwin-csrf=; expires=Thu, 01 Jan 1970 00:0
 describe('API client', () => {
   it('sends X-CSRF-Token from the erwin-csrf cookie on mutations only', async () => {
     document.cookie = 'erwin-csrf=test-token';
-    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { users: [] }));
+    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { items: [] }));
     const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, baseUrl: '' });
     await api.listUsers();
     const getHeaders = new Headers((fetchFn.mock.calls[0]![1] as RequestInit).headers);
@@ -31,6 +31,13 @@ describe('API client', () => {
     await expect(api.suspendUser('u1', '')).rejects.toMatchObject({ category: 'validation', status: 422, message: 'reason is required', correlationId: 'corr-1' });
   });
 
+  it('accepts flat {category,message,correlationId} error body', async () => {
+    const api = createApiClient({ fetchFn: (async () => jsonResponse(422, { category: 'validation', message: 'reason is required', correlationId: 'flat-1' })) as typeof fetch });
+    await expect(api.suspendUser('u1', '')).rejects.toMatchObject({ category: 'validation', status: 422, message: 'reason is required', correlationId: 'flat-1' });
+    const noCorr = createApiClient({ fetchFn: (async () => jsonResponse(404, { category: 'not_found', message: 'gone' })) as typeof fetch });
+    await expect(noCorr.getUser('x')).rejects.toMatchObject({ category: 'not_found', status: 404, message: 'gone' });
+  });
+
   it('distinguishes 401 unauthenticated from 403 forbidden', async () => {
     const unauth = createApiClient({ fetchFn: (async () => envelope(401, 'unauthenticated', 'Authentication required')) as typeof fetch });
     await expect(unauth.getMe()).rejects.toMatchObject({ category: 'unauthenticated', status: 401 });
@@ -44,26 +51,34 @@ describe('API client', () => {
   });
 
   it('builds listUsers query params', async () => {
-    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { users: [] }));
+    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { items: [] }));
     await createApiClient({ fetchFn: fetchFn as unknown as typeof fetch }).listUsers({ status: 'suspended', search: 'ada', role: 'editor', cursor: '2' });
     expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users?status=suspended&search=ada&role=editor&cursor=2');
   });
 
-  it('revokeRole sends reason as query param with DELETE; grantRole posts body; both with CSRF', async () => {
+  it('revokeRole sends reason in the JSON body with DELETE; grantRole posts body; both with CSRF', async () => {
     document.cookie = 'erwin-csrf=tok';
     const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { id: 'h1' }));
     const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, baseUrl: '' });
     await api.revokeRole('u 1', 'g/1', 'no longer needed');
-    expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users/u%201/roles/g%2F1?reason=no%20longer%20needed');
+    expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users/u%201/roles/g%2F1');
     expect((fetchFn.mock.calls[0]![1] as RequestInit).method).toBe('DELETE');
+    expect(JSON.parse(String((fetchFn.mock.calls[0]![1] as RequestInit).body))).toEqual({ reason: 'no longer needed' });
     expect(new Headers((fetchFn.mock.calls[0]![1] as RequestInit).headers).get('X-CSRF-Token')).toBe('tok');
     await api.grantRole('u1', { role: 'editor', workstream: null, documentType: null, reason: 'trial' });
     expect(fetchFn.mock.calls[1]![0]).toBe('/api/host/users/u1/roles');
     expect(JSON.parse(String((fetchFn.mock.calls[1]![1] as RequestInit).body))).toEqual({ role: 'editor', workstream: null, documentType: null, reason: 'trial' });
   });
 
+  it('rejects a paged list response without an items array', async () => {
+    const api = createApiClient({ fetchFn: (async () => jsonResponse(200, { users: [] })) as typeof fetch });
+    await expect(api.listUsers()).rejects.toMatchObject({ category: 'unavailable', status: 503 });
+    const ok = createApiClient({ fetchFn: (async () => jsonResponse(200, { items: [], nextCursor: '2' })) as typeof fetch });
+    await expect(ok.listUsers()).resolves.toEqual({ items: [], nextCursor: '2' });
+  });
+
   it('builds history, point-in-time, errors, audit (fixed actorKind) and feature URLs', async () => {
-    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, {}));
+    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { items: [] }));
     const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, baseUrl: '' });
     await api.getRoleHistory('u1', { from: '2026-01-01T00:00:00Z', limit: 10, cursor: '3' });
     expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users/u1/permissions/history?from=2026-01-01T00%3A00%3A00Z&limit=10&cursor=3');

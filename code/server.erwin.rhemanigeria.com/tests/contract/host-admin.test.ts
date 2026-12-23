@@ -66,7 +66,7 @@ test('CSRF missing on mutation -> 403; suspend revokes sessions; self-suspend bl
 test('last-admin host_admin revoke blocked; grant then revoke other user', async () => {
   const store = seed();
   const app = createHostAdminApp(deps(store));
-  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/admin-1/roles/g-admin?reason=x', headers: csrfHeaders })).statusCode, 409);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/admin-1/roles/g-admin', headers: csrfHeaders, payload: { reason: 'x' } })).statusCode, 409);
   const g = await app.inject({ method: 'POST', url: '/api/host/users/user-1/roles', headers: csrfHeaders, payload: { role: 'workstream_lead', workstream: 'Training', reason: 'init' } });
   assert.equal(g.statusCode, 201);
   const grantId = g.json().grantId;
@@ -166,7 +166,7 @@ test('error-event reads scrub raw seeded messages', async () => {
 test('two-admin revoke own succeeds; suspended admin guard 403', async () => {
   const store = new InMemoryHostAdminStore({ users: [user('admin-1', [{ id: 'g1', role: 'host_admin', workstream: null, documentType: null, active: true }]), user('admin-2', [{ id: 'g2', role: 'host_admin', workstream: null, documentType: null, active: true }]), user('user-1')] });
   const app = createHostAdminApp(deps(store));
-  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/admin-1/roles/g1?reason=x', headers: csrfHeaders })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/admin-1/roles/g1', headers: csrfHeaders, payload: { reason: 'x' } })).statusCode, 200);
   await store.suspendUser('admin-2', 'x', 'admin-1');
   const d2 = deps(store); d2.requireAccount = async () => ({ id: 'admin-2', session: { csrfToken: 'csrf-1' } });
   const app2 = createHostAdminApp(d2);
@@ -183,7 +183,7 @@ test('CSRF required for reinstate, grant, revoke, PATCH', async () => {
   const app = createHostAdminApp(deps());
   assert.equal((await app.inject({ method: 'POST', url: '/api/host/users/user-1/reinstate', headers: admin, payload: { reason: 'x' } })).statusCode, 403);
   assert.equal((await app.inject({ method: 'POST', url: '/api/host/users/user-1/roles', headers: admin, payload: { role: 'editor', reason: 'x' } })).statusCode, 403);
-  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/user-1/roles/x?reason=x', headers: admin })).statusCode, 403);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/user-1/roles/x', headers: admin, payload: { reason: 'x' } })).statusCode, 403);
   assert.equal((await app.inject({ method: 'PATCH', url: '/api/host/features/byom', headers: admin, payload: { enabled: true, reason: 'x' } })).statusCode, 403);
   await app.close();
 });
@@ -287,5 +287,71 @@ test('preview all three kinds read-only: header, audit, sessions unchanged, no s
   assert.equal((await store.getUser('user-1'))?.sessionCount, 1);
   const actions = (await audit.list()).map((e) => e.action);
   for (const kind of ['dashboard', 'tasks', 'conversations']) assert.ok(actions.includes(`preview.${kind}`), kind);
+  await app.close();
+});
+
+test('Phase 1: all four list endpoints return {items,nextCursor} shape', async () => {
+  const app = createHostAdminApp(deps());
+  for (const url of ['/api/host/users', '/api/host/users/user-1/permissions/history', '/api/host/errors', '/api/host/audit']) {
+    const r = await app.inject({ method: 'GET', url, headers: admin });
+    assert.equal(r.statusCode, 200, url);
+    const body = r.json() as Record<string, unknown>;
+    assert.ok(Array.isArray(body.items), url);
+    assert.ok(!('users' in body) && !('entries' in body) && !('events' in body), url);
+  }
+  await app.close();
+});
+test('Phase 1: bad dates and malformed cursors return 400 envelope, never 500', async () => {
+  const app = createHostAdminApp(deps());
+  for (const url of ['/api/host/errors?from=not-a-date', '/api/host/errors?to=32/13/2026', '/api/host/audit?from=nope', '/api/host/users/user-1/permissions/history?to=also-bad', '/api/host/users?cursor=-1', '/api/host/users?cursor=bad%20cursor', '/api/host/errors?cursor=%21%21']) {
+    const r = await app.inject({ method: 'GET', url, headers: admin });
+    assert.equal(r.statusCode, 400, url);
+    assert.equal((r.json() as { error: { category: string } }).error.category, 'validation');
+    assert.ok((r.json() as { error: { correlationId: string } }).error.correlationId);
+  }
+  assert.equal((await app.inject({ method: 'GET', url: '/api/host/users?cursor=0', headers: admin })).statusCode, 200);
+  await app.close();
+});
+test('keyset cursor ISO|id resumes via stub listFiltered; malformed keyset rejected', async () => {
+  const cursor = '2026-01-02T00:00:00.000Z|evt-1';
+  const audit = new InMemoryAuditStore();
+  (audit as unknown as { listFiltered: unknown }).listFiltered = async (f: { cursor?: string }) => {
+    assert.equal(f.cursor, cursor);
+    return { events: [{ id: 'evt-2' }], nextCursor: '2026-01-03T00:00:00.000Z|evt-2' };
+  };
+  const app = createHostAdminApp(deps(seed(), audit));
+  const r = await app.inject({ method: 'GET', url: `/api/host/audit?cursor=${encodeURIComponent(cursor)}`, headers: admin });
+  assert.equal(r.statusCode, 200);
+  assert.equal((r.json() as { nextCursor: string }).nextCursor, '2026-01-03T00:00:00.000Z|evt-2');
+  for (const bad of ['2026-01-02T00:00:00.000Z|', 'not-a-date|evt-1', '2026-01-02T00:00:00.000Z|bad id', '2026-01-02T00:00:00.000Z']) {
+    assert.equal((await app.inject({ method: 'GET', url: `/api/host/audit?cursor=${encodeURIComponent(bad)}`, headers: admin })).statusCode, 400, bad);
+  }
+  await app.close();
+});
+test('strict ISO dates: Jan 1 2026 and 2026/01/01 rejected, date-only and offset accepted', async () => {
+  const app = createHostAdminApp(deps());
+  for (const bad of ['Jan 1 2026', '2026/01/01', '2026-13-01']) {
+    assert.equal((await app.inject({ method: 'GET', url: `/api/host/errors?from=${encodeURIComponent(bad)}`, headers: admin })).statusCode, 400, bad);
+  }
+  assert.equal((await app.inject({ method: 'GET', url: '/api/host/errors?from=2026-01-01&to=2026-01-02T03:04%2B02%3A00', headers: admin })).statusCode, 200);
+  await app.close();
+});
+test('Phase 1: unknown host route returns 404 envelope', async () => {
+  const app = createHostAdminApp(deps());
+  const r = await app.inject({ method: 'GET', url: '/api/host/nope', headers: admin });
+  assert.equal(r.statusCode, 404);
+  assert.deepEqual(Object.keys(r.json()), ['error']);
+  assert.equal((r.json() as { error: { category: string } }).error.category, 'not_found');
+  await app.close();
+});
+test('Phase 1: revoke requires body reason; query reason is ignored', async () => {
+  const app = createHostAdminApp(deps());
+  const g = await app.inject({ method: 'POST', url: '/api/host/users/user-1/roles', headers: csrfHeaders, payload: { role: 'editor', reason: 'init' } });
+  assert.equal(g.statusCode, 201);
+  const grantId = g.json().grantId;
+  const noBody = await app.inject({ method: 'DELETE', url: `/api/host/users/user-1/roles/${grantId}?reason=query-only`, headers: csrfHeaders });
+  assert.equal(noBody.statusCode, 422);
+  const ok = await app.inject({ method: 'DELETE', url: `/api/host/users/user-1/roles/${grantId}`, headers: csrfHeaders, payload: { reason: 'rotation' } });
+  assert.equal(ok.statusCode, 200);
   await app.close();
 });

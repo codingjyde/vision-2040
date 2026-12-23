@@ -35,7 +35,7 @@ export function UserDetailPage({ api, id }: { api: ApiClient; id: string }) {
     setHistoryError(null);
     try {
       const res = await api.getRoleHistory(id, { ...filters, cursor: cur });
-      setHistory(res.entries); setHistoryCursor(res.nextCursor);
+      setHistory(res.items); setHistoryCursor(res.nextCursor);
     } catch (e) { setHistoryError(msg(e, 'Could not load permission history.')); }
   }, [api, id]);
 

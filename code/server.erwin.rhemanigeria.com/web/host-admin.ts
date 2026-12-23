@@ -14,7 +14,7 @@
 // events to clients (no suitable EventType / no client push on feature
 // toggle); main.ts may pass deps.onFeatureToggled, currently undefined.
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
-import { AppError, unauthenticated, forbidden, notFound, validationError, AppError as AE } from '../common/errors.js';
+import { AppError, unauthenticated, forbidden, notFound, validationError, badRequest, AppError as AE } from '../common/errors.js';
 import { recordAudit, type AuditStore, type PgAuditStoreFilters } from '../common/audit.js';
 import type { EventBus } from '../common/events.js';
 import type { HostAdminStore } from '../repository-service/host-admin.js';
@@ -53,8 +53,24 @@ function parseLimit(q: Record<string, unknown>): number {
   const n = typeof q.limit === 'string' ? Number(q.limit) : undefined;
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n!), 1), 200) : 50;
 }
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+function isIsoDate(v: string): boolean { return ISO_DATE_RE.test(v) && !Number.isNaN(Date.parse(v)); }
 function cursorOf(q: Record<string, unknown>): string | undefined {
-  return typeof q.cursor === 'string' && q.cursor ? q.cursor : undefined;
+  if (typeof q.cursor !== 'string' || !q.cursor) return undefined;
+  if (/^\d+$/.test(q.cursor)) return q.cursor;
+  // Keyset cursor from PgAuditStore.listFiltered: `${ISO timestamp}|${id}`.
+  const sep = q.cursor.indexOf('|');
+  if (sep > 0) {
+    const ts = q.cursor.slice(0, sep); const id = q.cursor.slice(sep + 1);
+    if (id && !/[\s\x00-\x1F\x7F]/.test(id) && isIsoDate(ts)) return q.cursor;
+  }
+  throw badRequest('cursor is invalid');
+}
+function dateParam(q: Record<string, unknown>, k: string): string | undefined {
+  const v = str(q, k);
+  if (v === undefined) return undefined;
+  if (!isIsoDate(v)) throw badRequest(`${k} must be a valid ISO-8601 date`);
+  return v;
 }
 function str(q: Record<string, unknown>, k: string): string | undefined {
   return typeof q[k] === 'string' && q[k] ? q[k] as string : undefined;
@@ -168,7 +184,7 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
   });
   app.get('/api/host/users/:id/permissions/history', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id; const q = req.query as Record<string, unknown>;
-    const r = await store.listRoleHistory(id, onlyDefined({ from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listRoleHistory>[1]);
+    const r = await store.listRoleHistory(id, onlyDefined({ from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listRoleHistory>[1]);
     await doAudit(req, account, 'permissions.history', 'user', id);
     return send(reply, paged(r.entries, r.nextCursor));
   });
@@ -191,7 +207,7 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
   app.delete('/api/host/users/:id/roles/:grantId', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const { id, grantId } = req.params as { id: string; grantId: string };
     await csrf(req, account, 'role.revoke.denied', id);
-    const reason = requireReason(req, req.query as Record<string, unknown>);
+    const reason = requireReason(req); // body only; query reason is ignored
     let entry;
     try { entry = await store.revokeRole(id, grantId, reason, account.id); }
     catch (e) { if (e instanceof AppError && e.category === 'conflict' && id === account.id) { try { await doAudit(req, account, 'role.revoke.denied', 'user', id, { grantId }); } catch {} } throw e; }
@@ -213,7 +229,7 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
 
   app.get('/api/host/errors', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
-    const r = await store.listErrorEvents(onlyDefined({ accountId: str(q, 'accountId'), category: str(q, 'category'), source: str(q, 'source'), from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listErrorEvents>[0]);
+    const r = await store.listErrorEvents(onlyDefined({ accountId: str(q, 'accountId'), category: str(q, 'category'), source: str(q, 'source'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listErrorEvents>[0]);
     await doAudit(req, account, 'errors.list', 'error_events', '', { category: str(q, 'category'), source: str(q, 'source') });
     return send(reply, paged(r.events, r.nextCursor));
   });
@@ -228,7 +244,7 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
   app.get('/api/host/audit', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
     if (str(q, 'actorKind') !== undefined && str(q, 'actorKind') !== 'host_admin') throw forbidden('Broader audit inspection is not authorised');
-    const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as PgAuditStoreFilters;
+    const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as PgAuditStoreFilters;
     const listFiltered = (audit as { listFiltered?: (f: PgAuditStoreFilters) => Promise<{ events: unknown[]; nextCursor?: string }> }).listFiltered;
     let events: unknown[]; let nextCursor: string | undefined;
     if (typeof listFiltered === 'function') { const r = await listFiltered.call(audit, filters); events = r.events; nextCursor = r.nextCursor; }

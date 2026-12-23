@@ -9,7 +9,7 @@ const event = { id: 'e1', accountId: 'a1', correlationId: 'corr-1', source: 'ser
 
 function stub(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
-    listErrors: vi.fn(async () => ({ events: [event], nextCursor: '1' })),
+    listErrors: vi.fn(async () => ({ items: [event], nextCursor: '1' })),
     getError: vi.fn(async () => ({ ...event, accountEmail: 'ada@example.org' })),
     ...overrides,
   } as unknown as ApiClient;

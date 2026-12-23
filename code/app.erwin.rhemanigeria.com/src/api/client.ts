@@ -20,11 +20,13 @@ const CATEGORIES: readonly ErrorCategory[] = [
 export class ApiError extends Error {
   readonly category: ErrorCategory;
   readonly status: number;
-  constructor(category: ErrorCategory, message: string, status: number) {
+  readonly correlationId?: string;
+  constructor(category: ErrorCategory, message: string, status: number, correlationId?: string) {
     super(message);
     this.name = 'ApiError';
     this.category = category;
     this.status = status;
+    this.correlationId = correlationId;
   }
 }
 
@@ -103,7 +105,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     if (typeof window !== 'undefined') window.location.assign('/');
   });
 
-  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function request<T>(path: string, init: RequestInit = {}, opts: { suppressUnauthenticatedRedirect?: boolean } = {}): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
     const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
     const headers = new Headers(init.headers);
@@ -119,7 +121,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     }
     const response = await fetchFn(`${baseUrl}${path}`, { ...init, method, headers, credentials: 'include' });
     if (response.status === 401) {
-      onUnauthenticated();
+      if (!opts.suppressUnauthenticatedRedirect) onUnauthenticated();
       throw new ApiError('unauthenticated', 'Authentication required', 401);
     }
     if (response.status === 204) return undefined as T;
@@ -133,11 +135,17 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (!parsed) {
         throw new ApiError(STATUS_TO_CATEGORY[response.status] ?? 'internal', 'Unexpected server response', response.status);
       }
-      const body = (data ?? {}) as { category?: unknown; message?: unknown };
-      const category = typeof body.category === 'string' && (CATEGORIES as string[]).includes(body.category)
-        ? (body.category as ErrorCategory)
+      // Prefer the standard envelope { error: { category, message, correlationId } };
+      // fall back to the legacy flat { category, message } shape.
+      const body = (data ?? {}) as { error?: { category?: unknown; message?: unknown; correlationId?: unknown }; category?: unknown; message?: unknown };
+      const envelope = body.error;
+      const pick = (v: unknown): v is string => typeof v === 'string';
+      const rawCategory = pick(envelope?.category) ? envelope.category : body.category;
+      const category = pick(rawCategory) && (CATEGORIES as string[]).includes(rawCategory)
+        ? (rawCategory as ErrorCategory)
         : (STATUS_TO_CATEGORY[response.status] ?? 'internal');
-      throw new ApiError(category, typeof body.message === 'string' ? body.message : `Request failed (${response.status})`, response.status);
+      const message = pick(envelope?.message) ? envelope.message : pick(body.message) ? body.message : `Request failed (${response.status})`;
+      throw new ApiError(category, message, response.status, pick(envelope?.correlationId) ? envelope.correlationId : undefined);
     }
     return data as T;
   }
@@ -159,7 +167,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     getOperation: (id: string) => request<Operation>(`/api/operations/${encodeURIComponent(id)}`),
     exportConversation: (id: string) => request<{ conversation: Conversation; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}/export`),
     deleteConversation: (id: string) => request<void>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    logout: () => request<void>('/auth/logout', { method: 'POST' }),
+    logout: () => request<void>('/auth/logout', { method: 'POST' }, { suppressUnauthenticatedRedirect: true }),
   };
 }
 

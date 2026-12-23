@@ -15,6 +15,7 @@ export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boole
 // "Signed in" only while loading.
 export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
   const [label, setLabel] = useState('Signed in');
+  const [signOutError, setSignOutError] = useState('');
   const client = useMemo(() => api ?? createApiClient(), [api]);
   useEffect(() => {
     let cancelled = false;
@@ -25,7 +26,7 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
     return () => { cancelled = true; };
   }, [client]);
   async function signOut() {
-    try { await client.logout(); } catch { /* redirect regardless */ }
+    try { await client.logout(); } catch (e) { setSignOutError(e instanceof Error ? e.message : 'Sign out failed'); return; }
     window.location.assign('/login');
   }
   return (
@@ -35,7 +36,7 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
         <span className="host-label">Host</span>
       </span>
       <span className="account">{label}</span>
-      <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>
+      <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>{signOutError ? <span role="alert">{signOutError}</span> : null}
     </header>
   );
 }

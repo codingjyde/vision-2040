@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { unauthenticated } from '../common/errors.js';
+import { unauthenticated, unavailable } from '../common/errors.js';
 import { privateHeaders } from './http.js';
 import type { IdentityStore } from '../repository-service/identity.js';
 import type { ServerBinding } from '../repository-service/authorisation.js';
@@ -26,9 +26,10 @@ export function registerMeRoutes(app: FastifyInstance, deps: MeDeps): void {
         roles = [...new Set(binding.roles.map((g) => g.role))];
         workstreams = [...new Set([...binding.workstreams, ...binding.roles.map((g) => g.workstream).filter((w): w is string => !!w)])];
       } catch {
-        roles = []; workstreams = [];
+        // Binding-lookup failure is not an empty binding: fail loudly with 503.
+        throw unavailable('Binding lookup unavailable');
       }
     }
-    return reply.send({ id: account.id, email: account.googleEmail, displayName: null, roles, workstreams, active: true });
+    return reply.send({ id: account.id, email: account.googleEmail, displayName: account.displayName ?? null, roles, workstreams, active: true });
   });
 }

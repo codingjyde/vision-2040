@@ -23,7 +23,7 @@ export function ErrorsPage({ api }: { api: ApiClient }) {
     setLoading(true); setError(null);
     try {
       const res = await api.listErrors({ ...filters, cursor: cur });
-      setEvents(res.events); setNextCursor(res.nextCursor);
+      setEvents(res.items); setNextCursor(res.nextCursor);
     } catch (e) { setError(msg(e, 'Could not load errors.')); } finally { setLoading(false); }
   }, [api]);
 

@@ -13,7 +13,7 @@ const suspended: HostUser = { ...user, id: 'u2', googleEmail: 'bob@example.org',
 
 function stubApi(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
-    listUsers: vi.fn(async () => ({ users: [user, suspended] })),
+    listUsers: vi.fn(async () => ({ items: [user, suspended] })),
     getMe: vi.fn(), getUser: vi.fn(), inviteUser: vi.fn(), suspendUser: vi.fn(), reinstateUser: vi.fn(), logout: vi.fn(),
     ...overrides,
   } as unknown as ApiClient;
@@ -32,7 +32,7 @@ describe('UsersPage', () => {
   });
 
   it('applies search and status filters and shows the Next button', async () => {
-    const api = stubApi({ listUsers: vi.fn(async () => ({ users: [user], nextCursor: '2' })) });
+    const api = stubApi({ listUsers: vi.fn(async () => ({ items: [user], nextCursor: '2' })) });
     render(<UsersPage api={api} />);
     await screen.findByText('ada@example.org');
     await userEvent.type(screen.getByLabelText(/Search by email/), 'ada');
@@ -43,7 +43,7 @@ describe('UsersPage', () => {
   });
 
   it('typing does not fetch; Next uses nextCursor; Search returns to page 1', async () => {
-    const api = stubApi({ listUsers: vi.fn(async () => ({ users: [user], nextCursor: '2' })) });
+    const api = stubApi({ listUsers: vi.fn(async () => ({ items: [user], nextCursor: '2' })) });
     render(<UsersPage api={api} />);
     await screen.findByText('ada@example.org');
     expect(api.listUsers).toHaveBeenCalledTimes(1);
@@ -57,7 +57,7 @@ describe('UsersPage', () => {
   });
 
   it('shows an empty state', async () => {
-    render(<UsersPage api={stubApi({ listUsers: vi.fn(async () => ({ users: [] })) })} />);
+    render(<UsersPage api={stubApi({ listUsers: vi.fn(async () => ({ items: [] })) })} />);
     expect(await screen.findByText('No users match these filters.')).toBeInTheDocument();
   });
 

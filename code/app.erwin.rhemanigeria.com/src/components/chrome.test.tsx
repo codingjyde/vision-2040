@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppShell } from './chrome';
 import { ApiError } from '../api/client';
 
@@ -28,6 +28,16 @@ describe('AppShell header /api/me', () => {
     const api = { getMe: vi.fn(async () => { onUnauthenticated(); throw new ApiError('unauthenticated', 'Authentication required', 401); }), logout: vi.fn() };
     render(<AppShell current="conversations" api={api as never}><p>body</p></AppShell>);
     await waitFor(() => expect(onUnauthenticated).toHaveBeenCalledOnce());
+    expect(screen.getByText('body')).toBeInTheDocument();
+  });
+  it('Phase 1: failed logout stays on screen and shows an error', async () => {
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', { value: { assign }, configurable: true });
+    const api = { getMe: vi.fn(async () => me), logout: vi.fn(async () => { throw new ApiError('unavailable', 'Logout failed', 503); }) };
+    render(<AppShell current="conversations" api={api as never}><p>body</p></AppShell>);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logout failed');
+    expect(assign).not.toHaveBeenCalled();
     expect(screen.getByText('body')).toBeInTheDocument();
   });
 });

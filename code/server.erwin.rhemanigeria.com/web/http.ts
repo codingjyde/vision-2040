@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
-import { forbidden } from '../common/errors.js';
+import { AppError, forbidden } from '../common/errors.js';
 // Shared headers for private/auth responses: never cache, correlate by id.
 export function privateHeaders(req: FastifyRequest, reply: FastifyReply): void {
   reply.header('Cache-Control', 'no-store');
@@ -54,6 +54,16 @@ export function parseFormBody(raw: string): Record<string, string> {
 }
 export function registerFormParser(app: { addContentTypeParser: (ct: string, opts: unknown, handler: (req: unknown, body: string, done: (e: Error | null, v?: unknown) => void) => void) => void }): void {
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => { try { done(null, parseFormBody(body as string)); } catch (e) { done(e as Error); } });
+}
+export function errorEnvelope(err: unknown, req: FastifyRequest): { statusCode: number; body: { error: { category: string; message: string; correlationId: string } } } {
+  if (err instanceof AppError) return { statusCode: err.statusCode, body: { error: { category: err.category, message: err.message, correlationId: req.id } } };
+  return { statusCode: 500, body: { error: { category: 'internal', message: 'Internal error', correlationId: req.id } } };
+}
+export function sendError(err: unknown, req: FastifyRequest, reply: FastifyReply): FastifyReply {
+  const e = errorEnvelope(err, req); return reply.code(e.statusCode).send(e.body);
+}
+export function notFoundEnvelope(req: FastifyRequest, reply: FastifyReply): FastifyReply {
+  return reply.code(404).send({ error: { category: 'not_found', message: 'Not found', correlationId: req.id } });
 }
 export function requireCsrf(req: FastifyRequest, account: { session?: { csrfToken: string } }): void {
   if (!account.session) return;

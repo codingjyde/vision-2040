@@ -67,6 +67,14 @@ describe('API client', () => {
     await expect(api.listConversations()).rejects.toMatchObject({ category: 'unavailable', status: 503, message: 'Unexpected server response' });
   });
 
+  it('logout 401 does not call onUnauthenticated', async () => {
+    const onUnauthenticated = vi.fn();
+    const fetchFn = vi.fn(async () => mockResponse(401, { category: 'unauthenticated', message: 'Authentication required' }));
+    const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, onUnauthenticated });
+    await expect(api.logout()).rejects.toMatchObject({ category: 'unauthenticated', status: 401 });
+    expect(onUnauthenticated).not.toHaveBeenCalled();
+  });
+
   it('redirects on 401 via onUnauthenticated', async () => {
     const onUnauthenticated = vi.fn();
     const fetchFn = vi.fn(async () => mockResponse(401, { category: 'unauthenticated', message: 'Authentication required' }));

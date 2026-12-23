@@ -19,7 +19,7 @@ export function AuditLogPage({ api }: { api: ApiClient }) {
     setLoading(true); setError(null);
     try {
       const res = await api.listAudit({ ...filters, cursor: cur });
-      setEvents(res.events); setNextCursor(res.nextCursor);
+      setEvents(res.items); setNextCursor(res.nextCursor);
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load audit log.'); } finally { setLoading(false); }
   }, [api]);
 

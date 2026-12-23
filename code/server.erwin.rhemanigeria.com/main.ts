@@ -7,6 +7,7 @@ import { loadConfig, type Config } from './common/config.js';
 import { parseMode, shouldStartWeb, shouldStartWorker } from './common/mode.js';
 import { createPool } from './common/database.js';
 import { AppError } from './common/errors.js';
+import { sendError, notFoundEnvelope } from './web/http.js';
 import { registerHealthRoutes } from './web/health.js';
 import { registerAuthRoutes } from './web/auth.js';
 import { registerMeRoutes } from './web/me.js';
@@ -198,12 +199,11 @@ async function startWeb(config: Config) {
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
   app.setErrorHandler((err, req, reply) => {
     if (isHostPath(req.url)) return hostErrorHandler(err, req, reply);
-    if (err instanceof AppError) return reply.code(err.statusCode).send({ category: err.category, message: err.message });
-    return reply.code(500).send({ category: 'internal', message: 'Internal error' });
+    return sendError(err, req, reply);
   });
   app.setNotFoundHandler((req, reply) => {
     if (isHostPath(req.url)) return hostNotFoundHandler(req, reply);
-    return reply.code(404).send({ message: `Route ${req.method}:/${req.url} not found`, error: 'Not Found', statusCode: 404 });
+    return notFoundEnvelope(req, reply);
   });
   await app.listen({ port: config.port, host: config.host });
   return app;

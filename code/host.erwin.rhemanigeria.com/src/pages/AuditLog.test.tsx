@@ -9,7 +9,7 @@ const event = { id: 'au1', actorAccountId: 'admin1', actorKind: 'host_admin', ac
 
 describe('AuditLogPage', () => {
   it('filters with fixed host_admin actor kind, paginates and shows correlation id, with no mutation controls', async () => {
-    const api = { listAudit: vi.fn(async () => ({ events: [event], nextCursor: '1' })) } as unknown as ApiClient;
+    const api = { listAudit: vi.fn(async () => ({ items: [event], nextCursor: '1' })) } as unknown as ApiClient;
     render(<AuditLogPage api={api} />);
     expect(await screen.findByText('corr-9')).toBeInTheDocument();
     expect(screen.getAllByText('host_admin').length).toBeGreaterThanOrEqual(1);
