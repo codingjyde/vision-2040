@@ -19,6 +19,7 @@ export interface JobStore {
   complete(jobId: string, attemptToken: string): Promise<void>;
   fail(jobId: string, attemptToken: string): Promise<void>;
   recoverExpired(nowIso: string): Promise<number>;
+  claimNextByKey?(workerId: string, leaseSeconds: number, operationKeyPrefix: string): Promise<Job | null>;
 }
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -79,6 +80,20 @@ export class InMemoryJobStore implements JobStore {
     job.attempts += 1; job.updatedAt = new Date().toISOString();
     return job;
   }
+  async claimNextByKey(workerId: string, leaseSeconds: number, operationKeyPrefix: string): Promise<Job | null> {
+    // Filter by prefix BEFORE claiming: a foreign older job must not starve
+    // (or be claimed and restored by) a matching job.
+    const now = Date.now();
+    const job = [...this.jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).find((j) =>
+      j.operationKey.startsWith(operationKeyPrefix) &&
+      ((j.status === 'pending' && (!j.availableAt || new Date(j.availableAt).getTime() <= now)) ||
+        (j.status === 'claimed' && j.leaseExpiresAt && new Date(j.leaseExpiresAt).getTime() <= now)) && j.attempts < j.maxAttempts);
+    if (!job) return null;
+    job.status = 'claimed'; job.claimedBy = workerId; job.attemptToken = randomUUID();
+    job.leaseExpiresAt = new Date(now + leaseSeconds * 1000).toISOString();
+    job.attempts += 1; job.updatedAt = new Date().toISOString();
+    return job;
+  }
   private find(jobId: string, attemptToken: string): Job {
     const job = this.jobs.find((j) => j.id === jobId);
     if (!job) throw conflict('Job not found');
@@ -121,6 +136,19 @@ export class PgJobStore implements JobStore {
       const { rows } = await client.query<Row>(`SELECT * FROM worker_jobs
         WHERE ((status = 'pending' AND (available_at IS NULL OR available_at <= now())) OR (status = 'claimed' AND lease_expires_at <= now()))
           AND attempts < max_attempts ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`);
+      const row = rows[0];
+      if (!row) { await client.query('COMMIT'); return null; }
+      const token = randomUUID(); const lease = new Date(Date.now() + leaseSeconds * 1000).toISOString();
+      const { rows: updated } = await client.query<Row>('UPDATE worker_jobs SET status = $1, claimed_by = $2, attempt_token = $3, lease_expires_at = $4, attempts = attempts + 1, updated_at = now() WHERE id = $5 RETURNING *', ['claimed', workerId, token, lease, row.id]);
+      await client.query('COMMIT');
+      return updated[0] ? toJob(updated[0]) : null;
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+  }
+  async claimNextByKey(workerId: string, leaseSeconds: number, operationKeyPrefix: string): Promise<Job | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<Row>(`SELECT * FROM worker_jobs WHERE operation_key LIKE $1 AND ((status = 'pending' AND (available_at IS NULL OR available_at <= now())) OR (status = 'claimed' AND lease_expires_at <= now())) AND attempts < max_attempts ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`, [`${operationKeyPrefix.replace(/[\\%_]/g, '\\$&')}%`]);
       const row = rows[0];
       if (!row) { await client.query('COMMIT'); return null; }
       const token = randomUUID(); const lease = new Date(Date.now() + leaseSeconds * 1000).toISOString();

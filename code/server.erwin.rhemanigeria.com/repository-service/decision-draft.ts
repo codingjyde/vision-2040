@@ -47,7 +47,7 @@ export async function verifyRevisionHash(deps: { verifyRevisionHash?: (hash: str
   if (!deps.verifyRevisionHash) return true; // no Git boundary configured in legacy/fixture calls
   return deps.verifyRevisionHash(hash);
 }
-export interface DraftDeps { store: ApprovalStore; policy: AccessPolicy; git: GitWrite; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; conversationExists: (conversationId: string, ownerId: string) => Promise<boolean>; requestBelongs: (requestId: string, conversationId: string) => Promise<boolean>; events?: EventBus | undefined; getRequest?: (requestId: string) => Promise<import('./conversations.js').RequestRecord | null>; getGeneration?: () => import('../retrieval/generations.js').IndexGeneration | null; canRead?: (doc: { id: string; path: string; classification: string | null; workstream: string | null }, binding: ServerBinding) => boolean; verifyRevisionHash?: (hash: string) => Promise<boolean>; }
+export interface DraftDeps { store: ApprovalStore; policy: AccessPolicy; git: GitWrite; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; conversationExists: (conversationId: string, ownerId: string) => Promise<boolean>; requestBelongs: (requestId: string, conversationId: string) => Promise<boolean>; events?: EventBus | undefined; getRequest?: (requestId: string) => Promise<import('./conversations.js').RequestRecord | null>; getGeneration?: () => import('../retrieval/generations.js').IndexGeneration | null | Promise<import('../retrieval/generations.js').IndexGeneration | null>; canRead?: (doc: { id: string; path: string; classification: string | null; workstream: string | null }, binding: ServerBinding) => boolean; verifyRevisionHash?: (hash: string) => Promise<boolean>; }
 export async function createDecisionDraft(deps: DraftDeps, actorId: string, input: DraftInput): Promise<{ draft: DecisionDraft; taskId: string | null }> {
   if (!input.idempotencyKey || !input.title || !input.content) throw validationError('Title, content and idempotency key are required');
   assertApprovedPolicy(deps.policy);
@@ -64,7 +64,7 @@ export async function createDecisionDraft(deps: DraftDeps, actorId: string, inpu
     // No completed response yet => no sources => draft creation is rejected.
     const sourceIds = ((req.sources ?? []) as unknown[]).map((s) => (typeof s === 'string' ? s : (s as { documentId?: unknown })?.documentId)).filter((v): v is string => typeof v === 'string' && !!v);
     if (!sourceIds.length) throw validationError('Draft provenance requires cited source documents from the Request (no completed response yet)');
-    const gen = deps.getGeneration?.();
+    const gen = await deps.getGeneration?.();
     if (!gen || !gen.verified || !deps.canRead) throw unavailable('Current generation unavailable; draft provenance cannot be verified');
     const binding = await deps.loadBinding(actorId);
     void binding;

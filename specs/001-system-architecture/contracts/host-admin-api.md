@@ -61,7 +61,7 @@ All endpoints return `application/json` and use standard error envelopes (`{ err
 | `GET` | `/api/host/users/:id/permissions/history` | Full chronological log of role and grant changes for a user | Supports `?from=`, `?to=`, `?limit=`, `?cursor=`. Reads from `role_grant_history`. |
 | `GET` | `/api/host/users/:id/permissions/at` | Reconstruct effective roles and grants at a specific point in time | Query param `?timestamp=<ISO-8601>` (required). Replays `role_grant_history` up to `timestamp`. Returns `roles`, `workstreamGrants`, `documentReadGrants`. |
 | `POST` | `/api/host/users/:id/roles` | Grant a role to a user | Body: `{ role, workstream?, documentType?, reason }`. Enforces Decision 0004 sole-approver rule, inserts into `role_grants` and `role_grant_history`, and writes `audit_events`. |
-| `DELETE` | `/api/host/users/:id/roles/:grantId` | Revoke a role grant | Body or query: `reason`. Marks grant inactive, appends `revoked` row to `role_grant_history`, and writes `audit_events`. |
+| `DELETE` | `/api/host/users/:id/roles/:grantId` | Revoke a role grant | Body: `{ reason }` (JSON body only; query reason is ignored). Marks grant inactive, appends `revoked` row to `role_grant_history`, and writes `audit_events`. |
 
 ### 3. Read-Only User Preview ("View as user")
 

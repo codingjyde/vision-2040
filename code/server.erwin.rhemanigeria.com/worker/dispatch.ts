@@ -23,6 +23,14 @@ export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<Dispatc
       return { dispatched: true, kind: job.kind };
     case 'reconcile-index': {
       if (!deps.reconcileState) throw new Error('reconcile-index job requires a configured reconcile state (PgGenerationStore + verified head resolver); failing closed');
+      const commit = typeof job.payload.commit === 'string' ? job.payload.commit : undefined;
+      const sequence = typeof job.payload.sequence === 'number' ? job.payload.sequence : undefined;
+      if (commit && sequence !== undefined) {
+        const paths = Array.isArray(job.payload.paths) ? job.payload.paths.filter((x): x is string => typeof x === 'string') : undefined;
+        const result = await deps.reconcileState.applyGit(commit, sequence, paths);
+        if (!result.applied) throw new Error(`reconcile-index not applied: ${result.reason ?? 'unverified head'}`);
+        return { dispatched: true, kind: job.kind };
+      }
       const event = job.payload.event as CommitEvent | undefined;
       if (!event) throw new Error('reconcile job payload missing event');
       const result = await handleReconcileJob(deps.reconcileState, event);

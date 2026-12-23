@@ -35,7 +35,9 @@ export class RateGate {
     }
   }
 }
-export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string }
+export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedModel?: string }
+export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
+export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
 export class QueuedGateway implements Gateway {
   private chain: Promise<void> = Promise.resolve();
   private queuedCount = 0;
@@ -43,12 +45,13 @@ export class QueuedGateway implements Gateway {
   private readonly eventBus?: import('../common/events.js').EventBus | undefined;
   private readonly egressPolicy?: EgressPolicy | undefined;
   private readonly endpoint?: string | undefined;
+  private readonly embedModel?: string | undefined;
   private modelStatus: string | null = null;
   constructor(private readonly inner: Gateway, private readonly gate = new RateGate(), private readonly maxQueue = 50, private readonly timeoutMs = 10000, opts: QueuedGatewayOptions = {}) {
     this.fallbackModels = opts.fallbackModels ?? [];
     this.eventBus = opts.eventBus;
     this.egressPolicy = opts.egressPolicy;
-    this.endpoint = opts.endpoint;
+    this.endpoint = opts.endpoint; this.embedModel = opts.embedModel;
   }
   // Emit model.status only on state transitions, never on every call.
   private setModelStatus(status: 'available' | 'degraded' | 'down' | 'fallback'): void {
@@ -97,7 +100,8 @@ export class QueuedGateway implements Gateway {
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
-    // Single attempt through the queue; chat carries the fallback chain.
+    if (this.egressPolicy && (!this.endpoint || !this.embedModel)) throw new AppError('provider_unavailable', 'Egress policy present but endpoint/embed model not configured');
+    if (this.egressPolicy) validateEgress(this.egressPolicy, { endpoint: this.endpoint!, model: this.embedModel!, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
     return this.enqueue((signal) => this.inner.embed({ ...req, signal }));
   }
 }
@@ -136,8 +140,8 @@ export interface HttpGatewayOptions {
   fetchFn?: typeof fetch;
   /** Alias for fetchFn, following the naming used in the streaming tests. */
   fetchImpl?: typeof fetch;
-  /** streaming_responses flag (sync or async). When false, stream:true is never used; a single delta meta is emitted instead. */
   streamingEnabled?: boolean | (() => boolean | Promise<boolean>);
+  egressPolicy?: EgressPolicy; endpoint?: string;
 }
 export class HttpGateway implements Gateway {
   private readonly fetchFn: typeof fetch;
@@ -160,6 +164,7 @@ export class HttpGateway implements Gateway {
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const model = req.model ?? this.opts.chatModel;
+    if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: this.opts.endpoint ?? this.opts.baseUrl, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
     // Streaming only when a delta callback is present and the
     // streaming_responses flag allows it. Without either, ask for JSON.
     if (!req.onDelta || !(await this.streamingAllowed())) {
@@ -230,12 +235,13 @@ export class HttpGateway implements Gateway {
       const payload = line.slice('data:'.length).trim();
       if (!payload || payload === '[DONE]') { if (payload === '[DONE]') sawDone = true; return; }
       let chunk: { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[]; model?: string };
-      try { chunk = JSON.parse(payload); } catch { return; } // Skip malformed lines; keep reading.
+      try { chunk = JSON.parse(payload); } catch { throw new AppError('provider_unavailable', 'Provider stream contained a malformed frame'); }
       if (typeof chunk.model === 'string' && chunk.model) servingModel = chunk.model;
       const content = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || !content) return;
       if (signal?.aborted) fail();
       accumulated += content;
+      if (accumulated.length > MAX_STREAM_TOTAL_BYTES) fail();
       sequence += 1;
       req.onDelta!({ sequence: sequence - 1, chars: content.length });
     };
@@ -256,7 +262,7 @@ export class HttpGateway implements Gateway {
         }
         if (result.done) break;
         const text = decoder.decode(result.value, { stream: true });
-        if (sawJsonFallback) { jsonFallbackText += text; continue; }
+        if (sawJsonFallback) { jsonFallbackText += text; if (jsonFallbackText.length > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); } continue; }
         if (!seenContentLine) {
           if (!text.trim()) continue; // Skip leading whitespace-only chunks.
           if (text.trimStart().startsWith('{')) {
@@ -264,6 +270,7 @@ export class HttpGateway implements Gateway {
           // the whole body and parse it as a non-streaming response.
             sawJsonFallback = true;
             jsonFallbackText = text;
+            if (jsonFallbackText.length > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); }
             continue;
           }
         }
@@ -298,6 +305,7 @@ export class HttpGateway implements Gateway {
     return { text: accumulated, servingModel: servingModel ?? model };
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
+    if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: this.opts.endpoint ?? this.opts.baseUrl, model: this.opts.embedModel, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
     const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal);
     if (!Array.isArray(data.data)) throw new AppError('provider_unavailable', 'Provider returned no embeddings');
     return [...data.data].sort((a, b) => a.index - b.index).map((d) => d.embedding);

@@ -54,16 +54,17 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
       loadBinding: async (id: string) => ({ accountId: id, active: true, roles: [{ role: 'team_member', workstream: null, documentType: null }], workstreams: [], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 }),
       requireAccount: async () => ({ id: owner }),
     };
-    // claimJob is global (oldest pending first): claim until our operation's
-    // job is returned, releasing foreign claims, so only our completion is asserted.
+    // Isolation: claim ONLY this test's job by its unique operation-key
+    // prefix (`answer:<conversationId>:<idempotencyKey>`). Foreign jobs are
+    // never claimed or failed. See pg-stores.test.ts for the shared-DB
+    // isolation approach and optional `_pgconv` database suffix.
     let claimed: Job | null = null;
     for (let i = 0; i < 20 && !claimed; i++) {
-      const candidate = await claimJob(jobs, 'w-pg');
-      assert.ok(candidate, 'expected a claimable job');
-      if ((candidate.payload as { operationId?: string }).operationId === op.id) claimed = candidate;
-      else await failJob(jobs, candidate.id, candidate.attemptToken!);
+      claimed = (await jobs.claimNextByKey?.('w-pg', 60, `answer:${conv.id}:${idem}`)) ?? null;
+      if (!claimed) await new Promise((r) => setTimeout(r, 50));
     }
     assert.ok(claimed);
+    assert.equal((claimed!.payload as { operationId?: string }).operationId, op.id);
     claimed!.payload = { ...claimed!.payload, }; // exercise getRequestById fallback
     const res = await dispatchJob(claimed!, { conversations: deps as never });
     assert.equal(res.dispatched, true);

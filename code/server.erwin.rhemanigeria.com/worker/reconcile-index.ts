@@ -9,6 +9,27 @@ import { chunkBlocks, type Chunk } from '../retrieval/chunk.js';
 import type { ExtractionResult } from '../retrieval/extract-markdown.js';
 import { EMBEDDING_PROFILE } from '../agents/embedding-profile.js';
 import { validateRecord, isIndexEligible } from '../repository-service/document-metadata.js';
+import { extractMarkdown } from '../retrieval/extract-markdown.js';
+import { extractPdf } from '../retrieval/extract-pdf.js';
+import { extractOffice } from '../retrieval/extract-office.js';
+import type { GitReadService } from '../repository-service/git-read.js';
+
+export interface GitReconcileReader { resolveAuthoritativeCommit(ref: string): Promise<string>; listFiles(commit: string): Promise<string[]>; readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>; readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>; }
+export async function extractBlob(path: string, content: string): Promise<ExtractionResult> {
+  const ext = path.toLowerCase().slice(path.lastIndexOf('.'));
+  if (ext === '.md' || ext === '.markdown') return extractMarkdown(content);
+  if (ext === '.pdf') return extractPdf(Buffer.from(content, 'latin1'));
+  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return extractOffice(Buffer.from(content, 'latin1'), ext);
+  return { blocks: [], status: 'unavailable', warnings: [`unsupported format ${ext}`] };
+}
+/** Raw-buffer extraction for binary formats: never re-encode text. */
+export async function extractBlobBuffer(path: string, buf: Buffer): Promise<ExtractionResult> {
+  const ext = path.toLowerCase().slice(path.lastIndexOf('.'));
+  if (ext === '.pdf') return extractPdf(buf);
+  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return extractOffice(buf, ext);
+  return extractBlob(path, buf.toString('utf8'));
+}
+const BINARY_EXTS = new Set(['.pdf', '.docx', '.pptx', '.xlsx']);
 
 export interface SnapshotFile { path: string; blob: string; record: Record<string, unknown>; extract: () => Promise<ExtractionResult>; }
 export interface CommitEvent { commit: string; sequence: number; trusted: boolean; files: SnapshotFile[]; }
@@ -17,26 +38,68 @@ export interface ReconcileOptions {
   store?: GenerationStore;
   headResolver?: HeadResolver;
   accessClasses?: string[];
-  /** When set (production: PgGenerationStore.publishGeneration), publish
-   *  atomically instead of the in-memory store. Publish failure throws
-   *  and the job fails; publishedSequence is not advanced. */
   publisher?: (gen: IndexGeneration) => Promise<void>;
+  gitReader?: GitReconcileReader;
+  authoritativeRef?: string;
+  /** Load current published generation for partial (paths) merges. */
+  loadActive?: () => Promise<IndexGeneration | null> | IndexGeneration | null;
 }
 export class ReconcileState {
   private publishedSequence = 0; private manifest = new Map<string, IndexedDocument>();
   private readonly headResolver: HeadResolver | undefined;
   private readonly accessClasses: string[];
   private readonly publisher: ((gen: IndexGeneration) => Promise<void>) | undefined;
+  private readonly gitReader: GitReconcileReader | undefined;
+  private readonly authoritativeRef: string | undefined;
+  private readonly loadActive: (() => Promise<IndexGeneration | null> | IndexGeneration | null) | undefined;
   constructor(private readonly store = new GenerationStore(), opts: ReconcileOptions = {}) {
     this.headResolver = opts.headResolver ?? (opts as { headResolver?: HeadResolver }).headResolver;
     this.accessClasses = opts.accessClasses ?? ['team', 'workstream', 'restricted'];
-    this.publisher = opts.publisher;
+    this.publisher = opts.publisher; this.gitReader = opts.gitReader; this.authoritativeRef = opts.authoritativeRef; this.loadActive = opts.loadActive;
+  }
+  /** Resolve files and extract FROM GIT inside the worker. Job payloads carry IDs only. */
+  async applyGit(commit: string, sequence: number, paths?: string[]): Promise<{ applied: boolean; reason?: string }> {
+    if (!this.gitReader || !this.authoritativeRef) return { applied: false, reason: 'git reader unavailable' };
+    let verifiedHead: string;
+    try { verifiedHead = await this.gitReader.resolveAuthoritativeCommit(this.authoritativeRef); } catch { return { applied: false, reason: 'head verification unavailable' }; }
+    if (verifiedHead !== commit) return { applied: false, reason: 'untrusted head' };
+    if (sequence <= this.publishedSequence) return { applied: false, reason: 'stale or duplicate event' };
+    // Partial-generation policy: merge-if-possible, else always listFiles.
+    // When `paths` is supplied and a loadActive source is available, retain
+    // existing documents not in `paths` and replace only those in `paths`.
+    // Without loadActive, fall back to listing all files at the head.
+    let allPaths: string[]; let retained: { docs: IndexedDocument[]; chunks: Chunk[] } | undefined;
+    try {
+      if (paths && this.loadActive) {
+        allPaths = paths;
+        const prev = await this.loadActive();
+        if (prev) { const keep = new Set(paths); retained = { docs: [...prev.documents.values()].filter((d) => !keep.has(d.path)), chunks: prev.chunks.filter((c) => { const d = prev.documents.get(c.documentId); return d ? !keep.has(d.path) : false; }) }; }
+      } else {
+        allPaths = await this.gitReader.listFiles(commit);
+      }
+    } catch { return { applied: false, reason: 'file list unavailable' }; }
+    const files: SnapshotFile[] = [];
+    for (const path of allPaths) {
+      const ext = path.toLowerCase().slice(path.lastIndexOf('.'));
+      let extraction: ExtractionResult;
+      if (BINARY_EXTS.has(ext) && this.gitReader.readBlobBuffer) {
+        extraction = await extractBlobBuffer(path, await this.gitReader.readBlobBuffer(commit, path, null, `reconcile-${sequence}`));
+      } else {
+        extraction = await extractBlob(path, await this.gitReader.readBlob(commit, path, null, `reconcile-${sequence}`));
+      }
+      files.push({ path, blob: path, record: (extraction.record ?? {}) as Record<string, unknown>, extract: async () => extraction });
+    }
+    return this.applyVerified({ commit, sequence, trusted: true, files }, retained);
   }
   async apply(event: CommitEvent): Promise<{ applied: boolean; reason?: string }> {
     if (!this.headResolver) return { applied: false, reason: 'head verification unavailable' };
     let verified = false;
     try { verified = await this.headResolver(event.commit); } catch { verified = false; }
     if (!verified) return { applied: false, reason: 'untrusted head' };
+    return this.applyVerified(event);
+  }
+  /** Core apply logic for an already-verified head (applyGit verifies via git). */
+  async applyVerified(event: CommitEvent, retained?: { docs: IndexedDocument[]; chunks: Chunk[] }): Promise<{ applied: boolean; reason?: string }> {
     if (event.sequence <= this.publishedSequence) return { applied: false, reason: 'stale or duplicate event' };
     const docs: IndexedDocument[] = []; const chunks: Chunk[] = [];
     for (const file of event.files) {
@@ -58,6 +121,7 @@ export class ReconcileState {
       docs.push(doc);
       if (extraction.blocks.length) chunks.push(...chunkBlocks(doc.id, file.blob, doc.title, EMBEDDING_PROFILE.extractorRevision, extraction.blocks, extraction.status === 'unavailable' ? 'partial' : extraction.status));
     }
+    if (retained) { for (const d of retained.docs) if (!docs.some((x) => x.id === d.id)) docs.push(d); chunks.push(...retained.chunks); }
     if (this.publisher) {
       const gen: IndexGeneration = { id: `gen-${event.sequence}`, head: event.commit, headSequence: event.sequence, verified: false, profile: EMBEDDING_PROFILE, documents: new Map(docs.map((d) => [d.id, d])), chunks, activatedAt: '' };
       await this.publisher(gen); // throws on failure: job fails, sequence not advanced

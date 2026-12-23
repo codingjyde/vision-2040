@@ -11,7 +11,7 @@ export type WithheldResponse = Omit<ResponseRecord, 'text' | 'citations'> & { te
 export type ProjectedResponse = ResponseRecord | WithheldResponse;
 
 export async function filterResponsesForAccount(
-  deps: { policy: AccessPolicy; getGeneration?: (() => IndexGeneration | null) | undefined; canRead: (policy: AccessPolicy, binding: ServerBinding, doc: any) => boolean },
+  deps: { policy: AccessPolicy; getGeneration?: (() => IndexGeneration | null | Promise<IndexGeneration | null>) | undefined; canRead: (policy: AccessPolicy, binding: ServerBinding, doc: any) => boolean },
   binding: ServerBinding | null,
   generation: IndexGeneration | null | undefined,
   responses: ResponseRecord[],
@@ -22,9 +22,12 @@ export async function filterResponsesForAccount(
     if (isCommitted && !(await isCommitted(r))) continue;
     if (!binding || !generation) { out.push({ ...r, text: null, citations: [], withheld: true }); continue; }
     const citations = r.citations as { documentId?: string }[];
-    const readable = citations.every((c) => {
+    const readable = citations.length > 0 && citations.every((c) => {
       const doc = c.documentId ? generation.documents.get(c.documentId) : undefined;
-      return !!doc && deps.canRead(deps.policy, binding, doc as never);
+      if (!doc || !deps.canRead(deps.policy, binding, doc as never)) return false;
+      const citedVersion = (c as { version?: string | null }).version;
+      if (citedVersion !== undefined && citedVersion !== null && doc.version !== citedVersion) return false;
+      return true;
     });
     out.push(readable ? r : { ...r, text: null, citations: [], withheld: true });
   }

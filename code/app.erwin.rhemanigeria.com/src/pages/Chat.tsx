@@ -188,10 +188,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     if (!snapshot.length) return;
     const { conversation: fresh, outcomes } = await reconcilePendingOperations(api, conversationId, snapshot);
     if (!mounted.current) return;
-    if (fresh) { setConversation(fresh.conversation); setResponses((current) => {
-      const seen = new Set(current.map((r) => r.id));
-      return [...current, ...fresh.responses.filter((r) => !seen.has(r.id))];
-    }); }
+    if (fresh) { setConversation(fresh.conversation); setResponses(fresh.responses); }
     for (const outcome of outcomes) {
       if (outcome.kind === 'completed') {
         setPending((current) => current.filter((p) => p.id !== outcome.pendingId));
@@ -231,11 +228,13 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     const connection = connectEvents(conversationEventsUrl(conversationId), {
       onEvent: (event) => handleEventRef.current(event),
       onConnectionState: (state) => {
+        const previous = connectionStateRef.current;
         connectionStateRef.current = state;
         if (state === 'open') {
           wasOpenRef.current = true;
           setOutage(false);
-          if (wasClosedRef.current) { wasClosedRef.current = false; void reconcileRef.current(); }
+          // Reconcile after ANY reconnect transition, including connecting -> open.
+          if (wasClosedRef.current || previous === 'connecting') { wasClosedRef.current = false; void reconcileRef.current(); }
         }
         if (state === 'closed') {
           wasClosedRef.current = true;
@@ -260,7 +259,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   }, [conversationId, sseEnabled]);
 
   function schedulePoll(operationId: string, requestId: string, attempt: number): void {
-    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS || connectionStateRef.current !== 'closed') { pollingRef.current.delete(requestId); return; }
+    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS || connectionStateRef.current === 'open') { pollingRef.current.delete(requestId); return; }
     const delay = POLL_DELAYS[Math.min(attempt, POLL_DELAYS.length - 1)];
     timers.current.push(setTimeout(() => { if (mounted.current) void poll(operationId, requestId, attempt + 1); }, delay));
   }
@@ -314,7 +313,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       if (accepted.operationId) {
         setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
         // SSE-first: only poll when the stream is definitively closed, not CONNECTING.
-        if (connectionStateRef.current === 'closed' && !pollingRef.current.has(requestId)) {
+        if (connectionStateRef.current !== 'open' && !pollingRef.current.has(requestId)) {
           pollingRef.current.add(requestId);
           void poll(accepted.operationId, requestId, 0);
         }

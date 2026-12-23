@@ -22,6 +22,7 @@ export interface ConversationStore {
   listOwned(ownerId: string): Promise<Conversation[]>;
   recordResponse(r: ResponseRecord, fence?: WriteFence): Promise<void>;
   responseForRequest(requestId: string): Promise<ResponseRecord | null>;
+  responseById?(responseId: string): Promise<ResponseRecord | null>;
   createOperation(o: OperationRecord): Promise<void>;
   getOperation(id: string, ownerId: string): Promise<OperationRecord>;
   getOperationById(id: string): Promise<OperationRecord | null>;
@@ -57,6 +58,7 @@ export class InMemoryConversationStore implements ConversationStore {
   async listOwned(ownerId: string) { return [...this.conversations.values()].filter((c) => c.ownerId === ownerId); }
   async recordResponse(r: ResponseRecord) { this.responses.set(r.id, r); }
   async responseForRequest(requestId: string) { return [...this.responses.values()].find((r) => r.requestId === requestId) ?? null; }
+  async responseById(responseId: string) { return this.responses.get(responseId) ?? null; }
   async createOperation(o: OperationRecord) { this.operations.set(o.id, o); }
   async getOperation(id: string, ownerId: string) { const o = this.operations.get(id); if (!o || o.ownerId !== ownerId) throw notFound('Operation not found'); return o; }
   async getOperationById(id: string) { return this.operations.get(id) ?? null; }
@@ -121,19 +123,48 @@ export class PgConversationStore implements ConversationStore {
       await tx.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5)', [op.id, op.ownerId, op.conversationId, op.requestId, op.status]);
       await tx.query('INSERT INTO worker_jobs (id, operation_key, kind, payload, status, attempt_token, claimed_by, lease_expires_at, attempts, max_attempts, available_at, correlation_id) VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,0,3,NULL,$6)', [randomUUID(), op.operationKey, 'answer-request', JSON.stringify({ conversationId: args.conversationId, requestId: req.id, operationId: op.id }), 'pending', args.correlationId]);
       await tx.query('COMMIT'); return { request: req, replay: false, operation: op };
-    } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      if ((e as { code?: string }).code === '23505') {
+        const existing = await this.pool.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [args.conversationId, args.idempotencyKey]);
+        if (existing.rows[0]) { const req = mapRequest(existing.rows[0]); const ops = await this.pool.query('SELECT * FROM operations WHERE request_id=$1', [req.id]); if (ops.rows[0]) return { request: req, replay: true, operation: mapOperation(ops.rows[0]) }; }
+      }
+      throw e;
+    } finally { tx.release(); }
   }
   async getRequestById(requestId: string) { const { rows } = await this.pool.query('SELECT r.*, c.owner_id, resp.citations AS response_citations FROM requests r JOIN conversations c ON c.id = r.conversation_id LEFT JOIN responses resp ON resp.request_id = r.id AND resp.id = (SELECT id FROM responses WHERE request_id = r.id ORDER BY created_at DESC LIMIT 1) WHERE r.id=$1', [requestId]); if (!rows[0]) return null; const rec = mapRequest(rows[0]); if (!rec.sources?.length && Array.isArray(rows[0].response_citations)) rec.sources = citationDocumentIds(rows[0].response_citations); return rec; }
   async listOwned(ownerId: string) { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE owner_id=$1 ORDER BY created_at', [ownerId]); return rows.map(mapConversation); }
   private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken) return; const { rows } = await this.pool.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); }
   async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) {
     const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
-    if (typeof connect !== 'function') { await this.checkFence(operationId, fence); await this.recordResponse(response); await this.updateOperation(operationId, { status: 'completed', responseId: response.id }, fence); return; }
+    if (typeof connect !== 'function') { await this.checkFence(operationId, fence); await this.recordResponse(response); const existing = await this.responseForRequest(response.requestId); await this.updateOperation(operationId, { status: 'completed', responseId: existing?.id ?? response.id }, fence); return; }
     const tx = await connect.call(this.pool);
-    try { await tx.query('BEGIN'); if (fence?.attemptToken) { const chk = await tx.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!chk.rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); } await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), response.degraded]); await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [response.requestId, JSON.stringify(citationDocumentIds(response.citations))]); await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, response.id]); await tx.query('COMMIT'); } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
+    try {
+      await tx.query('BEGIN');
+      const opRows = await tx.query('SELECT * FROM operations WHERE id=$1 FOR UPDATE', [operationId]);
+      if (!opRows.rows[0]) throw notFound('Operation not found');
+      const op = opRows.rows[0];
+      // Lock the active job row FIRST (before any insert), then fence on it.
+      const jobRows = await tx.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 FOR UPDATE", [operationId]);
+      if (fence?.attemptToken) {
+        const job = jobRows.rows[0];
+        if (!job || job.attempt_token !== fence.attemptToken || job.status !== 'claimed' || !job.lease_expires_at || new Date(job.lease_expires_at as string).getTime() <= Date.now()) throw conflict('Stale attempt token: job lease is no longer active');
+      }
+      const existing = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
+      if (existing.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, existing.rows[0].id]); await tx.query('COMMIT'); return; }
+      const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), response.degraded]);
+      if (!ins.rows[0]) {
+        const winner = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
+        if (winner.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, winner.rows[0].id]); await tx.query('COMMIT'); return; }
+      }
+      await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [response.requestId, JSON.stringify(citationDocumentIds(response.citations))]);
+      await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, response.id]);
+      await tx.query('COMMIT');
+    } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
   }
-  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), r.degraded]); }
+  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (request_id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), r.degraded]); }
   async responseForRequest(requestId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE request_id=$1', [requestId]); return rows[0] ? mapResponse(rows[0]) : null; }
+  async responseById(responseId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE id=$1', [responseId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async createOperation(o: OperationRecord) { await this.pool.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [o.id, o.ownerId, o.conversationId, o.requestId, o.status]); }
   async getOperation(id: string, ownerId: string): Promise<OperationRecord> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Operation not found'); return mapOperation(rows[0]); }
   async getOperationById(id: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1', [id]); return rows[0] ? mapOperation(rows[0]) : null; }

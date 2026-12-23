@@ -29,13 +29,13 @@ import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '.
 import { filterResponsesForAccount, responseToView } from './response-filter.js';
 async function projectedResponses(deps: ConversationDeps, accountId: string, conversationId: string, responses: import('../repository-service/conversations.js').ResponseRecord[]) {
   const binding = deps.loadBinding ? await deps.loadBinding(accountId) : null;
-  return filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never }, binding, deps.getGeneration?.() ?? null, responses, deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined);
+  return filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never }, binding, (await deps.getGeneration?.()) ?? null, responses, deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined);
 }
 
 export interface ConversationDeps {
   store: ConversationStore; jobs: JobStore;
   policy: AccessPolicy;
-  getGeneration?: () => IndexGeneration | null;
+  getGeneration?: () => IndexGeneration | null | Promise<IndexGeneration | null>;
   loadBinding?: (accountId: string) => Promise<ServerBinding>;
   canRead: typeof canRead;
   agent?: ErwinAgent;
@@ -73,7 +73,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
   const fence = job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined;
   await deps.store.updateOperation(operationId, { status: 'running' }, fence); // same fenced path as completion
   try {
-    const gen = deps.getGeneration?.();
+    const gen = await deps.getGeneration?.();
     if (!gen || !deps.agent || !deps.loadBinding) throw new Error('retrieval unavailable');
     const conv = await deps.store.getOwned(conversationId, op.ownerId);
     const binding = await deps.loadBinding(op.ownerId);

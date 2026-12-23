@@ -65,6 +65,7 @@ export class PgGenerationStore {
   async publishGeneration(gen: IndexGeneration): Promise<void> {
     const connect = this.pool.connect;
     const run = async (q: { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }> }) => {
+      await q.query('SELECT pg_advisory_xact_lock(727001)');
       const existing = await q.query('SELECT head_sequence FROM index_generations WHERE verified ORDER BY head_sequence DESC LIMIT 1');
       if (existing.rows[0] && Number(existing.rows[0].head_sequence) >= gen.headSequence) throw new Error('stale generation cannot replace a newer one');
       await q.query('INSERT INTO index_generations (id, head, head_sequence, profile_id, verified, activated_at) VALUES ($1,$2,$3,$4,true,now())', [gen.id, gen.head, gen.headSequence, gen.profile.model]);

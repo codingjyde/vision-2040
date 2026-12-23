@@ -33,15 +33,18 @@ after(async () => {
   } finally { await pool.end(); }
 });
 
-// claimJob/claimNext is global (oldest pending first). Claim until the job
-// with our unique operation key is returned; release any foreign claim by
-// failing it so only our job drives the assertions.
+// Isolation: claimNextByKey claims ONLY jobs whose operation_key starts with
+// this file's unique prefix (`pg-op-<run>`). Foreign jobs are never claimed,
+// failed or requeued. TEST_DATABASE_URL may point at a shared database; the
+// unique run prefix plus claim-by-key is the isolation boundary. If a
+// per-file database (e.g. name suffixed `_pgstores`) exists, create it
+// separately and point TEST_DATABASE_URL at it; the tests do not create
+// databases (that requires admin rights).
 async function claimOwn(store: PgJobStore, workerId: string, operationKey: string, leaseSeconds: number): Promise<Job> {
   for (let i = 0; i < 20; i++) {
-    const claimed = await claimJob(store, workerId, leaseSeconds);
-    assert.ok(claimed, 'expected a claimable job');
-    if (claimed.operationKey === operationKey) return claimed;
-    await failJob(store, claimed.id, claimed.attemptToken!);
+    const claimed = await store.claimNextByKey?.(workerId, leaseSeconds, operationKey);
+    if (claimed) return claimed;
+    await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`job ${operationKey} was not claimed`);
 }

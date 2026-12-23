@@ -57,6 +57,10 @@ export function registerFormParser(app: { addContentTypeParser: (ct: string, opt
 }
 export function errorEnvelope(err: unknown, req: FastifyRequest): { statusCode: number; body: { error: { category: string; message: string; correlationId: string } } } {
   if (err instanceof AppError) return { statusCode: err.statusCode, body: { error: { category: err.category, message: err.message, correlationId: req.id } } };
+  if (err != null && typeof err === 'object') {
+    const e = err as { code?: string; statusCode?: number; validation?: unknown };
+    if (e.code === 'FST_ERR_VALIDATION' || e.statusCode === 400 || 'validation' in e) return { statusCode: 400, body: { error: { category: 'validation', message: 'Validation failed', correlationId: req.id } } };
+  }
   return { statusCode: 500, body: { error: { category: 'internal', message: 'Internal error', correlationId: req.id } } };
 }
 export function sendError(err: unknown, req: FastifyRequest, reply: FastifyReply): FastifyReply {

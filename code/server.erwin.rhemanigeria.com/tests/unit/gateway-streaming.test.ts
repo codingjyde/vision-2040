@@ -49,15 +49,12 @@ test('empty deltas (role-only) do not invoke onDelta; message.content tolerated'
   assert.deepEqual(deltas, [{ sequence: 0, chars: 2 }]);
 });
 
-test('malformed JSON lines are skipped, valid deltas still delivered', async () => {
+test('malformed JSON lines throw even when followed by [DONE] (R6 framing)', async () => {
   const gw = new HttpGateway({
     baseUrl: 'http://provider.test/v1', chatModel: 'm1', embedModel: 'e1',
     fetchImpl: (async () => sseResponse(['data: {not json}\n', delta('a'), 'data: broken\n', delta('b'), 'data: [DONE]\n'])) as typeof fetch,
   });
-  const seen: number[] = [];
-  const result = await gw.chat({ messages: msgs, onDelta: (d) => seen.push(d.chars) });
-  assert.equal(result.text, 'ab');
-  assert.deepEqual(seen, [1, 1]);
+  await assert.rejects(gw.chat({ messages: msgs, onDelta: () => undefined }), /malformed frame/);
 });
 
 test('JSON content-type fallback: parsed as non-streaming, no deltas', async () => {

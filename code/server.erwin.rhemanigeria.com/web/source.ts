@@ -12,7 +12,7 @@ export function registerSourceRoutes(app: FastifyInstance, deps: ConversationDep
     const account = await deps.requireAccount(req);
     const { documentId } = req.params as { documentId: string };
     const q = req.query as Record<string, string>;
-    const gen = deps.getGeneration?.();
+    const gen = await deps.getGeneration?.();
     const doc = gen?.documents.get(documentId);
     const allowed = async (d: { id: string; path: string; classification: string | null; workstream: string | null; version: string | null; status: string | null }) => {
       if (q.version && d.version !== q.version) return false;
