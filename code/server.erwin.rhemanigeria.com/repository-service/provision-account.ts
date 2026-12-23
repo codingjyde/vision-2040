@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { conflict, validationError } from '../common/errors.js';
 import type { AccountRecord } from './identity.js';
+import type { AuditEvent } from '../common/audit.js';
 
 export type ProvisionQueryable = {
   findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null>;
@@ -15,6 +16,7 @@ export type ProvisionQueryable = {
   countActiveDecisionApprovers(excludingAccountId?: string): Promise<number>;
   insertAccount(account: AccountRecord): Promise<void>;
   addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void>;
+  writeAudit?(event: Omit<AuditEvent, 'id' | 'createdAt'>): Promise<void>;
 };
 
 export interface ProvisionStore extends ProvisionQueryable {
@@ -61,6 +63,7 @@ export interface InviteInput {
   googleEmail: string; displayName?: string | null;
   workstreams: string[]; roles: { role: string; workstream: string | null; documentType?: string | null }[];
   reason: string; invitedBy: string;
+  audit?: Omit<AuditEvent, 'id' | 'createdAt' | 'subjectId'>;
 }
 
 async function inviteWithQueryable(q: ProvisionQueryable, input: InviteInput): Promise<AccountRecord> {
@@ -88,6 +91,7 @@ async function inviteWithQueryable(q: ProvisionQueryable, input: InviteInput): P
   for (const r of input.roles) {
     await q.addRoleGrant({ accountId: account.id, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null });
   }
+  if (input.audit && q.writeAudit) await q.writeAudit({ ...input.audit, subjectId: account.id });
   return account;
 }
 

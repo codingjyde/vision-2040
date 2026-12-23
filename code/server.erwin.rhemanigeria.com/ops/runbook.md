@@ -70,3 +70,20 @@ if the provider ignores `stream: true`, and throws on HTTP, network or
 mid-stream errors so QueuedGateway can retry with a fallback model. Calls
 without a delta callback keep the non-streaming behaviour and emit no
 fabricated deltas.
+
+## Host admin isolation and session TTL
+
+Host admin routes register only when HOST_ADMIN_ENABLED is exactly the string
+"true" and a PostgreSQL pool is configured. No CORS headers are emitted by
+this server; /api/host/* is served only on the host origin and must not be
+proxied onto the public Erwin origin. Keep host and public origins separate.
+
+Host admin sessions are age-checked in the host guard against
+HOST_ADMIN_SESSION_TTL_SECONDS (default 900, must be shorter than
+SESSION_TTL_SECONDS). Suspension revokes sessions and broadcasts
+session.revoked; SSE streams also re-resolve session and account on every
+heartbeat and close when the session is revoked, suspended, or expired.
+
+Host admin mutations (suspend, reinstate, grant, revoke) write the mutation,
+role_grant_history and the audit event in one PostgreSQL transaction. An
+audit failure rolls the whole change back.

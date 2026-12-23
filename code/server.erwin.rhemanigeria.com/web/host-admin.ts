@@ -5,31 +5,31 @@
 // store.hasActiveHostAdmin(id). Both InMemory and Pg implementations check
 // the account's `active` flag as part of that query, so a suspended account
 // with a stale grant is rejected without a second getUser query.
-// Audit: every sensitive read and mutation is audited via recordAudit.
-// Mutations audit after the store op succeeds; an audit failure propagates
-// to a 500 even though the mutation was already applied (limitation:
-// audit-after-mutation is not atomic with the mutation).
-// Accepted limitations: no host_admin-specific session TTL is enforced here
-// (sessions use the shared session TTL); feature-flag toggles do not push
-// events to clients (no suitable EventType / no client push on feature
-// toggle); main.ts may pass deps.onFeatureToggled, currently undefined.
+// Audit: Pg mutations write mutation + audit in one transaction via
+// txAudit; in-memory fallback stores audit after the mutation succeeds
+// (documented limitation). Host-admin session TTL is enforced in guard()
+// when deps.hostAdminSessionTtlSeconds is set. Feature-flag toggles do not
+// push events to clients (no suitable EventType); main.ts may pass
+// deps.onFeatureToggled, currently undefined.
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
 import { AppError, unauthenticated, forbidden, notFound, validationError, badRequest, AppError as AE } from '../common/errors.js';
-import { recordAudit, type AuditStore, type PgAuditStoreFilters } from '../common/audit.js';
-import type { EventBus } from '../common/events.js';
-import type { HostAdminStore } from '../repository-service/host-admin.js';
+import { hashDetail, recordAudit, type AuditStore, type PgAuditStoreFilters } from '../common/audit.js';
+import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
+import { PgHostAdminStore, type HostAdminStore, type HostAuditEvent } from '../repository-service/host-admin.js';
 import { inviteByEmail, type ProvisionStore } from '../repository-service/provision-account.js';
+import { PgIdentityStore } from '../repository-service/pg-stores.js';
 import { requireCsrf } from './http.js';
 import { redactHostPayload, isPublicFeatureKey } from './host-redact.js';
 
-export interface HostAccount { id: string; session?: { csrfToken: string } }
+export interface HostAccount { id: string; session?: { csrfToken: string; createdAt?: string } }
 export interface HostAdminDeps {
   store: HostAdminStore;
   inviteStore?: ProvisionStore;
   audit: AuditStore;
   requireAccount(req: FastifyRequest): Promise<HostAccount>;
   eventBus?: EventBus;
-  enabled?: boolean;
+  enabled?: boolean | undefined;
+  hostAdminSessionTtlSeconds?: number;
   onFeatureToggled?: (key: string, enabled: boolean) => void;
 }
 
@@ -100,18 +100,23 @@ function checkPreviewRate(adminId: string): void {
 }
 
 export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDeps): void {
-  if (deps.enabled === false) return;
+  if (deps.enabled !== true) return;
   const { store, audit } = deps;
 
   const guard = async (req: FastifyRequest): Promise<HostAccount> => {
     let account: HostAccount;
     try { account = await deps.requireAccount(req); }
     catch (e) { if (e instanceof AppError && e.category === 'unauthenticated') throw e; throw unauthenticated(); }
+    if (deps.hostAdminSessionTtlSeconds && account.session?.createdAt && Date.now() - Date.parse(account.session.createdAt) > deps.hostAdminSessionTtlSeconds * 1000) throw unauthenticated('Host admin session expired');
     if (!(await store.hasActiveHostAdmin(account.id))) throw forbidden('Host admin required');
     return account;
   };
   const doAudit = async (req: FastifyRequest, account: HostAccount, action: string, subjectType: string, subjectId: string, detail?: unknown) =>
     recordAudit(audit, { actorAccountId: account.id, actorKind: 'host_admin', action, subjectType, subjectId, workstream: null, correlationId: req.id }, detail);
+  // Pg mutations write mutation + history + audit in one transaction; other
+  // stores fall back to mutate-then-audit (documented limitation).
+  const txAudit = (req: FastifyRequest, account: HostAccount, action: string, subjectType: string, subjectId: string, detail?: unknown): HostAuditEvent | undefined =>
+    store instanceof PgHostAdminStore ? { actorAccountId: account.id, actorKind: 'host_admin', action, subjectType, subjectId, workstream: null, correlationId: req.id, detailHash: detail === undefined ? null : hashDetail(detail) } : undefined;
   const send = (reply: FastifyReply, data: unknown, status = 200) => reply.code(status).send(redactHostPayload(data));
   // Fail closed: unlike web/http requireCsrf (used elsewhere, tolerant of a
   // missing session), host mutations require a session. Denials are audited
@@ -151,11 +156,13 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
       throw validationError('roles entries must be role names or { role, workstream?, documentType? }');
     });
     const reason = requireReason(req);
+    const inviteAudit = deps.inviteStore instanceof PgIdentityStore ? txAudit(req, account, 'user.invited', 'user', '') : undefined;
     const invited = await inviteByEmail(deps.inviteStore, {
       googleEmail: b.googleEmail.toLowerCase(), displayName: typeof b.displayName === 'string' ? b.displayName : null,
       workstreams: b.workstreams as string[], roles, reason, invitedBy: account.id,
+      ...(inviteAudit ? { audit: inviteAudit } : {}),
     });
-    await doAudit(req, account, 'user.invited', 'user', invited.id, { googleEmail: invited.googleEmail, reason });
+    if (!inviteAudit) await doAudit(req, account, 'user.invited', 'user', invited.id, { googleEmail: invited.googleEmail, reason });
     return send(reply, {
       id: invited.id, googleEmail: invited.googleEmail, displayName: invited.displayName ?? null,
       active: invited.active, subject: null, emailVerified: false, roles, workstreams: b.workstreams,
@@ -171,15 +178,18 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
     await csrf(req, account, 'user.suspend.denied', id); const reason = requireReason(req);
     if (id === account.id) { try { await doAudit(req, account, 'user.suspend.denied', 'user', id); } catch {} throw forbidden('Cannot suspend your own account'); }
-    const user = await store.suspendUser(id, reason, account.id);
-    await doAudit(req, account, 'user.suspended', 'user', id, { reason });
+    const ev = txAudit(req, account, 'user.suspended', 'user', id, { reason });
+    const user = await (store as PgHostAdminStore).suspendUser(id, reason, account.id, ev);
+    if (!ev) await doAudit(req, account, 'user.suspended', 'user', id, { reason });
+    publishSafe(deps.eventBus, makeEvent('session.revoked', { accountId: id }));
     return send(reply, user);
   });
   app.post('/api/host/users/:id/reinstate', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
     await csrf(req, account, 'user.reinstate.denied', id); const reason = requireReason(req);
-    const user = await store.reinstateUser(id, reason, account.id);
-    await doAudit(req, account, 'user.reinstated', 'user', id, { reason });
+    const ev = txAudit(req, account, 'user.reinstated', 'user', id, { reason });
+    const user = await (store as PgHostAdminStore).reinstateUser(id, reason, account.id, ev);
+    if (!ev) await doAudit(req, account, 'user.reinstated', 'user', id, { reason });
     return send(reply, user);
   });
   app.get('/api/host/users/:id/permissions/history', async (req, reply) => {
@@ -200,8 +210,9 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     await csrf(req, account, 'role.grant.denied', id); const b = bodyOf(req);
     if (typeof b.role !== 'string' || !b.role.trim()) throw validationError('role is required');
     const reason = requireReason(req);
-    const entry = await store.grantRole({ accountId: id, role: b.role, workstream: typeof b.workstream === 'string' ? b.workstream : null, documentType: typeof b.documentType === 'string' ? b.documentType : null, reason, actorId: account.id });
-    await doAudit(req, account, 'role.granted', 'user', id, { role: b.role, grantId: entry.grantId });
+    const ev = txAudit(req, account, 'role.granted', 'user', id, { role: b.role, reason });
+    const entry = await (store as PgHostAdminStore).grantRole({ accountId: id, role: b.role, workstream: typeof b.workstream === 'string' ? b.workstream : null, documentType: typeof b.documentType === 'string' ? b.documentType : null, reason, actorId: account.id }, ev);
+    if (!ev) await doAudit(req, account, 'role.granted', 'user', id, { role: b.role, grantId: entry.grantId });
     return send(reply, entry, 201);
   });
   app.delete('/api/host/users/:id/roles/:grantId', async (req, reply) => {
@@ -209,9 +220,10 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     await csrf(req, account, 'role.revoke.denied', id);
     const reason = requireReason(req); // body only; query reason is ignored
     let entry;
-    try { entry = await store.revokeRole(id, grantId, reason, account.id); }
+    const ev = txAudit(req, account, 'role.revoked', 'user', id, { grantId, reason });
+    try { entry = await (store as PgHostAdminStore).revokeRole(id, grantId, reason, account.id, ev); }
     catch (e) { if (e instanceof AppError && e.category === 'conflict' && id === account.id) { try { await doAudit(req, account, 'role.revoke.denied', 'user', id, { grantId }); } catch {} } throw e; }
-    await doAudit(req, account, 'role.revoked', 'user', id, { grantId });
+    if (!ev) await doAudit(req, account, 'role.revoked', 'user', id, { grantId });
     return send(reply, entry);
   });
 
@@ -269,8 +281,9 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     await csrf(req, account, 'feature.toggle.denied', (req.params as { key: string }).key); const b = bodyOf(req);
     if (typeof b.enabled !== 'boolean') throw validationError('enabled (boolean) is required');
     const reason = requireReason(req);
-    const flag = await store.setFeatureFlag(key, b.enabled, account.id);
-    await doAudit(req, account, 'feature.toggled', 'feature_flag', key, { enabled: b.enabled, reason });
+    const flagAudit = txAudit(req, account, 'feature.toggled', 'feature_flag', key, { enabled: b.enabled, reason });
+    const flag = await (store as PgHostAdminStore).setFeatureFlag(key, b.enabled, account.id, flagAudit);
+    if (!flagAudit) await doAudit(req, account, 'feature.toggled', 'feature_flag', key, { enabled: b.enabled, reason });
     deps.onFeatureToggled?.(key, b.enabled);
     return send(reply, flag);
   });

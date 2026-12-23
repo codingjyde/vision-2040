@@ -17,9 +17,10 @@ export class PgDashboardStore implements DashboardStore {
 }
 export interface DashboardModelStatus { status: 'available' | 'degraded' | 'unavailable'; endpoint: string | null; model: string | null; }
 export interface DashboardData { pendingDecisions: Task[]; blockers: { workstream: string; blocker: string; sourcePath: string; sourceVersion: string }[]; goals: GoalTarget[]; modelStatus: DashboardModelStatus; }
-export async function buildDashboard(deps: { tasks: Task[]; store: DashboardStore; goals: GoalsSource; modelStatus: DashboardModelStatus }): Promise<DashboardData> {
+export async function buildDashboard(deps: { tasks: Task[]; store: DashboardStore; goals: GoalsSource; modelStatus: DashboardModelStatus; readableWorkstreams?: string[] }): Promise<DashboardData> {
   const programme = await deps.store.listProgramme();
-  const blockers = programme.flatMap((p) => p.blockers.map((b) => ({ workstream: p.workstream, blocker: b, sourcePath: p.sourcePath, sourceVersion: p.sourceVersion })));
+  const visible = deps.readableWorkstreams ? programme.filter((p) => deps.readableWorkstreams!.includes(p.workstream)) : programme;
+  const blockers = visible.flatMap((p) => p.blockers.map((b) => ({ workstream: p.workstream, blocker: b, sourcePath: p.sourcePath, sourceVersion: p.sourceVersion })));
   const goals = await deps.goals.loadGoals();
   return { pendingDecisions: deps.tasks, blockers, goals, modelStatus: deps.modelStatus };
 }

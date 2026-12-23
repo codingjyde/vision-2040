@@ -2,7 +2,7 @@
 // parameterised; no string interpolation of user data into SQL.
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { AppError, conflict, forbidden, unavailable } from '../common/errors.js';
+import { AppError, conflict, forbidden, unauthenticated, unavailable } from '../common/errors.js';
 import type { AccountRecord, IdentityStore, SessionRecord } from './identity.js';
 import type { AuditEvent, AuditStore } from '../common/audit.js';
 import type { ProvisionStore, ProvisionQueryable } from './provision-account.js';
@@ -95,6 +95,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
         countActiveDecisionApprovers: (excl) => this.countActiveDecisionApproversQ(client, excl),
         insertAccount: (account) => this.insertAccountQ(client, account),
         addRoleGrant: (grant) => this.addRoleGrantQ(client, grant),
+        writeAudit: async (event) => { await client.query('INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), event.actorAccountId, event.actorKind, event.action, event.subjectType, event.subjectId, event.workstream, event.correlationId, event.detailHash]); },
       };
       const result = await fn(q);
       await client.query('COMMIT');
@@ -103,11 +104,20 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   }
 
   async createSession(accountId: string, ttlSeconds: number): Promise<SessionRecord> {
-    const id = randomUUID(); const csrfToken = randomUUID();
-    const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
-    const { rows } = await this.pool.query<Row>('INSERT INTO sessions (id, account_id, csrf_token, last_access, expires_at) VALUES ($1,$2,$3,now(),$4) RETURNING *', [id, accountId, csrfToken, expiresAt]);
-    if (!rows[0]) throw unavailable('Session creation failed');
-    return this.toSession(rows[0]); // DB now() timestamps are authoritative.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Serialise with suspension (same key) and re-check usability inside the lock.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`session:${accountId}`]);
+      const { rows: acct } = await client.query<Row>('SELECT active, email_verified, approval_record FROM accounts WHERE id = $1', [accountId]);
+      if (!acct[0] || !acct[0].active || !acct[0].email_verified || !acct[0].approval_record) { await client.query('ROLLBACK'); throw unauthenticated('Account inactive'); }
+      const id = randomUUID(); const csrfToken = randomUUID();
+      const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+      const { rows } = await client.query<Row>('INSERT INTO sessions (id, account_id, csrf_token, last_access, expires_at) VALUES ($1,$2,$3,now(),$4) RETURNING *', [id, accountId, csrfToken, expiresAt]);
+      if (!rows[0]) throw unavailable('Session creation failed');
+      await client.query('COMMIT');
+      return this.toSession(rows[0]);
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
   async findSession(id: string): Promise<SessionRecord | null> {
     const { rows } = await this.pool.query<Row>('SELECT * FROM sessions WHERE id = $1', [id]);
@@ -131,22 +141,25 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
 // memberships, document_read_grants). Fails closed: unknown/inactive
 // accounts and any query error throw; no caller-supplied scope is accepted.
 export class PgBindingStore {
-  constructor(private readonly pool: pg.Pool) {}
-  async listDecisionApprovers(workstream: string): Promise<ServerBinding[]> {
-    const { rows } = await this.pool.query<Row>("SELECT DISTINCT account_id FROM role_grants WHERE role='decision_approver' AND active AND workstream=$1", [workstream]);
+  constructor(private readonly pool: pg.Pool | pg.PoolClient) {}
+  async listDecisionApprovers(workstream: string): Promise<ServerBinding[]> { return this.listDecisionApproversOn(this.pool, workstream); }
+  async listDecisionApproversOn(q: pg.Pool | pg.PoolClient, workstream: string): Promise<ServerBinding[]> {
+    const { rows } = await q.query<Row>("SELECT DISTINCT account_id FROM role_grants WHERE role='decision_approver' AND active AND workstream=$1", [workstream]);
     const out: ServerBinding[] = [];
-    for (const r of rows) { try { out.push(await this.loadBinding(r.account_id as string)); } catch { /* inactive/unknown: excluded, fail-closed elsewhere */ } }
+    for (const r of rows) { try { out.push(await this.loadBindingOn(q, r.account_id as string)); } catch { /* inactive/unknown: excluded, fail-closed elsewhere */ } }
     return out;
   }
-  async loadBinding(accountId: string): Promise<ServerBinding> {
+  async listDecisionApproversTx(client: pg.Pool | pg.PoolClient, workstream: string): Promise<ServerBinding[]> { return this.listDecisionApproversOn(client, workstream); }
+  async loadBinding(accountId: string): Promise<ServerBinding> { return this.loadBindingOn(this.pool, accountId); }
+  async loadBindingOn(q: pg.Pool | pg.PoolClient, accountId: string): Promise<ServerBinding> {
     if (!accountId) throw forbidden('Account id required');
     let accountRows: Row[]; let grantRows: Row[]; let membershipRows: Row[]; let docRows: Row[];
     try {
-      accountRows = (await this.pool.query<Row>('SELECT id, active FROM accounts WHERE id = $1', [accountId])).rows;
+      accountRows = (await q.query<Row>('SELECT id, active FROM accounts WHERE id = $1', [accountId])).rows;
       if (!accountRows[0] || !accountRows[0].active) throw forbidden('Account inactive or unknown');
-      grantRows = (await this.pool.query<Row>("SELECT role, workstream, document_type FROM role_grants WHERE account_id = $1 AND active ORDER BY role, workstream", [accountId])).rows;
-      membershipRows = (await this.pool.query<Row>('SELECT workstream FROM memberships WHERE account_id = $1 AND active ORDER BY workstream', [accountId])).rows;
-      docRows = (await this.pool.query<Row>('SELECT document_path FROM document_read_grants WHERE account_id = $1 AND active ORDER BY document_path', [accountId])).rows;
+      grantRows = (await q.query<Row>("SELECT role, workstream, document_type FROM role_grants WHERE account_id = $1 AND active ORDER BY role, workstream", [accountId])).rows;
+      membershipRows = (await q.query<Row>('SELECT workstream FROM memberships WHERE account_id = $1 AND active ORDER BY workstream', [accountId])).rows;
+      docRows = (await q.query<Row>('SELECT document_path FROM document_read_grants WHERE account_id = $1 AND active ORDER BY document_path', [accountId])).rows;
     } catch (e) {
       if (e instanceof AppError) throw e; // preserve forbidden from above
       throw unavailable('Server binding could not be loaded');

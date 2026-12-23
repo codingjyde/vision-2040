@@ -158,10 +158,20 @@ test('Pg listUsers role+status qualifies columns and uses limit+1', async () => 
   assert.deepEqual(main.params, ['%u%', 'editor', 11, 0]);
 });
 test('Pg suspendUser is one transaction', async () => {
-  const { pool, calls } = mockPool((sql) => sql.includes('RETURNING *') ? { rows: [{ id: 'u1', google_email: 'u1@x', active: false, created_at: '2026-01-01', last_login_at: null, last_active_at: null, suspended_at: '2026-01-02', suspension_reason: 'r' }] } : { rows: [] });
+  const { pool, calls } = mockPool((sql) => sql.includes('SELECT 1 FROM accounts') ? { rows: [{ '?column?': 1 }] } : sql.includes('COUNT(DISTINCT') ? { rows: [{ n: 2 }] } : sql.includes('RETURNING *') ? { rows: [{ id: 'u1', google_email: 'u1@x', active: false, created_at: '2026-01-01', last_login_at: null, last_active_at: null, suspended_at: '2026-01-02', suspension_reason: 'r' }] } : { rows: [] });
   const store = new PgHostAdminStore(pool);
   await store.suspendUser('u1', 'r', 'a');
-  assert.deepEqual(calls.map((c) => c.sql.split('\n')[0]!.slice(0, 20)), ['BEGIN', 'UPDATE accounts SET ', 'UPDATE sessions SET ', 'COMMIT', 'SELECT id, role, wor']);
+  const seq = calls.map((c) => c.sql.split('\n')[0]!.slice(0, 20));
+  assert.equal(seq[0], 'BEGIN'); assert.ok(seq.includes('SELECT pg_advisory_x')); assert.ok(seq.includes('UPDATE accounts SET ')); assert.ok(seq.includes('UPDATE sessions SET ')); assert.ok(seq.includes('COMMIT'));
+  // Shared host-admin lock (904006) first, then per-session lock.
+  const lockIdx = calls.findIndex((c) => c.sql.includes('pg_advisory_xact_lock') && c.params?.[0] === 904006n);
+  const sessIdx = calls.findIndex((c) => c.sql.includes('hashtext'));
+  assert.ok(lockIdx >= 0 && sessIdx > lockIdx, 'host-admin lock must precede session lock');
+});
+test('Pg suspendUser last-admin guard: count 1 rejects, count 2 allows', async () => {
+  const mk = (n: number) => mockPool((sql) => sql.includes('SELECT 1 FROM accounts') ? { rows: [{ '?column?': 1 }] } : sql.includes('COUNT(DISTINCT') ? { rows: [{ n }] } : sql.includes('RETURNING *') ? { rows: [{ id: 'u1', google_email: 'u1@x', active: false, created_at: '2026-01-01', last_login_at: null, last_active_at: null, suspended_at: '2026-01-02', suspension_reason: 'r' }] } : { rows: [] });
+  await assert.rejects(() => new PgHostAdminStore(mk(1).pool).suspendUser('u1', 'r', 'a'), (e: unknown) => e instanceof AppError && e.category === 'conflict');
+  await new PgHostAdminStore(mk(2).pool).suspendUser('u1', 'r', 'a');
 });
 test('Pg preview fails closed on query error', async () => {
   const pool = { query: async () => { throw new Error('boom'); }, connect: async () => ({ query: async () => { throw new Error('boom'); }, release() {} }) } as never;
@@ -177,5 +187,5 @@ test('Pg grantRole advisory lock and approver count check', async () => {
 test("Pg revokeRole advisory lock 904006 and last-admin guard", async () => {
   const { pool, calls } = mockPool((sql) => sql.includes("SELECT * FROM role_grants") ? { rows: [{ id: "g1", account_id: "u1", role: "host_admin", workstream: null, document_type: null, active: true }] } : sql.includes("COUNT(DISTINCT") ? { rows: [{ n: 0 }] } : { rows: [] });
   await assert.rejects(() => new PgHostAdminStore(pool).revokeRole("u1", "g1", "r", "a"), (e: unknown) => e instanceof AppError && e.category === "conflict");
-  assert.ok(calls.some((c) => c.sql.includes("pg_advisory_xact_lock") && JSON.stringify(c.params) === "[904006]" || calls.some((c) => c.sql.includes("pg_advisory_xact_lock"))));
+  assert.ok(calls.some((c) => c.sql.includes("pg_advisory_xact_lock") && c.params?.[0] === 904006n || calls.some((c) => c.sql.includes("pg_advisory_xact_lock"))));
 });

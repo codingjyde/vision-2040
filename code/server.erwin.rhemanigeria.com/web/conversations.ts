@@ -21,7 +21,12 @@ import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import type { EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible } from '../agents/gateway.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
-import { isSessionValid, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
+import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
+import { filterResponsesForAccount, responseToView } from './response-filter.js';
+async function projectedResponses(deps: ConversationDeps, accountId: string, conversationId: string, responses: import('../repository-service/conversations.js').ResponseRecord[]) {
+  const binding = deps.loadBinding ? await deps.loadBinding(accountId) : null;
+  return filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never }, binding, deps.getGeneration?.() ?? null, responses, deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined);
+}
 
 export interface ConversationDeps {
   store: ConversationStore; jobs: JobStore;
@@ -44,12 +49,8 @@ export interface ConversationDeps {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
   return async (req: FastifyRequest) => {
-    const sessionId = readCookies(req)['erwin_session'];
-    if (!sessionId) throw unauthenticated('Authentication required');
-    const session = await store.findSession(sessionId);
-    if (!isSessionValid(session)) throw unauthenticated('Session expired');
-    try { await store.touchLastActive?.(session!.accountId); } catch { /* best-effort throttled touch */ }
-    return { id: session!.accountId, session: session as SessionRecord };
+    const { id, account, session } = await resolveSessionAccount(store, readCookies(req)['erwin_session']);
+    return { id, account, session };
   };
 }
 function requireCsrf(req: FastifyRequest, account: { session?: SessionRecord }): void {
@@ -129,7 +130,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const { id } = req.params as { id: string };
     const conv = await deps.store.getOwned(id, account.id); // owner-only: others get 404
     const responses = await deps.store.listResponses(id, account.id);
-    return reply.type('text/html').send(renderConversation(conv.title || 'Conversation', responses.map((r) => ({ text: r.text, servingModel: r.servingModel, citations: r.citations as { title: string; status: string | null; version: string | null; locator: string }[], degraded: r.degraded }))));
+    const projected = await projectedResponses(deps, account.id, id, responses);
+    return reply.type('text/html').send(renderConversation(conv.title || 'Conversation', projected.map(responseToView)));
   });
   app.get('/api/conversations', async (req, reply) => {
     privateHeaders(req, reply);
@@ -141,7 +143,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const account = await deps.requireAccount(req);
     const { id } = req.params as { id: string };
     const conv = await deps.store.getOwned(id, account.id); // owner-only
-    return reply.send({ conversation: conv, responses: await deps.store.listResponses(id, account.id) });
+    return reply.send({ conversation: conv, responses: await projectedResponses(deps, account.id, id, await deps.store.listResponses(id, account.id)) });
   });
   app.post('/api/conversations', async (req, reply) => {
     privateHeaders(req, reply);
@@ -176,9 +178,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const { id } = req.params as { id: string }; // params id is a string in Fastify
     const conv = await deps.store.getOwned(id, account.id);
     const responses = await deps.store.listResponses(id, account.id);
-    const binding = deps.loadBinding ? await deps.loadBinding(account.id) : null;
-    const visible = binding ? responses.map((r) => ({ ...r, citations: (r.citations as { documentId: string }[]).filter((c) => { const d = deps.getGeneration?.()?.documents.get(c.documentId); return d && deps.canRead(deps.policy, binding, d); }) })) : responses;
-    return reply.send({ conversation: conv, responses: visible });
+    return reply.send({ conversation: conv, responses: await projectedResponses(deps, account.id, id, responses) });
   });
   app.delete('/api/conversations/:id', async (req, reply) => {
     privateHeaders(req, reply);

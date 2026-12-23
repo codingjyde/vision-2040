@@ -70,16 +70,22 @@ function openStream(deps: EventsDeps, req: FastifyRequest, reply: unknown, accou
   const write = (chunk: string) => { try { raw.write(chunk); } catch { /* client gone */ } };
   write(`event: connected\ndata: ${JSON.stringify({ type: 'connected', accountId, timestamp: new Date().toISOString() })}\n\n`);
   const heartbeatMs = deps.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-  const timer = setInterval(() => write(`event: heartbeat\ndata: ${JSON.stringify({ type: 'heartbeat', timestamp: new Date().toISOString() })}\n\n`), heartbeatMs);
-  timer.unref?.();
   let closed = false;
   const cleanup = () => {
     if (closed) return; closed = true;
     clearInterval(timer);
     unsubscribe();
   };
+  const endStream = () => { cleanup(); try { raw.end(); } catch { /* already ended */ } };
+  const timer = setInterval(async () => {
+    // Heartbeat recheck: re-resolve session+account; close promptly if invalid.
+    try { await deps.requireAccount(req); } catch { endStream(); return; }
+    if (!closed) write(`event: heartbeat\ndata: ${JSON.stringify({ type: 'heartbeat', timestamp: new Date().toISOString() })}\n\n`);
+  }, heartbeatMs);
+  timer.unref?.();
   const unsubscribe = deps.bus
-    ? deps.bus.subscribe((e) => scope.conversationId ? e.conversationId === scope.conversationId : (e.type === 'model.status' || e.accountId === accountId), (e) => {
+    ? deps.bus.subscribe((e) => e.type === 'session.revoked' ? e.accountId === accountId : (scope.conversationId ? e.conversationId === scope.conversationId : (e.type === 'model.status' || e.accountId === accountId)), (e) => {
+        if (e.type === 'session.revoked') { endStream(); return; }
         void recheckEvent(deps, accountId, e).then((ok) => { if (ok && !closed) writeSse(raw, e); });
       })
     : () => undefined;

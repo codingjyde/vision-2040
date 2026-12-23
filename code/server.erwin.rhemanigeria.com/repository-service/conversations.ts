@@ -21,6 +21,7 @@ export interface ConversationStore {
   createOperation(o: OperationRecord): Promise<void>;
   getOperation(id: string, ownerId: string): Promise<OperationRecord>;
   getOperationById(id: string): Promise<OperationRecord | null>;
+  operationForRequest?(requestId: string): Promise<OperationRecord | null>;
   updateOperation(id: string, patch: Partial<OperationRecord>): Promise<void>;
   listResponses(conversationId: string, ownerId: string): Promise<ResponseRecord[]>;
   deleteConversation(id: string, ownerId: string): Promise<void>;
@@ -45,6 +46,7 @@ export class InMemoryConversationStore implements ConversationStore {
   async createOperation(o: OperationRecord) { this.operations.set(o.id, o); }
   async getOperation(id: string, ownerId: string) { const o = this.operations.get(id); if (!o || o.ownerId !== ownerId) throw notFound('Operation not found'); return o; }
   async getOperationById(id: string) { return this.operations.get(id) ?? null; }
+  async operationForRequest(requestId: string) { return [...this.operations.values()].find((o) => o.requestId === requestId) ?? null; }
   async updateOperation(id: string, patch: Partial<OperationRecord>) { const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); Object.assign(o, patch); }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); return [...this.responses.values()].filter((r) => r.conversationId === conversationId); }
   async deleteConversation(id: string, ownerId: string) {
@@ -95,6 +97,7 @@ export class PgConversationStore implements ConversationStore {
   async createOperation(o: OperationRecord) { await this.pool.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [o.id, o.ownerId, o.conversationId, o.requestId, o.status]); }
   async getOperation(id: string, ownerId: string): Promise<OperationRecord> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Operation not found'); return mapOperation(rows[0]); }
   async getOperationById(id: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1', [id]); return rows[0] ? mapOperation(rows[0]) : null; }
+  async operationForRequest(requestId: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE request_id=$1', [requestId]); return rows[0] ? mapOperation(rows[0]) : null; }
   async updateOperation(id: string, patch: Partial<OperationRecord>) { await this.pool.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null]); }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
   async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }

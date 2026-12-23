@@ -123,7 +123,7 @@ async function startWeb(config: Config) {
     registerMeRoutes(app, { identityStore: meIdentityStore, requireAccount: sessionAccountResolver(meIdentityStore), loadBinding: (id) => new PgBindingStore(pool).loadBinding(id) });
   }
   if (config.gitRemote) {
-    const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore());
+    const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
     (app as unknown as { gitReadBoundary: GitReadBoundary }).gitReadBoundary = boundary;
     (app as unknown as { gitReadBoundary: GitReadBoundary; gitAuthoritativeRef: string }).gitAuthoritativeRef = config.gitAuthoritativeRef;
   }
@@ -147,7 +147,7 @@ async function startWeb(config: Config) {
       // the GitHub publish boundary are not yet bound in production, so
       // drafts/tasks resolve no approver (held pending) and publication is
       // not enqueued. Decision drafts remain gated by config.
-      const approvalStore = new PgApprovalStore(pool);
+      const approvalStore = new PgApprovalStore(pool); approvalStore.bindingStore = new PgBindingStore(pool);
       const bindingStore = new PgBindingStore(pool);
       const bindingLookup = { listDecisionApprovers: (ws: string) => bindingStore.listDecisionApprovers(ws) };
       const resolveApprover = async (role: string, workstream: string): Promise<string | null> => { if (role === 'decision_approver') { const list = await bindingStore.listDecisionApprovers(workstream); return list.length === 1 ? list[0]!.accountId : null; } return null; };
@@ -167,8 +167,9 @@ async function startWeb(config: Config) {
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
       registerDashboardRoutes(app, {
-        store: approvalStore, programme: new PgDashboardStore(pool), goals: config.nodeEnv === 'production' || config.gitRemote ? new GitGoalsSource(new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore()), config.gitAuthoritativeRef) : new FixtureGoalsSource(),
+        store: approvalStore, programme: new PgDashboardStore(pool), goals: config.nodeEnv === 'production' || config.gitRemote ? new GitGoalsSource(new GitReadBoundary(new LocalGitRunner(), process.cwd(), new PgAuditStore(pool)), config.gitAuthoritativeRef) : new FixtureGoalsSource(),
         getModelStatus: () => ({ status: gateway ? 'available' : 'unavailable', endpoint: config.providerBaseUrl ?? null, model: config.chatModel ?? null }),
+        loadBinding,
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
     } catch (e) {
@@ -192,8 +193,8 @@ async function startWeb(config: Config) {
   // a pool exists; in demo mode the in-memory store is bound below via
   // demoEventDeps when set, otherwise conversation recheck fails closed.
   registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
-  if (pool && config.hostAdminEnabled) {
-    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
+  if (pool && config.hostAdminEnabled === true) {
+    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
   }
   if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
@@ -234,7 +235,7 @@ async function startWorker(config: Config) {
     headResolver: async (commit) => {
       if (!config.gitRemote) return false;
       try {
-        const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore());
+        const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
         return (await boundary.resolveAuthoritativeCommit(config.gitAuthoritativeRef)) === commit;
       } catch { return false; }
     },

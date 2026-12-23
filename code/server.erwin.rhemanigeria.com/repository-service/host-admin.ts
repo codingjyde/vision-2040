@@ -3,7 +3,23 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { conflict, notFound, validationError } from '../common/errors.js';
+import type { AuditEvent } from '../common/audit.js';
+export type HostAuditEvent = Omit<AuditEvent, 'id' | 'createdAt'>;
+export interface HostQueryLike { query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: T[]; rowCount?: number | null }>; }
+/** Throws 409 if removing the target (or the excluded grant) would leave no usable host_admin. */
+export async function assertNotLastHostAdmin(client: HostQueryLike, accountId: string, opts: { excludeGrantId?: string } = {}): Promise<void> {
+  if (opts.excludeGrantId) {
+    const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' AND g.id <> $1 WHERE a.active AND a.subject IS NOT NULL", [opts.excludeGrantId]);
+    if (Number(rows[0]?.n ?? 0) === 0) throw conflict('Cannot remove last active host_admin');
+    return;
+  }
+  const { rows: target } = await client.query<Record<string, unknown>>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.subject IS NOT NULL LIMIT 1", [accountId]);
+  if (!target[0]) return;
+  const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.active AND a.subject IS NOT NULL", []);
+  if (Number(rows[0]?.n ?? 0) <= 1) throw conflict('Cannot remove last active host_admin');
+}
 const APPROVER_LOCK_KEY = 904004n;
+export const HOST_ADMIN_LOCK_KEY = 904006n;
 export function scrubErrorMessage(message: string): string {
   let out = message.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]');
   out = out.replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[redacted]');
@@ -87,7 +103,7 @@ export interface HostAdminStore {
   recordErrorEvent(input: Omit<ErrorEvent, 'id' | 'occurredAt'>): Promise<ErrorEvent>;
   listFeatureFlags(): Promise<FeatureFlag[]>;
   getFeatureFlag(key: string): Promise<FeatureFlag | null>;
-  setFeatureFlag(key: string, enabled: boolean, actorId: string): Promise<FeatureFlag>;
+  setFeatureFlag(key: string, enabled: boolean, actorId: string, auditEvent?: HostAuditEvent): Promise<FeatureFlag>;
   previewDashboard(userId: string): Promise<Record<string, unknown>>;
   previewTasks(userId: string): Promise<Record<string, unknown>>;
   previewConversations(userId: string): Promise<Record<string, unknown>>;
@@ -187,7 +203,12 @@ export class InMemoryHostAdminStore implements HostAdminStore {
       sessionCount: this.sessions.get(id)?.size ?? 0 };
   }
   async suspendUser(id: string, reason: string, actorId: string): Promise<HostUser> {
-    const u = this.mustGet(id); const now = new Date().toISOString();
+    const u = this.mustGet(id);
+    if (u.active && u.roles.some((r) => r.active && r.role === 'host_admin')) {
+      const remaining = [...this.users.values()].filter((o) => o.id !== id && o.active && o.roles.some((r) => r.active && r.role === 'host_admin')).length;
+      if (remaining === 0) throw conflict('Cannot suspend last active host_admin');
+    }
+    const now = new Date().toISOString();
     u.active = false; u.suspendedAt = now; u.suspensionReason = reason;
     await this.revokeAllSessions(id);
     const out = structuredClone(u); out.roles = out.roles.filter((r) => r.active); return out;
@@ -292,6 +313,13 @@ const ts = (r: Row, k: string) => (r[k] instanceof Date ? (r[k] as Date).toISOSt
 
 export class PgHostAdminStore implements HostAdminStore {
   constructor(private readonly pool: pg.Pool) {}
+  /** Test hook: replace the audit insert inside a host transaction. */
+  auditInsertHook?: (q: HostQueryLike, event: HostAuditEvent) => Promise<void>;
+  private async auditInTx(q: HostQueryLike, event?: HostAuditEvent): Promise<void> {
+    if (!event) return;
+    if (this.auditInsertHook) return this.auditInsertHook(q, event);
+    await q.query('INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), event.actorAccountId, event.actorKind, event.action, event.subjectType, event.subjectId, event.workstream, event.correlationId, event.detailHash]);
+  }
 
   private toUser(r: Row, roles: HostRoleGrant[] = []): HostUser {
     return { id: s(r, 'id'), googleEmail: s(r, 'google_email'), active: r.active as boolean, createdAt: ts(r, 'created_at') ?? '',
@@ -334,21 +362,32 @@ export class PgHostAdminStore implements HostAdminStore {
       documentReadGrants: docGrants.rows.map((r) => ({ id: s(r, 'id'), documentPath: s(r, 'document_path'), active: r.active as boolean })),
       sessionCount: Number(sessions.rows[0]?.n ?? 0) };
   }
-  async suspendUser(id: string, reason: string, _actorId: string): Promise<HostUser> {
+  async suspendUser(id: string, reason: string, _actorId: string, auditEvent?: HostAuditEvent): Promise<HostUser> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // Host-admin lock first, then session lock (consistent ordering with revokeRole).
+      await client.query('SELECT pg_advisory_xact_lock($1)', [HOST_ADMIN_LOCK_KEY]);
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`session:${id}`]);
+      await assertNotLastHostAdmin(client, id);
       const { rows } = await client.query<Row>('UPDATE accounts SET active = false, suspended_at = now(), suspension_reason = $2 WHERE id = $1 RETURNING *', [id, reason]);
       if (!rows[0]) throw notFound('Account not found');
       await client.query('UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
+      await this.auditInTx(client, auditEvent);
       await client.query('COMMIT');
       return this.toUser(rows[0], await this.rolesFor(id));
     } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
-  async reinstateUser(id: string, _reason: string, _actorId: string): Promise<HostUser> {
-    const { rows } = await this.pool.query<Row>('UPDATE accounts SET active = true, suspended_at = NULL, suspension_reason = NULL WHERE id = $1 RETURNING *', [id]);
-    if (!rows[0]) throw notFound('Account not found');
-    return this.toUser(rows[0], await this.rolesFor(id));
+  async reinstateUser(id: string, _reason: string, _actorId: string, auditEvent?: HostAuditEvent): Promise<HostUser> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<Row>('UPDATE accounts SET active = true, suspended_at = NULL, suspension_reason = NULL WHERE id = $1 RETURNING *', [id]);
+      if (!rows[0]) throw notFound('Account not found');
+      await this.auditInTx(client, auditEvent);
+      await client.query('COMMIT');
+      return this.toUser(rows[0], await this.rolesFor(id));
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
   private toHistory(r: Row): RoleGrantHistoryEntry {
     return { id: s(r, 'id'), accountId: s(r, 'account_id'), grantId: bn(r, 'grant_id'), role: s(r, 'role'), workstream: bn(r, 'workstream'), documentType: bn(r, 'document_type'), action: r.action as 'granted' | 'revoked', effectiveAt: ts(r, 'effective_at') ?? '', changedByAccountId: bn(r, 'changed_by_account_id'), reason: bn(r, 'reason') };
@@ -367,7 +406,7 @@ export class PgHostAdminStore implements HostAdminStore {
     const { rows } = await this.pool.query<Row>('SELECT * FROM role_grant_history WHERE account_id = $1 AND effective_at <= $2 ORDER BY effective_at, id', [accountId, timestamp]);
     return reconstructFromHistory(rows.map((r) => this.toHistory(r)), timestamp);
   }
-  async grantRole(input: GrantRoleInput): Promise<RoleGrantHistoryEntry> {
+  async grantRole(input: GrantRoleInput, auditEvent?: HostAuditEvent): Promise<RoleGrantHistoryEntry> {
     const grantId = input.grantId ?? randomUUID();
     const client = await this.pool.connect();
     try {
@@ -388,11 +427,13 @@ export class PgHostAdminStore implements HostAdminStore {
         const existingId = s(inactive.rows[0], 'id');
         await client.query('UPDATE role_grants SET active = true, granted_by = $2, granted_at = now() WHERE id = $1', [existingId, input.actorId]);
         const { rows } = await client.query<Row>('INSERT INTO role_grant_history (id, account_id, grant_id, role, workstream, document_type, action, changed_by_account_id, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [randomUUID(), input.accountId, existingId, input.role, input.workstream ?? null, input.documentType ?? null, 'granted', input.actorId, input.reason]);
+        await this.auditInTx(client, auditEvent);
         await client.query('COMMIT');
         return this.toHistory(rows[0]!);
       }
       await client.query('INSERT INTO role_grants (id, account_id, role, workstream, document_type, active, granted_by) VALUES ($1,$2,$3,$4,$5,true,$6)', [grantId, input.accountId, input.role, input.workstream ?? null, input.documentType ?? null, input.actorId]);
       const { rows } = await client.query<Row>('INSERT INTO role_grant_history (id, account_id, grant_id, role, workstream, document_type, action, changed_by_account_id, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [randomUUID(), input.accountId, grantId, input.role, input.workstream ?? null, input.documentType ?? null, 'granted', input.actorId, input.reason]);
+      await this.auditInTx(client, auditEvent);
       await client.query('COMMIT');
       return this.toHistory(rows[0]!);
     } catch (e) {
@@ -403,21 +444,19 @@ export class PgHostAdminStore implements HostAdminStore {
       throw e;
     } finally { client.release(); }
   }
-  async revokeRole(accountId: string, grantId: string, reason: string, actorId: string): Promise<RoleGrantHistoryEntry> {
+  async revokeRole(accountId: string, grantId: string, reason: string, actorId: string, auditEvent?: HostAuditEvent): Promise<RoleGrantHistoryEntry> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock($1)', [904006n]);
+      await client.query('SELECT pg_advisory_xact_lock($1)', [HOST_ADMIN_LOCK_KEY]);
       const { rows: existing } = await client.query<Row>('SELECT * FROM role_grants WHERE id = $1 AND account_id = $2 AND active', [grantId, accountId]);
       if (!existing[0]) throw notFound('Role grant not found');
-      if (s(existing[0], 'role') === 'host_admin') {
-        const cnt = await client.query<Row>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' AND g.id <> $1 WHERE a.active", [grantId]);
-        if (Number(cnt.rows[0]?.n ?? 0) === 0) throw conflict('Cannot revoke last active host_admin');
-      }
+      if (s(existing[0], 'role') === 'host_admin') await assertNotLastHostAdmin(client, accountId, { excludeGrantId: grantId });
       const { rows } = await client.query<Row>('UPDATE role_grants SET active = false WHERE id = $1 AND account_id = $2 AND active RETURNING *', [grantId, accountId]);
       if (!rows[0]) throw notFound('Role grant not found');
       const grant = rows[0];
       const { rows: h } = await client.query<Row>('INSERT INTO role_grant_history (id, account_id, grant_id, role, workstream, document_type, action, changed_by_account_id, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [randomUUID(), accountId, grantId, s(grant, 'role'), bn(grant, 'workstream'), bn(grant, 'document_type'), 'revoked', actorId, reason]);
+      await this.auditInTx(client, auditEvent);
       await client.query('COMMIT'); return this.toHistory(h[0]!);
     } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
@@ -457,10 +496,16 @@ export class PgHostAdminStore implements HostAdminStore {
   }
   async listFeatureFlags() { const { rows } = await this.pool.query<Row>('SELECT * FROM feature_flags ORDER BY key'); return rows.map((r) => this.toFlag(r)); }
   async getFeatureFlag(key: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM feature_flags WHERE key = $1', [key]); return rows[0] ? this.toFlag(rows[0]) : null; }
-  async setFeatureFlag(key: string, enabled: boolean, actorId: string) {
-    const { rows } = await this.pool.query<Row>('UPDATE feature_flags SET enabled = $2, updated_at = now(), updated_by_account_id = $3 WHERE key = $1 RETURNING *', [key, enabled, actorId]);
-    if (!rows[0]) throw validationError(`Unknown feature flag: ${key}`);
-    return this.toFlag(rows[0]);
+  async setFeatureFlag(key: string, enabled: boolean, actorId: string, auditEvent?: HostAuditEvent) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<Row>('UPDATE feature_flags SET enabled = $2, updated_at = now(), updated_by_account_id = $3 WHERE key = $1 RETURNING *', [key, enabled, actorId]);
+      if (!rows[0]) throw validationError(`Unknown feature flag: ${key}`);
+      await this.auditInTx(client, auditEvent);
+      await client.query('COMMIT');
+      return this.toFlag(rows[0]);
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
   private async previewBase(userId: string) {
     const roles = await this.rolesFor(userId);

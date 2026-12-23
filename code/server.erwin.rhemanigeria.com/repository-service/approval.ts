@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { AppError, conflict, forbidden, notFound, unavailable, validationError } from '../common/errors.js';
 import type { AccessPolicy, ServerBinding } from './authorisation.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
+import type { PgBindingStore } from './pg-stores.js';
 function emitTask(events: EventBus | undefined, type: 'task.created' | 'task.updated', t: { id: string; assigneeId: string | null }): void { if (t.assigneeId) publishSafe(events, makeEvent(type, { accountId: t.assigneeId, taskId: t.id })); }
 
 export type DraftState = 'pending_review' | 'pending_approval' | 'approved_for_publication' | 'authoritative' | 'rejected' | 'returned_to_review';
@@ -57,7 +58,11 @@ const toTask = (r: Row): Task => ({ id: r.id as string, kind: r.kind as string, 
 export class PgApprovalStore implements ApprovalStore {
   constructor(private readonly pool: pg.Pool | pg.PoolClient) {}
   async deleteDraft(id: string) { await this.pool.query('DELETE FROM decision_drafts WHERE id=$1', [id]); }
-  async withTransaction<T>(fn: (tx: ApprovalStore) => Promise<T>): Promise<T> { const client = await (this.pool as pg.Pool).connect(); try { await client.query('BEGIN'); const tx = new PgApprovalStore(client as never); const r = await fn(tx); await client.query('COMMIT'); return r; } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); } }
+  bindingStore?: PgBindingStore | undefined;
+  async withTransaction<T>(fn: (tx: ApprovalStore) => Promise<T>): Promise<T> { const client = await (this.pool as pg.Pool).connect(); try { await client.query('BEGIN'); const tx = new PgApprovalStore(client as never); tx.bindingStore = this.bindingStore; const r = await fn(tx); await client.query('COMMIT'); return r; } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); } }
+  async takeApproverLock(): Promise<void> { await this.pool.query('SELECT pg_advisory_xact_lock($1)', [904004n]); }
+  async listDecisionApproversTx(workstream: string): Promise<ServerBinding[]> { if (!this.bindingStore) throw unavailable('Decision approver binding lookup is missing; failing closed'); return this.bindingStore.listDecisionApproversTx(this.pool as pg.PoolClient, workstream); }
+  async loadBindingTx(accountId: string): Promise<ServerBinding> { if (!this.bindingStore) throw unavailable('Server binding lookup is missing; failing closed'); return this.bindingStore.loadBindingOn(this.pool as pg.PoolClient, accountId); }
   async createDraft(d: DecisionDraft) { try { await this.pool.query(`INSERT INTO decision_drafts (id,requester_id,editor_id,conversation_id,request_id,workstream,classification,document_type,target_path,branch,revision,revision_hash,policy_version,chain,state,source_classes,mixed_source_flag,idempotency_key,pr_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, [d.id, d.requesterId, d.editorId, d.conversationId, d.requestId, d.workstream, d.classification, d.documentType, d.targetPath, d.branch, d.revision, d.revisionHash, d.policyVersion, d.chain, d.state, JSON.stringify(d.sourceClasses), d.mixedSourceFlag, d.idempotencyKey, d.prNumber]); } catch (e: unknown) { if ((e as { code?: string }).code === '23505') throw conflict('Duplicate idempotency key'); throw e; } return d; }
   async getDraft(id: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM decision_drafts WHERE id=$1', [id]); return rows[0] ? toDraft(rows[0]) : null; }
   async findDraftByIdempotency(c: string, k: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM decision_drafts WHERE conversation_id=$1 AND idempotency_key=$2', [c, k]); return rows[0] ? toDraft(rows[0]) : null; }
@@ -87,8 +92,8 @@ export async function createStepTask(store: ApprovalStore, draft: DecisionDraft,
   const t = await store.createTask({ id: randomUUID(), kind, assigneeId, draftId: draft.id, draftRevision: draft.revision, step: step.step, status: assigneeId ? 'open' : 'pending', dueAt: null, escalated: false, createdAt: now, updatedAt: now });
   emitTask(events, 'task.created', t); return t;
 }
-export interface BindingLookup { listDecisionApprovers(workstream: string): Promise<ServerBinding[]>; }
-export interface DecideInput { taskId: string; actorId: string; decision: string; expectedRevision: number; comment: string; idempotencyKey: string; }
+export interface BindingLookup { listDecisionApprovers(workstream: string): Promise<ServerBinding[]>; listDecisionApproversTx?(client: unknown, workstream: string): Promise<ServerBinding[]>; }
+export interface DecideInput { taskId: string; actorId: string; decision: string; expectedRevision: number; comment: string; idempotencyKey: string; workstream?: string; documentType?: string; }
 export interface DecideResult { task: Task; draft: DecisionDraft; approval: Approval; nextTask: Task | null }
 export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessPolicy; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: BindingLookup; onApprovedForPublication?: (draft: DecisionDraft) => Promise<void>; events?: EventBus | undefined }, input: DecideInput): Promise<DecideResult> {
   if (!input.idempotencyKey || !input.decision) throw validationError('Idempotency key and decision are required');
@@ -121,25 +126,61 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   }
   const approval: Approval = { id: randomUUID(), draftId: draft.id, draftRevision: draft.revision, revisionHash: draft.revisionHash, step: step.step, actorId: input.actorId, decision: input.decision, authorityRecord, policyVersion: deps.policy.version, comment: input.comment ?? '', idempotencyKey: input.idempotencyKey, createdAt: new Date().toISOString() };
   const mutate = async (tx: ApprovalStore): Promise<DecideResult> => {
+    // Pg path: take the approver advisory lock (904004, same as grantRole)
+    // inside the transaction before any sole-approver/binding revalidation.
+    await (tx as { takeApproverLock?: () => Promise<void> }).takeApproverLock?.();
+    const loadBindingTx = async (id: string) => { const m = (tx as { loadBindingTx?: (id: string) => Promise<ServerBinding> }).loadBindingTx; return m ? m.call(tx, id) : deps.loadBinding(id); };
+    const approversTx = async (ws: string) => { const m = (tx as { listDecisionApproversTx?: (ws: string) => Promise<ServerBinding[]> }).listDecisionApproversTx; return m ? m.call(tx, ws) : deps.bindingLookup!.listDecisionApprovers(ws); };
+    // Decision 0004: re-validate inside the transaction against fresh state.
+    const curTask = await tx.getTask(input.taskId);
+    const curDraft = curTask?.draftId ? await tx.getDraft(curTask.draftId) : null;
+    if (!curTask || !curDraft || curTask.draftId !== draft.id) throw notFound('Task not found');
+    if (curTask.status === 'completed' || curTask.status === 'rejected' || curTask.status === 'closed') throw conflict('Task already resolved');
+    if (!curTask.assigneeId || curTask.assigneeId !== input.actorId) throw forbidden('Only the assigned assignee may decide');
+    if (input.expectedRevision !== curDraft.revision || curTask.draftRevision !== curDraft.revision) throw new AppError('stale_revision', 'Draft revision is stale');
+    if (input.actorId === curDraft.requesterId || input.actorId === curDraft.editorId) throw forbidden('Requester and editor cannot approve');
+    if (input.workstream !== undefined && input.workstream !== curDraft.workstream) throw validationError('Workstream does not match draft');
+    if (input.documentType !== undefined && input.documentType !== curDraft.documentType) throw validationError('Document type does not match draft');
+    const curChain = chainFor(deps.policy, curDraft.chain);
+    const priorTx = await tx.approvalsFor(curDraft.id, curDraft.revision);
+    const expectedStep = curChain[priorTx.length];
+    if (!expectedStep || expectedStep.step !== curTask.step) throw conflict('Task step is not the next step in the approval chain');
+    if (input.decision !== expectedStep.decision && input.decision !== 'reject') throw validationError(`Decision must be ${expectedStep.decision} or reject`);
+    if (priorTx.some((a) => a.actorId === input.actorId)) throw forbidden('Reviewers must be distinct');
+    const curBinding = await loadBindingTx(input.actorId);
+    if (!curBinding.active || curBinding.roleVersion !== curBinding.currentRoleVersion) throw forbidden('Stale or inactive binding');
+    if (!hasRole(curBinding, expectedStep.role, curDraft.workstream)) throw forbidden(`Actor lacks role ${expectedStep.role} for ${curDraft.workstream}`);
+    let txAuthority: string | null = null;
+    if (expectedStep.role === 'decision_approver') {
+      const authRec = (deps.policy.decision_authorities?.['first_release_decision_authority'] as { authority_record?: string } | undefined)?.authority_record;
+      if (!authRec) throw unavailable('Decision authority record is missing; failing closed');
+      if (!deps.bindingLookup && !(tx as { listDecisionApproversTx?: unknown }).listDecisionApproversTx) throw unavailable('Decision approver binding lookup is missing; failing closed');
+      const approvers = await approversTx(curDraft.workstream);
+      const distinct = [...new Set(approvers.filter((b) => b.active && hasRole(b, 'decision_approver', curDraft.workstream)).map((b) => b.accountId))];
+      if (distinct.length !== 1 || distinct[0] !== input.actorId) throw forbidden('Final approval requires the sole active decision approver');
+      txAuthority = authRec;
+    }
+    approval.draftRevision = curDraft.revision; approval.revisionHash = curDraft.revisionHash; approval.step = expectedStep.step; approval.authorityRecord = txAuthority;
     await tx.addApproval(approval);
     if (input.decision === 'reject') {
-      const done = await tx.updateTask(task.id, { status: 'rejected' });
-      const d = await tx.updateDraft(draft.id, { state: 'rejected' });
+      const done = await tx.updateTask(curTask.id, { status: 'rejected' });
+      const d = await tx.updateDraft(curDraft.id, { state: 'rejected' });
       return { task: done, draft: d, approval, nextTask: null };
     }
-    const done = await tx.updateTask(task.id, { status: 'completed' });
-    const idx = chain.indexOf(step);
-    if (idx === chain.length - 1) {
-      const d = await tx.updateDraft(draft.id, { state: 'approved_for_publication' });
+    const done = await tx.updateTask(curTask.id, { status: 'completed' });
+    const idx = curChain.indexOf(expectedStep);
+    if (idx === curChain.length - 1) {
+      const d = await tx.updateDraft(curDraft.id, { state: 'approved_for_publication' });
       return { task: done, draft: d, approval, nextTask: null };
     }
-    const nextStep = chain[idx + 1]!;
-    const assignee = await deps.resolveApprover(nextStep.role, draft.workstream);
-    const nextTask = await createStepTask(tx, draft, nextStep, assignee);
-    const d = await tx.updateDraft(draft.id, { state: nextStep.step === 'decision_approval' ? 'pending_approval' : 'pending_review' });
+    const nextStep = curChain[idx + 1]!;
+    const assignee = await deps.resolveApprover(nextStep.role, curDraft.workstream);
+    const nextTask = await createStepTask(tx, curDraft, nextStep, assignee);
+    const d = await tx.updateDraft(curDraft.id, { state: nextStep.step === 'decision_approval' ? 'pending_approval' : 'pending_review' });
     return { task: done, draft: d, approval, nextTask };
   };
   const result = deps.store.withTransaction ? await deps.store.withTransaction(mutate) : await mutate(deps.store);
+  // onApprovedForPublication (enqueues publication job) runs only after COMMIT and only when the decision succeeded above.
   if (result.draft.state === 'approved_for_publication' && deps.onApprovedForPublication) await deps.onApprovedForPublication(result.draft);
   emitTask(deps.events, 'task.updated', result.task); if (result.nextTask) emitTask(deps.events, 'task.created', result.nextTask);
   return result;

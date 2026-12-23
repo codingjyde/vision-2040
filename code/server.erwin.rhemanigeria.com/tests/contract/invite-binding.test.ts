@@ -65,7 +65,7 @@ test('7 uninvited email rejected, no auto-creation', async () => {
 test('8 HTTP invite: 201 shape, duplicate 409, validation 422, Decision 0004 409', async () => {
   const identity = new InMemoryIdentityStore(); const audit = new InMemoryAuditStore();
   const host = new InMemoryHostAdminStore({ users: [{ id: 'admin-1', googleEmail: 'admin@example.test', active: true, createdAt: '2026-01-01T00:00:00.000Z', lastLoginAt: null, lastActiveAt: null, suspendedAt: null, suspensionReason: null, roles: [{ id: 'g-admin', role: 'host_admin', workstream: null, documentType: null, active: true }] }] });
-  const deps: HostAdminDeps = { store: host, inviteStore: identity, audit, requireAccount: async (req) => { if (req.headers['x-test-account'] === 'admin-1') return { id: 'admin-1', session: { csrfToken: 'csrf-1' } }; throw new AppError('unauthenticated', 'no session'); } };
+  const deps: HostAdminDeps = { store: host, enabled: true, inviteStore: identity, audit, requireAccount: async (req) => { if (req.headers['x-test-account'] === 'admin-1') return { id: 'admin-1', session: { csrfToken: 'csrf-1' } }; throw new AppError('unauthenticated', 'no session'); } };
   const app = createHostAdminApp(deps);
   const headers = { 'x-test-account': 'admin-1', 'x-csrf-token': 'csrf-1', cookie: 'erwin-csrf=csrf-1' };
   const payload = { googleEmail: 'HTTP@Example.org', displayName: 'Http User', workstreams: ['WS01'], roles: [{ role: 'team_member', workstream: null }], reason: 'pilot' };
@@ -89,7 +89,7 @@ function inviteDeps(identity: InMemoryIdentityStore, audit: InMemoryAuditStore, 
     { id: "user-1", googleEmail: "user@example.test", active: true, createdAt: "2026-01-01T00:00:00.000Z", lastLoginAt: null, lastActiveAt: null, suspendedAt: null, suspensionReason: null, roles: [] },
   ] });
   const sessions: Record<string, string> = { "admin-1": "csrf-1", "user-1": "csrf-2" };
-  return { store: host, inviteStore: identity, audit, ...extra, requireAccount: async (req) => {
+  return { store: host, inviteStore: identity, audit, enabled: true, ...extra, requireAccount: async (req) => {
     const id = req.headers["x-test-account"]; if (typeof id !== "string" || !(id in sessions)) throw new AppError("unauthenticated", "no session");
     return { id, session: { csrfToken: sessions[id]! } };
   } };

@@ -22,6 +22,7 @@ export interface Config {
   zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFrom: string | undefined;
   operatorId: string | undefined;
   hostAdminEnabled: boolean;
+  hostAdminSessionTtlSeconds: number;
 }
 
 function requireHttpUrl(value: string, name: string): void {
@@ -38,6 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw validationError('Invalid PORT_WEB');
   const sessionTtlSeconds = Number(env.SESSION_TTL_SECONDS ?? 43200);
   if (!Number.isInteger(sessionTtlSeconds) || sessionTtlSeconds <= 0) throw validationError('Invalid SESSION_TTL_SECONDS');
+  const hostAdminSessionTtlSeconds = Number(env.HOST_ADMIN_SESSION_TTL_SECONDS ?? 900);
+  if (!Number.isInteger(hostAdminSessionTtlSeconds) || hostAdminSessionTtlSeconds <= 0 || hostAdminSessionTtlSeconds >= sessionTtlSeconds) throw validationError('Invalid HOST_ADMIN_SESSION_TTL_SECONDS (must be positive and shorter than SESSION_TTL_SECONDS)');
   const publicBaseUrl = env.PUBLIC_BASE_URL ?? 'http://127.0.0.1:3000';
   const googleRedirectUri = env.GOOGLE_REDIRECT_URI ?? 'http://127.0.0.1:3000/auth/google/callback';
   requireHttpUrl(publicBaseUrl, 'PUBLIC_BASE_URL');
@@ -71,6 +74,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
     zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
     operatorId: env.ERWIN_OPERATOR_ID || undefined,
+    // Explicit opt-in only: any value other than the string 'true' is disabled.
     hostAdminEnabled: env.HOST_ADMIN_ENABLED === 'true',
+    hostAdminSessionTtlSeconds: hostAdminSessionTtlSeconds,
   };
 }

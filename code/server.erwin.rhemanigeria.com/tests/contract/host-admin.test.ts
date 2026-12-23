@@ -21,7 +21,7 @@ function seed() {
 function deps(store = seed(), audit = new InMemoryAuditStore(), extra: Partial<HostAdminDeps> = {}): HostAdminDeps {
   const sessions: Record<string, string> = { 'admin-1': 'csrf-1', 'user-1': 'csrf-2' };
   return {
-    store, audit, ...extra,
+    store, audit, enabled: true, ...extra,
     requireAccount: async (req) => {
       const id = req.headers['x-test-account'];
       if (typeof id !== 'string' || !(id in sessions)) throw new AppError('unauthenticated', 'no session');
@@ -32,6 +32,11 @@ function deps(store = seed(), audit = new InMemoryAuditStore(), extra: Partial<H
 const csrfHeaders = { 'x-test-account': 'admin-1', 'x-csrf-token': 'csrf-1', cookie: 'erwin-csrf=csrf-1' };
 const admin = { 'x-test-account': 'admin-1' };
 
+test('enabled undefined registers nothing -> 404', async () => {
+  const app = createHostAdminApp(deps(seed(), new InMemoryAuditStore(), { enabled: undefined }));
+  assert.equal((await app.inject({ method: 'GET', url: '/api/host/users', headers: admin })).statusCode, 404);
+  await app.close();
+});
 test('disabled registers nothing -> 404', async () => {
   const app = createHostAdminApp(deps(seed(), new InMemoryAuditStore(), { enabled: false }));
   assert.equal((await app.inject({ method: 'GET', url: '/api/host/users', headers: admin })).statusCode, 404);
@@ -167,8 +172,8 @@ test('two-admin revoke own succeeds; suspended admin guard 403', async () => {
   const store = new InMemoryHostAdminStore({ users: [user('admin-1', [{ id: 'g1', role: 'host_admin', workstream: null, documentType: null, active: true }]), user('admin-2', [{ id: 'g2', role: 'host_admin', workstream: null, documentType: null, active: true }]), user('user-1')] });
   const app = createHostAdminApp(deps(store));
   assert.equal((await app.inject({ method: 'DELETE', url: '/api/host/users/admin-1/roles/g1', headers: csrfHeaders, payload: { reason: 'x' } })).statusCode, 200);
-  await store.suspendUser('admin-2', 'x', 'admin-1');
-  const d2 = deps(store); d2.requireAccount = async () => ({ id: 'admin-2', session: { csrfToken: 'csrf-1' } });
+  await store.suspendUser('user-1', 'x', 'admin-1');
+  const d2 = deps(store); d2.requireAccount = async () => ({ id: 'admin-1', session: { csrfToken: 'csrf-1' } });
   const app2 = createHostAdminApp(d2);
   assert.equal((await app2.inject({ method: 'GET', url: '/api/host/users', headers: admin })).statusCode, 403);
   await app.close(); await app2.close();

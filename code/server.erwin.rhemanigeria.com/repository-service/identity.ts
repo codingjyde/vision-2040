@@ -147,3 +147,17 @@ export async function authenticateClaims(store: IdentityStore, claims: VerifiedC
 export function isSessionValid(session: SessionRecord | null, now: Date = new Date()): boolean {
   return !!session && !session.revokedAt && new Date(session.expiresAt) > now;
 }
+export function isAccountUsable(account: AccountRecord | null | undefined): boolean {
+  return !!account && account.active && account.emailVerified && !!account.approvalRecord;
+}
+/** Centralised session+account resolution: a valid session alone is not enough. */
+export async function resolveSessionAccount(store: IdentityStore, sessionId: string | undefined, now: Date = new Date()): Promise<{ id: string; account: AccountRecord; session: SessionRecord }> {
+  if (!sessionId) throw unauthenticated('Authentication required');
+  const session = await store.findSession(sessionId);
+  if (!isSessionValid(session, now)) throw unauthenticated('Session expired');
+  if (!store.findAccountById) throw unauthenticated('Authentication required');
+  const account = await store.findAccountById(session!.accountId);
+  if (!isAccountUsable(account)) throw unauthenticated('Account inactive');
+  try { await store.touchLastActive?.(account!.id); } catch { /* best-effort throttled touch */ }
+  return { id: account!.id, account: account!, session: session! };
+}

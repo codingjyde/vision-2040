@@ -10,7 +10,7 @@
 import pg from 'pg';
 
 export const EVENT_CHANNEL = 'erwin_events';
-export const EVENT_TYPES = ['connected', 'heartbeat', 'request.queued', 'request.thinking', 'response.delta', 'response.completed', 'response.failed', 'task.created', 'task.updated', 'model.status'] as const;
+export const EVENT_TYPES = ['connected', 'heartbeat', 'request.queued', 'request.thinking', 'response.delta', 'response.completed', 'response.failed', 'task.created', 'task.updated', 'model.status', 'session.revoked'] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 export type ModelStatus = 'available' | 'degraded' | 'down' | 'fallback';
 
