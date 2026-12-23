@@ -1,5 +1,6 @@
+import { useEffect, useMemo, useState } from 'react';
 import { navigate } from '../router';
-import { createApiClient } from '../api/client';
+import { createApiClient, type ApiClient } from '../api/client';
 import { closeAllConnections } from '../realtime/events';
 
 export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boolean; size?: string }) {
@@ -10,19 +11,30 @@ export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boole
   );
 }
 
-// Ink bar, reversed white wordmark left, account display right. The server
-// exposes no /me endpoint, so the shell shows a generic "Signed in" label
-// once the /api/conversations probe succeeds; no user data is invented.
-export function ShellHeader({ accountLabel = 'Signed in' }: { accountLabel?: string }) {
+// Ink bar, reversed white wordmark left, account display right. Fetches
+// /api/me on load; shows "Signed in" until it resolves, and keeps that
+// fallback on non-401 errors. A 401 is handled by the client redirect.
+export function ShellHeader({ accountLabel, api }: { accountLabel?: string; api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
+  const [label, setLabel] = useState(accountLabel ?? 'Signed in');
+  const client = useMemo(() => api ?? createApiClient(), [api]);
+  useEffect(() => {
+    if (accountLabel !== undefined) return;
+    let cancelled = false;
+    void client.getMe().then(
+      (me) => { if (!cancelled) setLabel(me.displayName || me.email); },
+      () => { /* 401 redirects via client; other errors keep fallback */ },
+    );
+    return () => { cancelled = true; };
+  }, [client, accountLabel]);
   async function signOut() {
     closeAllConnections();
-    try { await createApiClient().logout(); } catch { /* redirect regardless */ }
+    try { await client.logout(); } catch { /* redirect regardless */ }
     window.location.assign('/');
   }
   return (
     <header className="shell-header erwin-on-ink">
       <Wordmark reversed />
-      <span className="account">{accountLabel}</span>
+      <span className="account">{label}</span>
       <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>
     </header>
   );
@@ -64,12 +76,12 @@ export function Tabs({ current, tasksUpdated = false }: {
   );
 }
 
-export function AppShell({ children, current, tasksUpdated }: {
-  children: React.ReactNode; current: 'dashboard' | 'conversations' | 'tasks'; tasksUpdated?: boolean;
+export function AppShell({ children, current, tasksUpdated, api }: {
+  children: React.ReactNode; current: 'dashboard' | 'conversations' | 'tasks'; tasksUpdated?: boolean; api?: Pick<ApiClient, 'getMe' | 'logout'>;
 }) {
   return (
     <div>
-      <ShellHeader />
+      <ShellHeader api={api} />
       <Tabs current={current} tasksUpdated={tasksUpdated} />
       <main className="frame">{children}</main>
     </div>

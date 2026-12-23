@@ -62,6 +62,8 @@ export interface ResponseRecord {
   createdAt: string;
 }
 
+export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
+
 export interface Operation {
   id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
@@ -141,6 +143,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   }
 
   return {
+    getMe: () => request<Me>('/api/me'),
     listConversations: () => request<{ conversations: Conversation[] }>('/api/conversations'),
     getConversation: (id: string) => request<{ conversation: Conversation; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}`),
     createConversation: (title = '') => request<Conversation>('/api/conversations', {

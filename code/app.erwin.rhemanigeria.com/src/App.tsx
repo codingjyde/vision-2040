@@ -9,9 +9,8 @@ import { TasksPage } from './pages/Tasks';
 import { APP_EVENTS_URL, connectEvents, isModelStatusValue, type ModelStatusValue } from './realtime/events';
 
 // Auth state is probed with the owner-only /api/conversations call. The
-// server has no /me endpoint, so a successful probe means "signed in" and
-// no account details are displayed. A 401 is handled by the client, which
-// redirects to the sign-in screen.
+// shell header displays the signed-in user from GET /api/me. A 401 is
+// handled by the client, which redirects to the sign-in screen.
 export function App({ api: apiProp }: { api?: ApiClient }) {
   const { route } = useRoute();
   const defaultApi = useMemo(() => createApiClient(), []);
