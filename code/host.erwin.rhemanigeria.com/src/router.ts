@@ -5,6 +5,7 @@ export type Route =
   | { name: 'sign-in' }
   | { name: 'users' }
   | { name: 'user-detail'; id: string }
+  | { name: 'user-preview'; id: string }
   | { name: 'errors' }
   | { name: 'features' }
   | { name: 'audit' };
@@ -12,6 +13,8 @@ export type Route =
 export function parseRoute(pathname: string): Route {
   if (pathname === '/' || pathname === '/login' || pathname === '/login/') return { name: 'sign-in' };
   if (pathname === '/users' || pathname === '/users/') return { name: 'users' };
+  const previewMatch = pathname.match(/^\/users\/([^/]+)\/preview\/?$/);
+  if (previewMatch) return { name: 'user-preview', id: decodeURIComponent(previewMatch[1]) };
   const userMatch = pathname.match(/^\/users\/([^/]+)\/?$/);
   if (userMatch) return { name: 'user-detail', id: decodeURIComponent(userMatch[1]) };
   if (pathname === '/errors' || pathname === '/errors/') return { name: 'errors' };

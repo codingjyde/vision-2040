@@ -5,7 +5,10 @@ import { HostShell, type HostTab } from './components/chrome';
 import { SignIn } from './pages/SignIn';
 import { UsersPage } from './pages/Users';
 import { UserDetailPage } from './pages/UserDetail';
-import { Placeholder } from './pages/Placeholder';
+import { PreviewPage } from './pages/Preview';
+import { ErrorsPage } from './pages/Errors';
+import { FeaturesPage } from './pages/Features';
+import { AuditLogPage } from './pages/AuditLog';
 
 // Access gate: probe /api/host/users on shell load.
 // 401 -> sign-in screen (not signed in); 403 -> access denied (signed in,
@@ -54,7 +57,7 @@ export function AccessGate({ api, children }: { api: ApiClient; children: React.
 }
 
 const TAB_BY_ROUTE: Record<string, HostTab> = {
-  users: 'Users', 'user-detail': 'Users', errors: 'Errors', features: 'Features', audit: 'Audit Log',
+  users: 'Users', 'user-detail': 'Users', 'user-preview': 'Users', errors: 'Errors', features: 'Features', audit: 'Audit Log',
 };
 
 export function App({ api }: { api?: ApiClient }) {
@@ -66,9 +69,10 @@ export function App({ api }: { api?: ApiClient }) {
       <HostShell current={TAB_BY_ROUTE[route.name] ?? 'Users'} api={client}>
         {route.name === 'users' && <UsersPage api={client} />}
         {route.name === 'user-detail' && <UserDetailPage api={client} id={route.id} />}
-        {route.name === 'errors' && <Placeholder title="Errors" />}
-        {route.name === 'features' && <Placeholder title="Features" />}
-        {route.name === 'audit' && <Placeholder title="Audit Log" />}
+        {route.name === 'user-preview' && <PreviewPage api={client} id={route.id} />}
+        {route.name === 'errors' && <ErrorsPage api={client} />}
+        {route.name === 'features' && <FeaturesPage api={client} />}
+        {route.name === 'audit' && <AuditLogPage api={client} />}
       </HostShell>
     </AccessGate>
   );

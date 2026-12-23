@@ -32,5 +32,12 @@ this app shows the "Host Admin is disabled" panel.
 - `npm test` — Vitest (mocked fetch).
 
 Chunk 1 covers the shell, access gate, and Users page (list, invite,
-suspend, reinstate). Errors, Features, Audit Log and the full user
-detail are registered routes completed in chunk 2.
+suspend, reinstate). Chunk 2 is complete: full user detail (role
+grants, revocation, permission history, point-in-time lookup),
+read-only Preview, Errors, Feature Flags, and the Audit Log. All
+pages use live `/api/host/*` data; there is no mock data.
+
+Preview renders JSON projections from
+`GET /api/host/preview/:userId/{dashboard,tasks,conversations}`, not
+server-rendered HTML. It is read-only: the page contains no mutation
+controls.

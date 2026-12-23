@@ -49,6 +49,36 @@ describe('API client', () => {
     expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users?status=suspended&search=ada&role=editor&cursor=2');
   });
 
+  it('revokeRole sends reason as query param with DELETE; grantRole posts body; both with CSRF', async () => {
+    document.cookie = 'erwin-csrf=tok';
+    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, { id: 'h1' }));
+    const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, baseUrl: '' });
+    await api.revokeRole('u 1', 'g/1', 'no longer needed');
+    expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users/u%201/roles/g%2F1?reason=no%20longer%20needed');
+    expect((fetchFn.mock.calls[0]![1] as RequestInit).method).toBe('DELETE');
+    expect(new Headers((fetchFn.mock.calls[0]![1] as RequestInit).headers).get('X-CSRF-Token')).toBe('tok');
+    await api.grantRole('u1', { role: 'editor', workstream: null, documentType: null, reason: 'trial' });
+    expect(fetchFn.mock.calls[1]![0]).toBe('/api/host/users/u1/roles');
+    expect(JSON.parse(String((fetchFn.mock.calls[1]![1] as RequestInit).body))).toEqual({ role: 'editor', workstream: null, documentType: null, reason: 'trial' });
+  });
+
+  it('builds history, point-in-time, errors, audit (fixed actorKind) and feature URLs', async () => {
+    const fetchFn: FetchMock = vi.fn(async () => jsonResponse(200, {}));
+    const api = createApiClient({ fetchFn: fetchFn as unknown as typeof fetch, baseUrl: '' });
+    await api.getRoleHistory('u1', { from: '2026-01-01T00:00:00Z', limit: 10, cursor: '3' });
+    expect(fetchFn.mock.calls[0]![0]).toBe('/api/host/users/u1/permissions/history?from=2026-01-01T00%3A00%3A00Z&limit=10&cursor=3');
+    await api.getPermissionsAt('u1', '2026-01-01T00:00:00.000Z');
+    expect(fetchFn.mock.calls[1]![0]).toContain('/api/host/users/u1/permissions/at?timestamp=');
+    await api.listErrors({ accountId: 'a1', source: 'web', limit: 5 });
+    expect(fetchFn.mock.calls[2]![0]).toBe('/api/host/errors?accountId=a1&source=web&limit=5');
+    await api.listAudit({ actorId: 'a1' });
+    expect(fetchFn.mock.calls[3]![0]).toBe('/api/host/audit?actorKind=host_admin&actorId=a1');
+    await api.setFeature('flag_x', false, 'off');
+    expect(fetchFn.mock.calls[4]![0]).toBe('/api/host/features/flag_x');
+    expect((fetchFn.mock.calls[4]![1] as RequestInit).method).toBe('PATCH');
+    expect(JSON.parse(String((fetchFn.mock.calls[4]![1] as RequestInit).body))).toEqual({ enabled: false, reason: 'off' });
+  });
+
   it('deriveUserStatus uses server fields only', () => {
     expect(deriveUserStatus({ active: true, suspendedAt: null, lastLoginAt: '2026-01-01' })).toBe('Active');
     expect(deriveUserStatus({ active: true, suspendedAt: null, lastLoginAt: null })).toBe('Invited / Pending');

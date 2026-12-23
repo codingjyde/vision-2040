@@ -49,6 +49,39 @@ export interface ListUsersResponse { users: HostUser[]; nextCursor?: string; }
 export interface InviteRoleInput { role: string; workstream?: string | null; documentType?: string | null; }
 export interface InviteInput { googleEmail: string; displayName?: string | null; workstreams: string[]; roles: InviteRoleInput[]; reason: string; }
 export interface InvitedUser { id: string; googleEmail: string; displayName: string | null; active: boolean; subject: null; emailVerified: boolean; roles: InviteRoleInput[]; workstreams: string[]; }
+export interface RoleGrantHistoryEntry {
+  id: string; accountId: string; grantId: string | null; role: string;
+  workstream: string | null; documentType: string | null;
+  action: 'granted' | 'revoked'; effectiveAt: string;
+  changedByAccountId: string | null; reason: string | null;
+}
+export interface HistoryQuery { from?: string; to?: string; limit?: number; cursor?: string; }
+export interface HistoryResponse { entries: RoleGrantHistoryEntry[]; nextCursor?: string; }
+export interface Reconstruction {
+  roles: { id: string | null; role: string; workstream: string | null; documentType: string | null; active: boolean }[];
+  workstreamGrants: string[]; documentReadGrants: string[];
+}
+export interface GrantRoleInput { role: string; workstream?: string | null; documentType?: string | null; reason: string; }
+export interface PreviewBase { userId: string; roles: HostRoleGrant[]; workstreams: string[]; }
+export interface PreviewDashboard extends PreviewBase { openTaskCount: number; tasks: unknown[]; conversations: unknown[]; }
+export interface PreviewTasks extends PreviewBase { tasks: unknown[]; }
+export interface PreviewConversations extends PreviewBase { conversations: unknown[]; }
+export interface ErrorEvent {
+  id: string; accountId: string | null; correlationId: string; source: 'server' | 'web';
+  route: string | null; category: string | null; message: string;
+  statusCode: number | null; occurredAt: string;
+}
+export interface ErrorEventDetail extends ErrorEvent { accountEmail?: string; }
+export interface ErrorsQuery { accountId?: string; category?: string; source?: 'server' | 'web'; from?: string; to?: string; limit?: number; cursor?: string; }
+export interface ErrorsResponse { events: ErrorEvent[]; nextCursor?: string; }
+export interface FeatureFlag { key: string; enabled: boolean; description: string | null; updatedAt: string; updatedByAccountId: string | null; }
+export interface AuditEvent {
+  id: string; actorAccountId: string | null; actorKind: string; action: string;
+  subjectType: string; subjectId: string; workstream: string | null;
+  correlationId: string; createdAt: string; detailHash: string | null;
+}
+export interface AuditQuery { actorId?: string; action?: string; subjectId?: string; from?: string; to?: string; limit?: number; cursor?: string; }
+export interface AuditResponse { events: AuditEvent[]; nextCursor?: string; }
 
 export function readCookie(name: string): string | undefined {
   if (typeof document === 'undefined') return undefined;
@@ -137,6 +170,52 @@ export function createApiClient(options: ApiClientOptions = {}) {
     inviteUser: (input: InviteInput) => request<InvitedUser>('/api/host/users/invite', { method: 'POST', body: JSON.stringify(input) }),
     suspendUser: (id: string, reason: string) => request<HostUser>(`/api/host/users/${encodeURIComponent(id)}/suspend`, { method: 'POST', body: JSON.stringify({ reason }) }),
     reinstateUser: (id: string, reason: string) => request<HostUser>(`/api/host/users/${encodeURIComponent(id)}/reinstate`, { method: 'POST', body: JSON.stringify({ reason }) }),
+    getRoleHistory: (id: string, query: HistoryQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.from) params.set('from', query.from);
+      if (query.to) params.set('to', query.to);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.cursor) params.set('cursor', query.cursor);
+      const qs = params.toString();
+      return request<HistoryResponse>(`/api/host/users/${encodeURIComponent(id)}/permissions/history${qs ? `?${qs}` : ''}`);
+    },
+    getPermissionsAt: (id: string, timestamp: string) =>
+      request<Reconstruction>(`/api/host/users/${encodeURIComponent(id)}/permissions/at?timestamp=${encodeURIComponent(timestamp)}`),
+    grantRole: (id: string, input: GrantRoleInput) =>
+      request<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/roles`, { method: 'POST', body: JSON.stringify(input) }),
+    revokeRole: (id: string, grantId: string, reason: string) =>
+      request<RoleGrantHistoryEntry>(`/api/host/users/${encodeURIComponent(id)}/roles/${encodeURIComponent(grantId)}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }),
+    previewDashboard: (userId: string) => request<PreviewDashboard>(`/api/host/preview/${encodeURIComponent(userId)}/dashboard`),
+    previewTasks: (userId: string) => request<PreviewTasks>(`/api/host/preview/${encodeURIComponent(userId)}/tasks`),
+    previewConversations: (userId: string) => request<PreviewConversations>(`/api/host/preview/${encodeURIComponent(userId)}/conversations`),
+    listErrors: (query: ErrorsQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.accountId) params.set('accountId', query.accountId);
+      if (query.category) params.set('category', query.category);
+      if (query.source) params.set('source', query.source);
+      if (query.from) params.set('from', query.from);
+      if (query.to) params.set('to', query.to);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.cursor) params.set('cursor', query.cursor);
+      const qs = params.toString();
+      return request<ErrorsResponse>(`/api/host/errors${qs ? `?${qs}` : ''}`);
+    },
+    getError: (id: string) => request<ErrorEventDetail>(`/api/host/errors/${encodeURIComponent(id)}`),
+    listAudit: (query: AuditQuery = {}) => {
+      const params = new URLSearchParams();
+      params.set('actorKind', 'host_admin');
+      if (query.actorId) params.set('actorId', query.actorId);
+      if (query.action) params.set('action', query.action);
+      if (query.subjectId) params.set('subjectId', query.subjectId);
+      if (query.from) params.set('from', query.from);
+      if (query.to) params.set('to', query.to);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.cursor) params.set('cursor', query.cursor);
+      return request<AuditResponse>(`/api/host/audit?${params.toString()}`);
+    },
+    listFeatures: () => request<FeatureFlag[]>('/api/host/features'),
+    setFeature: (key: string, enabled: boolean, reason: string) =>
+      request<FeatureFlag>(`/api/host/features/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify({ enabled, reason }) }),
     logout: () => request<void>('/auth/logout', { method: 'POST' }),
   };
 }
