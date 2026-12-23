@@ -36,9 +36,9 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
     assert.equal(dup.replay, true);
     assert.equal(dup.request.id, request.id);
 
-    const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', text: 'campus target' });
+    const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', });
     // Duplicate enqueue returns the existing operation via getOperationById.
-    const again = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', text: 'campus target' });
+    const again = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', });
     assert.equal(again.id, op.id);
 
     const { generation, embeddings } = await buildFixtureGeneration();
@@ -52,7 +52,7 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
     };
     const claimed = await claimJob(jobs, 'w-pg');
     assert.ok(claimed);
-    claimed!.payload = { ...claimed!.payload, text: '' }; // exercise getRequestById fallback
+    claimed!.payload = { ...claimed!.payload, }; // exercise getRequestById fallback
     const res = await dispatchJob(claimed!, { conversations: deps as never });
     assert.equal(res.dispatched, true);
     const done = await store.getOperation(op.id, owner);
@@ -77,4 +77,24 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
     await pool!.query('DELETE FROM accounts WHERE id IN ($1,$2)', [owner, other]).catch(() => undefined);
     await pool!.end();
   }
+});
+
+test("PG-gated: submitRequest atomic, completeResponse persists citations, getRequestById owner/sources", { skip }, async () => {
+  const pool = createPool(url!); assert.ok(pool);
+  const owner = 'pg-sub-' + randomUUID();
+  await pool!.query("INSERT INTO accounts (id, issuer, subject, google_email, active) VALUES ($1,'fixture','pg-sub','sub@example.invalid',true) ON CONFLICT (id) DO NOTHING", [owner]);
+  const store = new PgConversationStore(pool!);
+  try {
+    const conv = await store.create(owner, "PG submit");
+    const sub = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: "ks1", text: "hello", correlationId: "c1" });
+    assert.equal(sub.replay, false);
+    const dup = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: "ks1", text: "hello", correlationId: "c1" });
+    assert.equal(dup.replay, true);
+    await store.completeResponse(sub.operation.id, { id: randomUUID(), requestId: sub.request.id, conversationId: conv.id, text: "answer", servingModel: "fixture-chat-1", citations: [{ documentId: "doc-1" }], degraded: false, createdAt: new Date().toISOString() });
+    const got = await store.getRequestById(sub.request.id);
+    assert.equal(got?.ownerId, owner);
+    assert.deepEqual(got?.sources, ["doc-1"]);
+    const op = await store.getOperationById(sub.operation.id);
+    assert.equal(op?.status, "completed");
+  } finally { await pool!.end(); }
 });

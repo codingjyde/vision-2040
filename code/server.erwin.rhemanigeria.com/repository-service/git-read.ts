@@ -19,6 +19,7 @@ export class LocalGitRunner implements GitRunner {
 export interface GitReadService {
   resolveAuthoritativeCommit(ref: string): Promise<string>;
   readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>;
+  isKnownCommit?(hash: string): Promise<boolean>;
 }
 
 export function isValidRepoPath(path: string): boolean {
@@ -32,6 +33,10 @@ export class GitReadBoundary implements GitReadService {
       const { stdout } = await this.runner.run(['rev-parse', '--verify', `${ref}^{commit}`], this.repoDir);
       return stdout.trim();
     } catch { throw unavailable('Authoritative ref could not be resolved'); }
+  }
+  async isKnownCommit(hash: string): Promise<boolean> {
+    if (!/^[0-9a-f]{40}$/.test(hash)) return false;
+    try { await this.runner.run(['cat-file', '-e', `${hash}^{commit}`], this.repoDir); return true; } catch { return false; }
   }
   async readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string> {
     if (!/^[0-9a-f]{40}$/.test(commit) || !isValidRepoPath(path)) throw unavailable('Invalid blob request');

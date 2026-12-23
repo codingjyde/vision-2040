@@ -64,6 +64,7 @@ export interface ResponseRecord {
   createdAt: string;
 }
 
+export interface FeatureFlag { key: string; enabled: boolean }
 export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
 
 export interface Operation {
@@ -167,6 +168,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     getOperation: (id: string) => request<Operation>(`/api/operations/${encodeURIComponent(id)}`),
     exportConversation: (id: string) => request<{ conversation: Conversation; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}/export`),
     deleteConversation: (id: string) => request<void>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    getFeatures: () => request<{ features: FeatureFlag[] }>('/api/features'),
     logout: () => request<void>('/auth/logout', { method: 'POST' }, { suppressUnauthenticatedRedirect: true }),
   };
 }

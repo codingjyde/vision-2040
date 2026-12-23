@@ -17,7 +17,7 @@ export interface Config {
   demoMode: boolean; fixtureMode: boolean; syntheticOnly: boolean;
   providerBaseUrl: string | undefined; providerApiKey: string | undefined;
   chatModel: string | undefined; embedModel: string | undefined;
-  fallbackModels: string[]; egressContentClasses: string[];
+  fallbackModels: string[]; egressContentClasses: string[]; providerApprovals: { provider: string; model: string; contentClass: string }[];
   githubToken: string | undefined; githubRepo: string | undefined;
   zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFrom: string | undefined;
   operatorId: string | undefined;
@@ -31,6 +31,14 @@ function requireHttpUrl(value: string, name: string): void {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw validationError(`${name} must use http(s)`);
 }
 
+export function parseProviderApprovals(raw: string | undefined): { provider: string; model: string; contentClass: string }[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.filter((a): a is { provider: string; model: string; contentClass: string } => !!a && typeof (a as Record<string, unknown>).provider === 'string' && typeof (a as Record<string, unknown>).model === 'string' && typeof (a as Record<string, unknown>).contentClass === 'string').map((a) => ({ provider: a.provider, model: a.model, contentClass: a.contentClass }));
+  } catch { /* fall through to provider:model:class list */ }
+  return raw.split(',').map((s) => s.trim()).filter(Boolean).map((s) => { const [provider, model, contentClass] = s.split(':'); return provider && model && contentClass ? { provider, model, contentClass } : null; }).filter((a): a is { provider: string; model: string; contentClass: string } => !!a);
+}
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const nodeEnv = env.NODE_ENV ?? 'development';
   const mode = parseMode(env.MODE); // validated before any other field is trusted
@@ -70,7 +78,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     chatModel: env.CHAT_MODEL || undefined,
     embedModel: env.EMBED_MODEL || undefined,
     fallbackModels: (env.PROVIDER_FALLBACK_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-    egressContentClasses: (env.EGRESS_CONTENT_CLASSES ?? 'team,workstream,restricted').split(',').map((s) => s.trim()).filter(Boolean),
+    egressContentClasses: (env.EGRESS_CONTENT_CLASSES ?? 'team,workstream').split(',').map((s) => s.trim()).filter((s) => s !== 'restricted'),
+    providerApprovals: parseProviderApprovals(env.PROVIDER_APPROVALS),
     githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
     zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
     operatorId: env.ERWIN_OPERATOR_ID || undefined,

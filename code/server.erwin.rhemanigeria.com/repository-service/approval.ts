@@ -185,10 +185,11 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   emitTask(deps.events, 'task.updated', result.task); if (result.nextTask) emitTask(deps.events, 'task.created', result.nextTask);
   return result;
 }
-export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
+export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined; verifyRevisionHash?: ((hash: string) => Promise<boolean>) | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
   const draft = await deps.store.getDraft(draftId); if (!draft) throw notFound('Draft not found');
   if (draft.state === 'authoritative' || draft.state === 'rejected') throw conflict('Draft cannot be revised in state ' + draft.state);
   if (editorId !== draft.requesterId && editorId !== draft.editorId) throw forbidden('Only requester or editor may revise');
+  if (deps.verifyRevisionHash && !(await deps.verifyRevisionHash(revisionHash))) throw validationError('revisionHash is not verifiable in Git');
   const next = await deps.store.updateDraft(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId });
   const open = (await deps.store.tasksForDraft(draftId)).filter((t) => t.status === 'open' || t.status === 'pending');
   for (const t of open) {

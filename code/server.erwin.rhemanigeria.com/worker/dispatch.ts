@@ -19,13 +19,14 @@ export interface DispatchResult { dispatched: boolean; kind: string; reason?: st
 export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<DispatchResult> {
   switch (job.kind) {
     case 'answer-request':
-      await processRequestJob(deps.conversations, { payload: job.payload });
+      await processRequestJob(deps.conversations, { payload: job.payload, attemptToken: job.attemptToken, id: job.id });
       return { dispatched: true, kind: job.kind };
     case 'reconcile-index': {
-      if (!deps.reconcileState) return { dispatched: false, kind: job.kind, reason: 'no reconcile state configured' };
+      if (!deps.reconcileState) throw new Error('reconcile-index job requires a configured reconcile state (PgGenerationStore + verified head resolver); failing closed');
       const event = job.payload.event as CommitEvent | undefined;
-      if (!event) return { dispatched: false, kind: job.kind, reason: 'reconcile job payload missing event' };
-      await handleReconcileJob(deps.reconcileState, event);
+      if (!event) throw new Error('reconcile job payload missing event');
+      const result = await handleReconcileJob(deps.reconcileState, event);
+      if (!result.applied) throw new Error(`reconcile-index not applied: ${result.reason ?? 'unverified head'}`);
       return { dispatched: true, kind: job.kind };
     }
     case 'publish-draft': {

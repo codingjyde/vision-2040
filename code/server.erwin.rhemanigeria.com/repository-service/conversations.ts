@@ -7,22 +7,26 @@ import type { JobStore } from '../worker/jobs.js';
 import { enqueueJob } from '../worker/jobs.js';
 
 export interface Conversation { id: string; ownerId: string; title: string; createdAt: string }
-export interface RequestRecord { id: string; conversationId: string; idempotencyKey: string; text: string; createdAt: string }
+export interface CitedSource { documentId: string; workstream?: string | null; classification?: string | null }
+export interface RequestRecord { id: string; conversationId: string; ownerId?: string; idempotencyKey: string; text: string; createdAt: string; sources?: string[] }
 export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; degraded: boolean; createdAt: string }
-export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string }
+export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string; operationKey?: string }
+export interface WriteFence { attemptToken?: string; jobStore?: JobStore }
 export interface ConversationStore {
   create(ownerId: string, title: string): Promise<Conversation>;
   getOwned(id: string, ownerId: string): Promise<Conversation>;
-  createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string): Promise<{ request: RequestRecord; replay: boolean }>;
+  createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]): Promise<{ request: RequestRecord; replay: boolean }>;
+  submitRequest?(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }): Promise<{ request: RequestRecord; replay: boolean; operation: OperationRecord }>;
+  completeResponse?(operationId: string, response: ResponseRecord, fence?: WriteFence): Promise<void>;
   getRequestById(requestId: string): Promise<RequestRecord | null>;
   listOwned(ownerId: string): Promise<Conversation[]>;
-  recordResponse(r: ResponseRecord): Promise<void>;
+  recordResponse(r: ResponseRecord, fence?: WriteFence): Promise<void>;
   responseForRequest(requestId: string): Promise<ResponseRecord | null>;
   createOperation(o: OperationRecord): Promise<void>;
   getOperation(id: string, ownerId: string): Promise<OperationRecord>;
   getOperationById(id: string): Promise<OperationRecord | null>;
   operationForRequest?(requestId: string): Promise<OperationRecord | null>;
-  updateOperation(id: string, patch: Partial<OperationRecord>): Promise<void>;
+  updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence): Promise<void>;
   listResponses(conversationId: string, ownerId: string): Promise<ResponseRecord[]>;
   deleteConversation(id: string, ownerId: string): Promise<void>;
 }
@@ -33,12 +37,22 @@ export class InMemoryConversationStore implements ConversationStore {
   operations = new Map<string, OperationRecord>();
   async create(ownerId: string, title: string): Promise<Conversation> { const c: Conversation = { id: randomUUID(), ownerId, title, createdAt: new Date().toISOString() }; this.conversations.set(c.id, c); return c; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const c = this.conversations.get(id); if (!c || c.ownerId !== ownerId) throw notFound('Conversation not found'); return c; }
-  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string) {
+  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
     await this.getOwned(conversationId, ownerId);
     for (const r of this.requests.values()) if (r.conversationId === conversationId && r.idempotencyKey === idempotencyKey) return { request: r, replay: true };
-    const req: RequestRecord = { id: randomUUID(), conversationId, idempotencyKey, text, createdAt: new Date().toISOString() };
+    const req: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}) };
     this.requests.set(req.id, req); return { request: req, replay: false };
   }
+  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+    const key = `answer:${args.conversationId}:${args.idempotencyKey}`;
+    for (const r of this.requests.values()) if (r.conversationId === args.conversationId && r.idempotencyKey === args.idempotencyKey) { const op = [...this.operations.values()].find((o) => o.requestId === r.id); if (op) return { request: r, replay: true, operation: op }; }
+    await this.getOwned(args.conversationId, args.ownerId);
+    const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}) };
+    const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued', operationKey: key };
+    this.requests.set(req.id, req); this.operations.set(op.id, op); return { request: req, replay: false, operation: op };
+  }
+  private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken || !fence.jobStore) return; const op = this.operations.get(operationId); if (!op?.operationKey) return; const job = await fence.jobStore.findByOperationKey(op.operationKey); if (!job || job.status !== 'claimed' || job.attemptToken !== fence.attemptToken || !job.leaseExpiresAt || job.leaseExpiresAt <= new Date().toISOString()) throw conflict('Stale attempt token: job lease is no longer active'); }
+  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) { await this.checkFence(operationId, fence); await this.recordResponse(response); const req = this.requests.get(response.requestId); if (req) req.sources = [...new Set(response.citations.map((c) => (c as { documentId?: unknown })?.documentId).filter((v): v is string => typeof v === 'string'))]; await this.updateOperation(operationId, { status: 'completed', responseId: response.id }, fence); }
   async getRequestById(requestId: string) { return this.requests.get(requestId) ?? null; }
   async listOwned(ownerId: string) { return [...this.conversations.values()].filter((c) => c.ownerId === ownerId); }
   async recordResponse(r: ResponseRecord) { this.responses.set(r.id, r); }
@@ -47,7 +61,7 @@ export class InMemoryConversationStore implements ConversationStore {
   async getOperation(id: string, ownerId: string) { const o = this.operations.get(id); if (!o || o.ownerId !== ownerId) throw notFound('Operation not found'); return o; }
   async getOperationById(id: string) { return this.operations.get(id) ?? null; }
   async operationForRequest(requestId: string) { return [...this.operations.values()].find((o) => o.requestId === requestId) ?? null; }
-  async updateOperation(id: string, patch: Partial<OperationRecord>) { const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); Object.assign(o, patch); }
+  async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) { await this.checkFence(id, fence); const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); Object.assign(o, patch); }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); return [...this.responses.values()].filter((r) => r.conversationId === conversationId); }
   async deleteConversation(id: string, ownerId: string) {
     await this.getOwned(id, ownerId);
@@ -62,7 +76,8 @@ type Row = Record<string, unknown>;
 const ts = (v: unknown): string => v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : '';
 const str = (v: unknown): string => typeof v === 'string' ? v : '';
 const mapConversation = (r: Row): Conversation => ({ id: str(r.id), ownerId: str(r.owner_id), title: str(r.title), createdAt: ts(r.created_at) });
-const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at) });
+const citationDocumentIds = (v: unknown): string[] => { if (!Array.isArray(v)) return []; const ids: string[] = []; for (const c of v) { if (typeof c === 'string') ids.push(c); else if (c && typeof c === 'object' && typeof (c as { documentId?: unknown }).documentId === 'string') ids.push((c as { documentId: string }).documentId); } return [...new Set(ids)]; };
+const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), ...(typeof r.owner_id === 'string' ? { ownerId: str(r.owner_id) } : {}), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at), sources: citationDocumentIds(r.citations ?? r.response_citations) });
 const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], degraded: r.degraded === true, createdAt: ts(r.created_at) });
 const mapOperation = (r: Row): OperationRecord => {
   const op: OperationRecord = { id: str(r.id), ownerId: str(r.owner_id), conversationId: str(r.conversation_id), requestId: str(r.request_id), status: (r.status as OperationRecord['status']) ?? 'queued' };
@@ -74,13 +89,13 @@ export class PgConversationStore implements ConversationStore {
   constructor(private readonly pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }> }) {}
   async create(ownerId: string, title: string) { const id = randomUUID(); await this.pool.query('INSERT INTO conversations (id, owner_id, title) VALUES ($1,$2,$3)', [id, ownerId, title]); return { id, ownerId, title, createdAt: new Date().toISOString() }; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Conversation not found'); return mapConversation(rows[0]); }
-  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string) {
+  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
     await this.getOwned(conversationId, ownerId);
     const { rows } = await this.pool.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [conversationId, idempotencyKey]);
     if (rows[0]) return { request: mapRequest(rows[0]), replay: true };
-    const request: RequestRecord = { id: randomUUID(), conversationId, idempotencyKey, text, createdAt: new Date().toISOString() };
+    const request: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}) };
     try {
-      await this.pool.query('INSERT INTO requests (id, conversation_id, idempotency_key, text) VALUES ($1,$2,$3,$4)', [request.id, conversationId, idempotencyKey, text]);
+      await this.pool.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations) VALUES ($1,$2,$3,$4,$5)', [request.id, conversationId, idempotencyKey, text, JSON.stringify(sources ?? [])]);
     } catch (e) {
       if ((e as { code?: string }).code === '23505') {
         const again = await this.pool.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [conversationId, idempotencyKey]);
@@ -90,20 +105,53 @@ export class PgConversationStore implements ConversationStore {
     }
     return { request, replay: false };
   }
-  async getRequestById(requestId: string) { const { rows } = await this.pool.query('SELECT * FROM requests WHERE id=$1', [requestId]); return rows[0] ? mapRequest(rows[0]) : null; }
+  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+    const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
+    if (typeof connect !== 'function') { const { request, replay } = await this.createRequest(args.conversationId, args.ownerId, args.idempotencyKey, args.text, args.sources); const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: request.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` }; await this.createOperation(op); return { request, replay, operation: op }; }
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      const owned = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2', [args.conversationId, args.ownerId]);
+      if (!owned.rows[0]) throw notFound('Conversation not found');
+      const existing = await tx.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [args.conversationId, args.idempotencyKey]);
+      if (existing.rows[0]) { const req = mapRequest(existing.rows[0]); const ops = await tx.query('SELECT * FROM operations WHERE request_id=$1', [req.id]); await tx.query('COMMIT'); return { request: req, replay: true, operation: ops.rows[0] ? mapOperation(ops.rows[0]) : { id: '', ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued' as const } }; }
+      const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}) };
+      const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` };
+      await tx.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations) VALUES ($1,$2,$3,$4,$5)', [req.id, args.conversationId, args.idempotencyKey, args.text, JSON.stringify(args.sources ?? [])]);
+      await tx.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5)', [op.id, op.ownerId, op.conversationId, op.requestId, op.status]);
+      await tx.query('INSERT INTO worker_jobs (id, operation_key, kind, payload, status, attempt_token, claimed_by, lease_expires_at, attempts, max_attempts, available_at, correlation_id) VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,0,3,NULL,$6)', [randomUUID(), op.operationKey, 'answer-request', JSON.stringify({ conversationId: args.conversationId, requestId: req.id, operationId: op.id }), 'pending', args.correlationId]);
+      await tx.query('COMMIT'); return { request: req, replay: false, operation: op };
+    } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
+  }
+  async getRequestById(requestId: string) { const { rows } = await this.pool.query('SELECT r.*, c.owner_id, resp.citations AS response_citations FROM requests r JOIN conversations c ON c.id = r.conversation_id LEFT JOIN responses resp ON resp.request_id = r.id AND resp.id = (SELECT id FROM responses WHERE request_id = r.id ORDER BY created_at DESC LIMIT 1) WHERE r.id=$1', [requestId]); if (!rows[0]) return null; const rec = mapRequest(rows[0]); if (!rec.sources?.length && Array.isArray(rows[0].response_citations)) rec.sources = citationDocumentIds(rows[0].response_citations); return rec; }
   async listOwned(ownerId: string) { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE owner_id=$1 ORDER BY created_at', [ownerId]); return rows.map(mapConversation); }
+  private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken) return; const { rows } = await this.pool.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); }
+  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) {
+    const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
+    if (typeof connect !== 'function') { await this.checkFence(operationId, fence); await this.recordResponse(response); await this.updateOperation(operationId, { status: 'completed', responseId: response.id }, fence); return; }
+    const tx = await connect.call(this.pool);
+    try { await tx.query('BEGIN'); if (fence?.attemptToken) { const chk = await tx.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!chk.rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); } await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), response.degraded]); await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [response.requestId, JSON.stringify(citationDocumentIds(response.citations))]); await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, response.id]); await tx.query('COMMIT'); } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
+  }
   async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), r.degraded]); }
   async responseForRequest(requestId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE request_id=$1', [requestId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async createOperation(o: OperationRecord) { await this.pool.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [o.id, o.ownerId, o.conversationId, o.requestId, o.status]); }
   async getOperation(id: string, ownerId: string): Promise<OperationRecord> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Operation not found'); return mapOperation(rows[0]); }
   async getOperationById(id: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1', [id]); return rows[0] ? mapOperation(rows[0]) : null; }
   async operationForRequest(requestId: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE request_id=$1', [requestId]); return rows[0] ? mapOperation(rows[0]) : null; }
-  async updateOperation(id: string, patch: Partial<OperationRecord>) { await this.pool.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null]); }
+  async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) {
+    if (fence?.attemptToken) {
+      const res = await this.pool.query("UPDATE operations o SET status=$2, error_category=$3, response_id=COALESCE($4, o.response_id), updated_at=now() FROM worker_jobs j WHERE o.id=$1 AND j.payload->>'operationId' = o.id AND j.attempt_token=$5 AND j.status='claimed' AND j.lease_expires_at > now()", [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null, fence.attemptToken]);
+      if (res.rowCount === 0) throw conflict('Stale attempt token: job lease is no longer active');
+      return;
+    }
+    const res = await this.pool.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null]);
+    if (res.rowCount === 0) throw notFound('Operation not found');
+  }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
   async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }
 }
 // Enqueue a request for async answering; returns the operation id.
-export async function enqueueRequest(store: ConversationStore, jobs: JobStore, args: { conversationId: string; ownerId: string; requestId: string; idempotencyKey: string; correlationId: string; text?: string }): Promise<OperationRecord> {
+export async function enqueueRequest(store: ConversationStore, jobs: JobStore, args: { conversationId: string; ownerId: string; requestId: string; idempotencyKey: string; correlationId: string }): Promise<OperationRecord> {
   const key = `answer:${args.conversationId}:${args.idempotencyKey}`;
   const existing = await jobs.findByOperationKey(key);
   if (existing) {
@@ -112,7 +160,7 @@ export async function enqueueRequest(store: ConversationStore, jobs: JobStore, a
   }
   const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: args.requestId, status: 'queued' };
   await store.createOperation(op);
-  await enqueueJob(jobs, 'answer-request', key, { operationId: op.id, conversationId: args.conversationId, requestId: args.requestId, text: args.text ?? '' }, args.correlationId);
+  await enqueueJob(jobs, 'answer-request', key, { operationId: op.id, conversationId: args.conversationId, requestId: args.requestId }, args.correlationId);
   return op;
 }
 export function assertOwner(resourceOwnerId: string, accountId: string): void { if (resourceOwnerId !== accountId) throw conflict('Owner mismatch'); }

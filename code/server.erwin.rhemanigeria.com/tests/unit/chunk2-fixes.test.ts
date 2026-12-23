@@ -62,8 +62,10 @@ test('agent uses most restrictive hit class for egress; egress-eligible check is
     { chunk: { text: 'team passage' }, document: { id: 'd1', classification: 'team' } },
     { chunk: { text: 'restricted passage' }, document: { id: 'd2', classification: 'restricted' } },
   ] as never;
-  await agent.answer('q', hits, { synthetic: true });
-  assert.equal(gw.calls[0]!.contentClass, 'restricted');
+  await assert.rejects(agent.answer('q', hits, { synthetic: true }), AppError); // restricted requires explicit approval
+  const approved = { ...fixtureEgressPolicy(), providerApprovals: [{ provider: 'fixture://local', model: 'fixture-chat-1', contentClass: 'restricted' }] };
+  const gwApproved = new FixtureGateway(); await new ErwinAgent(gwApproved, approved, 'fixture://local', 'fixture-chat-1').answer('q', hits, { synthetic: true });
+  assert.equal(gwApproved.calls[0]!.contentClass, 'restricted');
   const strictPolicy = { ...fixtureEgressPolicy(), approvedContentClasses: ['team'] };
   const agent2 = new ErwinAgent(new FixtureGateway(), strictPolicy, 'fixture://local', 'fixture-chat-1');
   await assert.rejects(agent2.answer('q', hits, { synthetic: true }), AppError);
@@ -148,13 +150,13 @@ test('enqueue payload carries request text; dispatchJob answers via stored reque
   };
   const conv = await store.create('alice', 'T');
   const { request } = await store.createRequest(conv.id, 'alice', 'k1', 'campus target');
-  const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: 'alice', requestId: request.id, idempotencyKey: 'k1', correlationId: 'c', text: 'campus target' });
+  const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: 'alice', requestId: request.id, idempotencyKey: 'k1', correlationId: 'c', });
   const job = await jobs.findByOperationKey(`answer:${conv.id}:k1`);
-  assert.equal(job!.payload.text, 'campus target');
+  assert.equal('text' in job!.payload, false);
   const claimed = await claimJob(jobs, 'w1');
   assert.ok(claimed);
   // Simulate a queued job whose payload lost the text: dispatch must fall back to the stored request.
-  claimed!.payload = { ...claimed!.payload, text: '' };
+  claimed!.payload = { ...claimed!.payload, };
   const res = await dispatchJob(claimed!, { conversations: deps as never });
   assert.equal(res.dispatched, true);
   const done = await store.getOperation(op.id, 'alice');
@@ -177,8 +179,8 @@ test('processRequestJob falls back to lexical degraded when embed fails; normal 
   };
   const conv = await store.create('alice', 'T');
   const { request } = await store.createRequest(conv.id, 'alice', 'k9', 'campus target');
-  const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: 'alice', requestId: request.id, idempotencyKey: 'k9', correlationId: 'c', text: 'campus target' });
-  await processRequestJob(deps as never, { payload: { operationId: op.id, requestId: request.id, conversationId: conv.id, text: 'campus target' } });
+  const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: 'alice', requestId: request.id, idempotencyKey: 'k9', correlationId: 'c', });
+  await processRequestJob(deps as never, { payload: { operationId: op.id, requestId: request.id, conversationId: conv.id, } });
   const done = await store.getOperation(op.id, 'alice');
   assert.equal(done.status, 'completed');
   const resp = await store.responseForRequest(request.id);

@@ -58,7 +58,28 @@ const parseEmbedding = (v: unknown): number[] | null => {
   return null;
 };
 export class PgGenerationStore {
-  constructor(private readonly pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }> }) {}
+  constructor(private readonly pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }>, connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }) {}
+  /** Atomically insert generation + documents + chunks (with embeddings)
+   *  and activate it (verified=true, activated_at=now). On any failure the
+   *  transaction rolls back and the caller must fail the job. */
+  async publishGeneration(gen: IndexGeneration): Promise<void> {
+    const connect = this.pool.connect;
+    const run = async (q: { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }> }) => {
+      const existing = await q.query('SELECT head_sequence FROM index_generations WHERE verified ORDER BY head_sequence DESC LIMIT 1');
+      if (existing.rows[0] && Number(existing.rows[0].head_sequence) >= gen.headSequence) throw new Error('stale generation cannot replace a newer one');
+      await q.query('INSERT INTO index_generations (id, head, head_sequence, profile_id, verified, activated_at) VALUES ($1,$2,$3,$4,true,now())', [gen.id, gen.head, gen.headSequence, gen.profile.model]);
+      for (const d of gen.documents.values()) {
+        await q.query('INSERT INTO indexed_documents (generation_id, document_id, path, blob, commit, version, status, classification, workstream, retrieval, kind, state) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)', [gen.id, d.id, d.path, d.blob, d.commit, d.version, d.status, d.classification, d.workstream, d.retrieval, d.kind, d.state]);
+      }
+      for (const c of gen.chunks) {
+        const emb = gen.embeddings?.get(c.id);
+        await q.query('INSERT INTO chunks (generation_id, chunk_id, document_id, ordinal, locator, lexical_text, embedding, profile_id, availability) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [gen.id, c.id, c.documentId, c.ordinal, c.locator, c.embeddingInput, emb ? JSON.stringify(emb) : null, gen.profile.model, c.status]);
+      }
+    };
+    if (typeof connect !== 'function') { await run(this.pool); return; }
+    const tx = await connect.call(this.pool);
+    try { await tx.query('BEGIN'); await run(tx); await tx.query('COMMIT'); } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
+  }
   async loadActive(): Promise<IndexGeneration | null> {
     const { rows } = await this.pool.query('SELECT * FROM index_generations WHERE verified ORDER BY head_sequence DESC LIMIT 1');
     const g = rows[0];

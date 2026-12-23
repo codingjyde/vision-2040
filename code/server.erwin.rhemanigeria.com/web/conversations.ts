@@ -4,7 +4,8 @@
 // double-submit when a session cookie is present.
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { unauthenticated, validationError, notFound, conflict, forbidden } from '../common/errors.js';
+import { unauthenticated, validationError, notFound, conflict, forbidden, unavailable } from '../common/errors.js';
+import type { FeatureFlagService } from '../repository-service/feature-flags.js';
 import { privateHeaders, readCookies, safeEqual, sendError } from './http.js';
 import { registerSourceRoutes } from './source.js';
 import { registerOperationRoutes } from './operations.js';
@@ -13,6 +14,8 @@ import { renderConversation } from './views/conversations.js';
 import { readFile } from 'node:fs/promises';
 import type { ConversationStore, ResponseRecord } from '../repository-service/conversations.js';
 import { enqueueRequest } from '../repository-service/conversations.js';
+import { enqueueJob } from '../worker/jobs.js';
+async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import('../repository-service/conversations.js').OperationRecord): Promise<void> { if (!operation.operationKey) return; await enqueueJob(deps.jobs, 'answer-request', operation.operationKey, { operationId: operation.id, conversationId: operation.conversationId, requestId: operation.requestId }, 'submitted'); }
 import type { JobStore } from '../worker/jobs.js';
 import { searchIndex, canRead } from '../retrieval/search.js';
 import type { IndexGeneration } from '../retrieval/generations.js';
@@ -45,6 +48,7 @@ export interface ConversationDeps {
   resolveHistorical?: (documentId: string) => { id: string; title: string; status: string | null; version: string | null; path: string; classification: string | null; workstream: string | null } | null;
   requireAccount(req: FastifyRequest): Promise<{ id: string }>;
   eventBus?: EventBus;
+  featureFlags?: FeatureFlagService | undefined;
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -59,24 +63,23 @@ function requireCsrf(req: FastifyRequest, account: { session?: SessionRecord }):
   if (typeof header !== 'string' || !cookie || !safeEqual(header, account.session.csrfToken) || !safeEqual(cookie, account.session.csrfToken)) throw forbidden('Anti-forgery check failed');
 }
 
-export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown> }): Promise<void> {
+export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown>; attemptToken?: string | null; id?: string }): Promise<void> {
   const { operationId, requestId, conversationId } = job.payload as { operationId: string; requestId: string; conversationId: string };
   const op = await deps.store.getOperationById(operationId);
   if (!op) throw notFound('Operation not found');
   publishSafe(deps.eventBus, makeEvent('request.thinking', { accountId: op.ownerId, conversationId, requestId, operationId }));
-  await deps.store.updateOperation(operationId, { status: 'running' });
+  const fence = job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined;
+  await deps.store.updateOperation(operationId, { status: 'running' }, fence); // same fenced path as completion
   try {
     const gen = deps.getGeneration?.();
     if (!gen || !deps.agent || !deps.loadBinding) throw new Error('retrieval unavailable');
     const conv = await deps.store.getOwned(conversationId, op.ownerId);
     const binding = await deps.loadBinding(op.ownerId);
-    // Payload text is a cache only: the stored request is authoritative.
-    let text = typeof job.payload.text === 'string' && job.payload.text.trim() ? job.payload.text : '';
-    if (!text) {
-      const stored = await deps.store.getRequestById(requestId);
-      if (!stored || stored.conversationId !== conversationId) throw new Error('request not found');
-      text = stored.text;
-    }
+    // Job payload carries IDs only: request text is resolved from the
+    // authoritative store, never from the payload.
+    const stored = await deps.store.getRequestById(requestId);
+    if (!stored || stored.conversationId !== conversationId) throw new Error('request not found');
+    const text = stored.text;
     const synthetic = deps.syntheticOnly ?? false;
     let queryEmbedding: number[] | undefined;
     let embedDegraded = false;
@@ -101,11 +104,10 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     });
     const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
-    await deps.store.recordResponse(resp);
-    await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id });
+    if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
   } catch (e) {
-    await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' });
+    await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' }, job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined);
     publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     throw e; // no answer persisted on provider failure
   }
@@ -161,14 +163,23 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const headerKey = req.headers['idempotency-key']; const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : (typeof headerKey === 'string' ? headerKey : undefined);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!idempotencyKey || !text) throw validationError('idempotencyKey and text are required');
-    const { id } = req.params as { id: string }; // params id is a string in Fastify
+    const { id } = req.params as { id: string };
+    if (deps.featureFlags && await deps.featureFlags.isEnabled('maintenance_mode')) throw unavailable('Maintenance mode: mutations are blocked');
+    if (deps.featureFlags && !(await deps.featureFlags.isEnabled('conversations_enabled'))) throw unavailable('Conversations are disabled');
+    if (deps.store.submitRequest) {
+      const { request, replay, operation } = await deps.store.submitRequest({ conversationId: id, ownerId: account.id, idempotencyKey, text, correlationId: req.id });
+      if (replay) return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId: request.id, replay: true });
+      await enqueueJobForSubmitted(deps, operation);
+      publishSafe(deps.eventBus, makeEvent('request.queued', { accountId: account.id, conversationId: id, requestId: request.id, operationId: operation.id }));
+      return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId: request.id });
+    }
     const { request, replay } = await deps.store.createRequest(id, account.id, idempotencyKey, text);
     if (replay) {
       const existing = await deps.jobs.findByOperationKey(`answer:${id}:${idempotencyKey}`);
       const prev = existing ? await deps.store.getOperationById(existing.payload.operationId as string) : null;
       return reply.code(202).send({ status: 'queued', operationId: prev?.id ?? null, requestId: request.id, replay: true });
     }
-    const op = await enqueueRequest(deps.store, deps.jobs, { conversationId: id, ownerId: account.id, requestId: request.id, idempotencyKey, correlationId: req.id, text });
+    const op = await enqueueRequest(deps.store, deps.jobs, { conversationId: id, ownerId: account.id, requestId: request.id, idempotencyKey, correlationId: req.id });
     publishSafe(deps.eventBus, makeEvent('request.queued', { accountId: account.id, conversationId: id, requestId: request.id, operationId: op.id }));
     return reply.code(202).send({ status: 'queued', operationId: op.id, requestId: request.id });
   });

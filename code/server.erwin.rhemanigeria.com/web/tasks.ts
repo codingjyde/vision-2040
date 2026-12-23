@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { notFound, unauthenticated, validationError } from '../common/errors.js';
+import { notFound, unauthenticated, validationError, unavailable } from '../common/errors.js';
+import type { FeatureFlagService } from '../repository-service/feature-flags.js';
 import { privateHeaders, requireCsrf, registerFormParser, sendError } from './http.js';
 import type { ApprovalStore } from '../repository-service/approval.js';
 import { decideOnTask } from '../repository-service/approval.js';
@@ -8,7 +9,7 @@ import type { AccessPolicy, ServerBinding } from '../repository-service/authoris
 import type { ConversationStore } from '../repository-service/conversations.js';
 import { buildTaskContext, type SourceChecker } from '../repository-service/task-context.js';
 import { renderTasks, renderTask } from './views/tasks.js';
-export interface TaskDeps { eventBus?: import('../common/events.js').EventBus; store: ApprovalStore; conversations: ConversationStore; policy: AccessPolicy; checker: SourceChecker; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: import('../repository-service/approval.js').BindingLookup; requireAccount(req: FastifyRequest): Promise<{ id: string; session?: { csrfToken: string } }>; onApprovedForPublication?: (draft: { id: string }) => Promise<void>; }
+export interface TaskDeps { featureFlags?: FeatureFlagService | undefined; eventBus?: import('../common/events.js').EventBus; store: ApprovalStore; conversations: ConversationStore; policy: AccessPolicy; checker: SourceChecker; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: import('../repository-service/approval.js').BindingLookup; requireAccount(req: FastifyRequest): Promise<{ id: string; session?: { csrfToken: string } }>; onApprovedForPublication?: (draft: { id: string }) => Promise<void>; }
 export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
   registerFormParser(app as never);
   const auth = async (req: FastifyRequest) => { try { return await deps.requireAccount(req); } catch { throw unauthenticated(); } };
@@ -16,7 +17,7 @@ export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
   app.get('/tasks', async (req, reply) => { privateHeaders(req, reply); const a = await auth(req); return reply.type('text/html').send(renderTasks(await deps.store.openTasksFor(a.id))); });
   app.get('/tasks/:id', async (req, reply) => { privateHeaders(req, reply); const { a, t } = await requireAssignee(req); return reply.type('text/html').send(renderTask(await buildTaskContext(deps, t, a.id), a.session?.csrfToken ?? '')); });
   app.post('/api/tasks/:id/decisions', async (req, reply) => {
-    privateHeaders(req, reply); const a = await auth(req); requireCsrf(req, a);
+    privateHeaders(req, reply); if (deps.featureFlags && await deps.featureFlags.isEnabled('maintenance_mode')) throw unavailable('Maintenance mode: mutations are blocked'); if (deps.featureFlags && !(await deps.featureFlags.isEnabled('tasks_approvals'))) throw unavailable('Task approvals are disabled'); const a = await auth(req); requireCsrf(req, a);
     const b = req.body as Record<string, unknown>;
     const expectedRevision = typeof b.expectedRevision === 'number' ? b.expectedRevision : (typeof b.expectedRevision === 'string' ? Number(b.expectedRevision) : NaN);
     if (typeof b.decision !== 'string' || !Number.isInteger(expectedRevision) || typeof b.idempotencyKey !== 'string') throw validationError('decision, expectedRevision and idempotencyKey are required');
@@ -24,7 +25,7 @@ export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
     return reply.code(200).send({ task: r.task, draft: r.draft, nextTask: r.nextTask });
   });
   app.post('/api/tasks/:id/comments', async (req, reply) => {
-    privateHeaders(req, reply); const a = await auth(req); requireCsrf(req, a);
+    privateHeaders(req, reply); if (deps.featureFlags && await deps.featureFlags.isEnabled('maintenance_mode')) throw unavailable('Maintenance mode: mutations are blocked'); if (deps.featureFlags && !(await deps.featureFlags.isEnabled('tasks_approvals'))) throw unavailable('Task approvals are disabled'); const a = await auth(req); requireCsrf(req, a);
     const b = req.body as Record<string, unknown>;
     if (typeof b.body !== 'string' || !b.body.trim()) throw validationError('body is required');
     const t = await deps.store.getTask((req.params as { id: string }).id); if (!t || t.assigneeId !== a.id) throw notFound('Task not found');

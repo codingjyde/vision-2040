@@ -4,7 +4,8 @@
 // Auth reuses the injected requireAccount (session resolver); any failure
 // becomes 401, matching unauthenticated() in common/errors.ts.
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import { notFound, unauthenticated } from '../common/errors.js';
+import { notFound, unauthenticated, unavailable } from '../common/errors.js';
+import type { FeatureFlagService } from '../repository-service/feature-flags.js';
 import { sendError } from './http.js';
 import type { EventBus, ErwinEvent } from '../common/events.js';
 import type { ConversationStore } from '../repository-service/conversations.js';
@@ -18,6 +19,7 @@ export interface EventsDeps {
   approvalStore?: ApprovalStore | undefined;
   heartbeatMs?: number;
   requireAccount(req: FastifyRequest): Promise<{ id: string }>;
+  featureFlags?: FeatureFlagService | undefined;
 }
 
 async function authAccount(deps: EventsDeps, req: FastifyRequest): Promise<{ id: string }> {
@@ -95,10 +97,12 @@ function openStream(deps: EventsDeps, req: FastifyRequest, reply: unknown, accou
 
 export function registerEventRoutes(app: FastifyInstance, deps: EventsDeps): void {
   app.get('/api/events', async (req, reply) => {
+    if (deps.featureFlags && !(await deps.featureFlags.isEnabled('sse_realtime'))) throw unavailable('Realtime events are disabled; use polling');
     const account = await authAccount(deps, req);
     openStream(deps, req, reply, account.id, {});
   });
   app.get('/api/conversations/:id/events', async (req, reply) => {
+    if (deps.featureFlags && !(await deps.featureFlags.isEnabled('sse_realtime'))) throw unavailable('Realtime events are disabled; use polling');
     const account = await authAccount(deps, req);
     const { id } = req.params as { id: string };
     if (!(await ownsConversation(deps, account.id, id))) throw notFound('Conversation not found');

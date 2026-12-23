@@ -21,6 +21,7 @@ function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
     sendRequest: vi.fn(async () => ({ status: 'queued', operationId: 'op1', requestId: 'req2' })),
     getOperation: vi.fn(async () => ({ id: 'op1', status: 'completed', response: { ...sampleResponse, id: 'resp2', text: 'Second answer.' } })),
     exportConversation: vi.fn(async () => ({ conversation: { id: 'c1', ownerId: 'a', title: 'First chat', createdAt: 'now' }, responses: [sampleResponse] })),
+    getFeatures: vi.fn(async () => ({ features: [{ key: 'conversations_enabled', enabled: true }, { key: 'sse_realtime', enabled: true }, { key: 'maintenance_mode', enabled: false }] })),
     deleteConversation: vi.fn(async () => undefined),
     logout: vi.fn(async () => undefined),
     ...overrides,
@@ -127,6 +128,13 @@ describe('Chat view', () => {
     expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(/Authentication required/i);
     await new Promise((r) => setTimeout(r, 700));
     expect(api.getOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when /api/features rejects: composer disabled and error shown', async () => {
+    const api = fakeApi({ getFeatures: vi.fn(async () => { throw new Error('features down'); }) });
+    render(<ChatView api={api} conversationId="c1" />);
+    expect(await screen.findByText(/Could not load feature status/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Ask Erwin')).toBeDisabled();
   });
 
   it('exports JSON and deletes after confirmation', async () => {

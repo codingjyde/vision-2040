@@ -32,6 +32,7 @@ import { registerDashboardRoutes } from './web/dashboard.js';
 import { registerEventRoutes } from './web/events.js';
 import { registerHostAdminRoutes, registerPublicFeatureRoutes, hostErrorHandler, hostNotFoundHandler } from './web/host-admin.js';
 import { PgHostAdminStore } from './repository-service/host-admin.js';
+import { FeatureFlagService } from './repository-service/feature-flags.js';
 import { PgAuditStore } from './common/audit.js';
 import { PgEventBus, InMemoryEventBus, type EventBus } from './common/events.js';
 import { PgApprovalStore } from './repository-service/approval.js';
@@ -67,13 +68,16 @@ function buildEgressPolicy(config: Config): EgressPolicy {
   if (config.fixtureMode) return fixtureEgressPolicy();
   const endpoints = config.providerBaseUrl ? [config.providerBaseUrl] : [];
   const models = [...new Set([config.chatModel, config.embedModel, ...config.fallbackModels].filter((m): m is string => !!m))];
-  return { approvedEndpoints: endpoints, approvedContentClasses: config.egressContentClasses, approvedModels: models, fallbackModels: config.fallbackModels };
+  return { approvedEndpoints: endpoints, approvedContentClasses: config.egressContentClasses.filter((c) => c !== 'restricted'), approvedModels: models, fallbackModels: config.fallbackModels, providerApprovals: config.providerApprovals };
 }
+let featureFlagService: FeatureFlagService | undefined;
+async function primeFeatureFlagCache(): Promise<void> { if (featureFlagService) { try { await featureFlagService.isEnabled('streaming_responses'); } catch { /* fail-closed: unprimed cache reads as disabled */ } } }
 function buildGateway(config: Config): Gateway | null {
   if (config.fixtureMode) return new FixtureGateway();
   if (config.providerBaseUrl && config.chatModel && config.embedModel) {
-    const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel });
-    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
+    // Async flag evaluation (cache-primed on startup); fail-closed when no service.
+    const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel, streamingEnabled: async () => (featureFlagService ? featureFlagService.isEnabled('streaming_responses') : false) });
+    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, egressPolicy: buildEgressPolicy(config), endpoint: config.providerBaseUrl, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
   }
   return null;
 }
@@ -102,6 +106,8 @@ function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egr
 async function startWeb(config: Config) {
   const app = Fastify({ logger: false });
   const pool = createPool(config.databaseUrl);
+  featureFlagService = pool ? new FeatureFlagService(new PgHostAdminStore(pool)) : undefined;
+  void primeFeatureFlagCache();
   const eventBus: EventBus = pool ? new PgEventBus(config.databaseUrl, pool) : new InMemoryEventBus();
   eventBusRef = eventBus;
   if (pool) void (eventBus as PgEventBus).start();
@@ -135,7 +141,7 @@ async function startWeb(config: Config) {
       const pgGenerations = new PgGenerationStore(pool as never);
       let cached: ReturnType<PgGenerationStore['loadActive']> extends Promise<infer T> ? T : never = null;
       const deps = attachAgent({
-        eventBus, store: new PgConversationStore(pool as never), jobs: new PgJobStore(pool),
+        eventBus, store: new PgConversationStore(pool as never), jobs: new PgJobStore(pool), featureFlags: featureFlagService,
         policy, canRead,
         getGeneration: () => cached,
         loadBinding: (id) => new PgBindingStore(pool).loadBinding(id),
@@ -155,14 +161,14 @@ async function startWeb(config: Config) {
       const convStore = deps.store;
       demoEventDeps = { store: convStore, approvalStore, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) };
       registerDecisionDraftRoutes(app, {
-        eventBus, store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled,
+        eventBus, store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: () => cached, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
         loadBinding, resolveApprover,
         conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
         requestBelongs: async (rid, cid) => { const r = await convStore.getRequestById(rid); return r?.conversationId === cid; },
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
       registerTaskRoutes(app, {
-        eventBus, store: approvalStore, conversations: convStore, policy, bindingLookup,
+        eventBus, featureFlags: featureFlagService, store: approvalStore, conversations: convStore, policy, bindingLookup,
         checker: { canView: async () => false }, loadBinding, resolveApprover,
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
@@ -192,9 +198,9 @@ async function startWeb(config: Config) {
   // SSE routes: web/all only (never worker). Recheck stores are bound where
   // a pool exists; in demo mode the in-memory store is bound below via
   // demoEventDeps when set, otherwise conversation recheck fails closed.
-  registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
+  registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, featureFlags: featureFlagService, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
   if (pool && config.hostAdminEnabled === true) {
-    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
+    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, onFeatureToggled: (key) => featureFlagService?.invalidate(key), requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
   }
   if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
@@ -212,9 +218,12 @@ async function startWeb(config: Config) {
 
 async function startWorker(config: Config) {
   const pool = createPool(config.databaseUrl);
+  featureFlagService = pool ? new FeatureFlagService(new PgHostAdminStore(pool)) : undefined;
+  void primeFeatureFlagCache();
   const store = pool ? new PgJobStore(pool) : new InMemoryJobStore();
   const generationStore = new GenerationStore();
   const pgGenerations = pool ? new PgGenerationStore(pool as never) : null;
+  if (!pool) console.error('erwin worker: no DATABASE_URL; PgGenerationStore/PgJobStore unavailable; reconcile jobs will fail closed');
   const { agent, gateway, egress } = agentDeps(config);
   let policy: AccessPolicy | undefined;
   try { policy = await loadPolicy(resolvePolicyPath()); assertApprovedPolicy(policy); } catch (e) { console.error('worker policy not approved; answer jobs will fail closed:', e instanceof Error ? e.message : e); }
@@ -231,7 +240,7 @@ async function startWorker(config: Config) {
     loadBinding,
     requireAccount: async () => { throw new AppError('unauthenticated', 'Worker has no HTTP account context'); },
   }, config, agent, gateway, egress);
-  const reconcileState = pool || config.gitRemote ? new ReconcileState(generationStore, {
+  const reconcileState = pool && config.gitRemote && pgGenerations ? new ReconcileState(generationStore, { publisher: async (gen) => { await pgGenerations.publishGeneration(gen); },
     headResolver: async (commit) => {
       if (!config.gitRemote) return false;
       try {

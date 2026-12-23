@@ -71,6 +71,12 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [sending, setSending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sseAvailable, setSseAvailable] = useState(false);
+  const [features, setFeatures] = useState<Record<string, boolean> | null>(null); // null = not yet loaded: fail-closed
+  const [featuresError, setFeaturesError] = useState(false);
+  const maintenance = features?.maintenance_mode === true; // composer stays disabled while features === null
+  const conversationsEnabled = features?.conversations_enabled === true;
+  const sseEnabled = features?.sse_realtime === true;
+  const composerDisabled = maintenance || !conversationsEnabled || sending;
   const sseAvailableRef = useRef(false);
   const connectionStateRef = useRef<'connecting' | 'open' | 'closed'>('connecting');
   const pollingRef = useRef(new Set<string>());
@@ -95,6 +101,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
         if (!cancelled && mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
       }
     })();
+    void api.getFeatures?.().then((d) => { if (mounted.current) setFeatures(Object.fromEntries(d.features.map((f) => [f.key, f.enabled]))); }).catch(() => { if (mounted.current) setFeaturesError(true); }); // keep features null (fail-closed) on error
     const pendingTimers = timers.current;
     return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
   }, [api, conversationId]);
@@ -177,6 +184,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   // SSE-first: connect the thread stream. When it drops, fall back to the
   // chunk-1 polling for in-flight requests only.
   useEffect(() => {
+    if (!sseEnabled) { connectionStateRef.current = 'closed'; setSseAvailable(false); return; }
     const connection = connectEvents(conversationEventsUrl(conversationId), {
       onEvent: (event) => handleEventRef.current(event),
       onConnectionState: (state) => {
@@ -197,7 +205,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       },
     });
     return () => connection.close();
-  }, [conversationId]);
+  }, [conversationId, sseEnabled]);
 
   function schedulePoll(operationId: string, requestId: string, attempt: number): void {
     if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS || connectionStateRef.current !== 'closed') { pollingRef.current.delete(requestId); return; }
@@ -242,7 +250,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || composerDisabled) return;
     setSending(true);
     setError(null);
     const requestId = crypto.randomUUID();
@@ -310,6 +318,9 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           )}
         </p>
         {error ? <p role="alert" style={{ marginTop: '1rem' }}>{error}</p> : null}
+        {featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Could not load feature status. Features are disabled until this loads.</p> : null}
+        {maintenance && !featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Maintenance mode: the app is read-only. Mutations are blocked.</p> : null}
+        {!conversationsEnabled ? <p role="alert" style={{ marginTop: '1rem' }}>New requests are disabled.</p> : null}
         <div className="thread" style={{ marginTop: '1.5rem' }} aria-live="polite">
           {pending.map((p) => (
             <div key={p.id} className="pending-request">
@@ -347,9 +358,10 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                   e.currentTarget.form?.requestSubmit();
                 }
               }}
+              disabled={composerDisabled}
               placeholder="Ask about Vision 2040…"
             />
-            <button className="button" type="submit" disabled={!draft.trim() || sending}>Send</button>
+            <button className="button" type="submit" disabled={composerDisabled || !draft.trim()}>Send</button>
           </div>
           <p className="note">Enter sends. Shift + Enter adds a new line.</p>
         </form>

@@ -41,6 +41,7 @@ function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
     sendRequest: vi.fn(async () => ({ status: 'queued', operationId: 'op1', requestId: 'req2' })),
     getOperation: vi.fn(async () => ({ id: 'op1', status: 'completed', response: { ...sampleResponse, id: 'resp2', text: 'Second answer.' } })),
     exportConversation: vi.fn(async () => ({ conversation: { id: 'c1', ownerId: 'a', title: 'First chat', createdAt: 'now' }, responses: [sampleResponse] })),
+    getFeatures: vi.fn(async () => ({ features: [{ key: 'conversations_enabled', enabled: true }, { key: 'sse_realtime', enabled: true }, { key: 'maintenance_mode', enabled: false }] })),
     deleteConversation: vi.fn(async () => undefined),
     logout: vi.fn(async () => undefined),
     ...overrides,

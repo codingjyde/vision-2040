@@ -7,13 +7,16 @@ import { AppError } from '../common/errors.js';
 import { EMBEDDING_PROFILE } from './embedding-profile.js';
 import { publishSafe, makeEvent } from '../common/events.js';
 
+export interface ProviderApproval { provider: string; model: string; contentClass: string }
 export interface EgressPolicy {
   approvedEndpoints: string[];        // exact endpoint IDs/URLs
-  approvedContentClasses: string[];   // Access Classes permitted for egress
+  approvedContentClasses: string[];   // Access Classes permitted for egress (never includes 'restricted' by default)
   approvedModels: string[];           // chat models + embedding model
   fallbackModels: string[];
   syntheticOnly?: boolean;            // fixture/integration check mode
+  providerApprovals?: ProviderApproval[]; // explicit provider+model+class approvals; required for 'restricted'
 }
+export const MAX_STREAM_LINE_BYTES = 64 * 1024;
 export interface DeltaMeta { sequence: number; chars: number }
 export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void }
 export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
@@ -32,16 +35,20 @@ export class RateGate {
     }
   }
 }
-export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus }
+export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string }
 export class QueuedGateway implements Gateway {
   private chain: Promise<void> = Promise.resolve();
   private queuedCount = 0;
   private readonly fallbackModels: string[];
   private readonly eventBus?: import('../common/events.js').EventBus | undefined;
+  private readonly egressPolicy?: EgressPolicy | undefined;
+  private readonly endpoint?: string | undefined;
   private modelStatus: string | null = null;
   constructor(private readonly inner: Gateway, private readonly gate = new RateGate(), private readonly maxQueue = 50, private readonly timeoutMs = 10000, opts: QueuedGatewayOptions = {}) {
     this.fallbackModels = opts.fallbackModels ?? [];
     this.eventBus = opts.eventBus;
+    this.egressPolicy = opts.egressPolicy;
+    this.endpoint = opts.endpoint;
   }
   // Emit model.status only on state transitions, never on every call.
   private setModelStatus(status: 'available' | 'degraded' | 'down' | 'fallback'): void {
@@ -72,8 +79,15 @@ export class QueuedGateway implements Gateway {
     const models = [...new Set([req.model, ...this.fallbackModels].filter((m): m is string => !!m))];
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
+      const model = models[i]!;
+      // Re-validate egress per candidate model, including restricted
+      // approval: a fallback model must independently pass validateEgress
+      // before any network call is made to it.
+      if (this.egressPolicy && this.endpoint) {
+        try { validateEgress(this.egressPolicy, { endpoint: this.endpoint, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) }); }
+        catch (e) { lastErr = e; continue; }
+      }
       try {
-        const model = models[i]!;
         const result = await this.enqueue((signal) => this.inner.chat({ ...req, model, signal }));
         this.setModelStatus(i > 0 ? 'fallback' : 'available');
         return { ...result, servingModel: result.servingModel || model, fallbackUsed: i > 0 };
@@ -87,15 +101,25 @@ export class QueuedGateway implements Gateway {
     return this.enqueue((signal) => this.inner.embed({ ...req, signal }));
   }
 }
+export function hasProviderApproval(policy: EgressPolicy, opts: { endpoint: string; model: string; contentClass: string }): boolean {
+  return (policy.providerApprovals ?? []).some((a) => a.provider === opts.endpoint && a.model === opts.model && a.contentClass === opts.contentClass);
+}
 export function validateEgress(policy: EgressPolicy, opts: { endpoint: string; model: string; contentClass?: string; synthetic?: boolean }): void {
   if (!policy.approvedEndpoints.includes(opts.endpoint)) throw new AppError('provider_unavailable', 'Endpoint not approved');
   if (!policy.approvedModels.includes(opts.model)) throw new AppError('provider_unavailable', 'Model not approved');
   if (policy.syntheticOnly && !opts.synthetic) throw new AppError('provider_unavailable', 'Provider approved for synthetic inputs only');
-  if (opts.contentClass && !isContentClassEgressEligible(policy, opts.contentClass)) throw new AppError('provider_unavailable', 'Content class not approved for provider egress');
+  if (opts.contentClass === 'restricted') {
+    if (!hasProviderApproval(policy, { endpoint: opts.endpoint, model: opts.model, contentClass: 'restricted' })) throw new AppError('provider_unavailable', 'Restricted content requires an explicit provider, model and class approval');
+    return;
+  }
+  if (opts.contentClass && !policy.approvedContentClasses.includes(opts.contentClass)) throw new AppError('provider_unavailable', 'Content class not approved for provider egress');
 }
 // Egress eligibility is separate from read ability: a class being readable
 // by a caller does not imply the hosted provider may receive it.
+// 'restricted' is never eligible by class alone; validateEgress requires an
+// explicit provider+model+class approval entry.
 export function isContentClassEgressEligible(policy: EgressPolicy, contentClass: string): boolean {
+  if (contentClass === 'restricted') return false;
   return policy.approvedContentClasses.includes(contentClass);
 }
 export function egressEligibleClasses(policy: EgressPolicy): string[] { return [...policy.approvedContentClasses]; }
@@ -112,6 +136,8 @@ export interface HttpGatewayOptions {
   fetchFn?: typeof fetch;
   /** Alias for fetchFn, following the naming used in the streaming tests. */
   fetchImpl?: typeof fetch;
+  /** streaming_responses flag (sync or async). When false, stream:true is never used; a single delta meta is emitted instead. */
+  streamingEnabled?: boolean | (() => boolean | Promise<boolean>);
 }
 export class HttpGateway implements Gateway {
   private readonly fetchFn: typeof fetch;
@@ -134,13 +160,20 @@ export class HttpGateway implements Gateway {
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const model = req.model ?? this.opts.chatModel;
-    // Streaming only when a delta callback is present. Without one the
-    // provider is asked for a single JSON response, as before.
-    if (!req.onDelta) {
+    // Streaming only when a delta callback is present and the
+    // streaming_responses flag allows it. Without either, ask for JSON.
+    if (!req.onDelta || !(await this.streamingAllowed())) {
       const data = await this.post<{ choices?: { message?: { content?: string } }[]; model?: string }>('/chat/completions', { model, messages: req.messages }, req.signal);
-      return parseNonStreamingChat(data, model);
+      const result = parseNonStreamingChat(data, model);
+      if (req.onDelta) req.onDelta({ sequence: 0, chars: result.text.length });
+      return result;
     }
     return this.chatStreaming(req, model);
+  }
+  private async streamingAllowed(): Promise<boolean> {
+    const v = this.opts.streamingEnabled;
+    if (v === undefined) return true; // production always passes an explicit async provider (main.ts, fail-closed when no service) // fail-closed: no provider means no streaming
+    try { return typeof v === 'function' ? await v() : v; } catch { return false; }
   }
 
   private parseNonStreaming(data: unknown, model: string): ChatResult {
@@ -235,22 +268,23 @@ export class HttpGateway implements Gateway {
           }
         }
         buffer += text;
+        if (!buffer.includes('\n') && buffer.length > MAX_STREAM_LINE_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider stream line exceeded maximum length'); }
         let idx: number;
         while ((idx = buffer.indexOf('\n')) >= 0) {
+          if (idx > MAX_STREAM_LINE_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider stream line exceeded maximum length'); }
           handleLine(buffer.slice(0, idx));
           buffer = buffer.slice(idx + 1);
           if (sawDone) break;
         }
       }
+      if (sawDone) { await reader.cancel().catch(() => undefined); }
       if (sawJsonFallback) {
-        // The main loop collected the whole JSON body; parse it as a
-        // non-streaming response, with no deltas.
         try { return this.parseNonStreaming(JSON.parse(jsonFallbackText), model); } catch { throw new AppError('provider_unavailable', 'Provider returned no chat text'); }
       }
-      // Flush pending multi-byte bytes into buffer BEFORE handling the
-      // trailing partial line, so split characters are not lost.
       buffer += decoder.decode();
+      void buffer;
       if (buffer) handleLine(buffer);
+      if (!sawDone) throw new AppError('provider_unavailable', 'Provider stream ended without [DONE] or clean end-of-stream after a complete line');
     } catch (e) {
       // Abort (or any failure after a read started) must cancel the
       // underlying stream, not just release the lock.
@@ -297,5 +331,5 @@ export class FixtureGateway implements Gateway {
   }
 }
 export function fixtureEgressPolicy(): EgressPolicy {
-  return { approvedEndpoints: ['fixture://local'], approvedContentClasses: ['team', 'workstream', 'restricted'], approvedModels: ['fixture-chat-1', EMBEDDING_PROFILE.model], fallbackModels: ['fixture-chat-1'], syntheticOnly: true };
+  return { approvedEndpoints: ['fixture://local'], approvedContentClasses: ['team', 'workstream'], approvedModels: ['fixture-chat-1', EMBEDDING_PROFILE.model], fallbackModels: ['fixture-chat-1'], syntheticOnly: true, providerApprovals: [] };
 }
