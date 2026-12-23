@@ -4,6 +4,7 @@ import { InMemoryApprovalStore, decideOnTask, createStepTask, reviseDraft } from
 import { createDecisionDraft, FakeGitWrite } from '../../repository-service/decision-draft.js';
 import type { AccessPolicy, ServerBinding } from '../../repository-service/authorisation.js';
 import { FakeGitHubBoundary, publishDraft } from '../../repository-service/git-publish.js';
+import { InMemoryEventBus, type ErwinEvent } from '../../common/events.js';
 
 function policy(): AccessPolicy {
   return {
@@ -57,7 +58,11 @@ test('rejection closes and revision invalidates prior approvals', async () => {
   const store2 = (await setup()).store; void store2; void d2;
   // Revision flow on a fresh draft
   const fresh = await setup();
-  const rev = await reviseDraft({ store: fresh.store, resolveApprover: async () => 'lead' }, fresh.draft.id, 'author', 'newhash');
+  const bus = new InMemoryEventBus(); const seen: ErwinEvent[] = []; bus.subscribe(() => true, (e) => { seen.push(e); });
+  const rev = await reviseDraft({ store: fresh.store, resolveApprover: async () => 'lead', events: bus }, fresh.draft.id, 'author', 'newhash');
+  assert.deepEqual(seen.map((e) => e.type), ['task.updated', 'task.created'], 'closed task update emitted before replacement task.created');
+  assert.equal(seen[0]!.taskId, fresh.taskId); assert.equal(seen[0]!.accountId, 'lead');
+  assert.equal(seen[1]!.taskId, rev.nextTask!.id);
   assert.equal(rev.draft.revision, 2); assert.equal(rev.draft.state, 'pending_review');
   await assert.rejects(() => decideOnTask({ store: fresh.store, policy: fresh.pol, loadBinding: async (id) => bindings[id]!, resolveApprover: async () => null }, { taskId: rev.nextTask!.id, actorId: 'lead', decision: 'recommend', expectedRevision: 1, comment: '', idempotencyKey: 'x1' }), /stale/);
 });

@@ -8,7 +8,7 @@ import type { AccessPolicy, ServerBinding } from '../repository-service/authoris
 import type { ConversationStore } from '../repository-service/conversations.js';
 import { buildTaskContext, type SourceChecker } from '../repository-service/task-context.js';
 import { renderTasks, renderTask } from './views/tasks.js';
-export interface TaskDeps { store: ApprovalStore; conversations: ConversationStore; policy: AccessPolicy; checker: SourceChecker; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: import('../repository-service/approval.js').BindingLookup; requireAccount(req: FastifyRequest): Promise<{ id: string; session?: { csrfToken: string } }>; onApprovedForPublication?: (draft: { id: string }) => Promise<void>; }
+export interface TaskDeps { eventBus?: import('../common/events.js').EventBus; store: ApprovalStore; conversations: ConversationStore; policy: AccessPolicy; checker: SourceChecker; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: import('../repository-service/approval.js').BindingLookup; requireAccount(req: FastifyRequest): Promise<{ id: string; session?: { csrfToken: string } }>; onApprovedForPublication?: (draft: { id: string }) => Promise<void>; }
 export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
   registerFormParser(app as never);
   const auth = async (req: FastifyRequest) => { try { return await deps.requireAccount(req); } catch { throw unauthenticated(); } };
@@ -20,7 +20,7 @@ export function registerTaskRoutes(app: FastifyInstance, deps: TaskDeps): void {
     const b = req.body as Record<string, unknown>;
     const expectedRevision = typeof b.expectedRevision === 'number' ? b.expectedRevision : (typeof b.expectedRevision === 'string' ? Number(b.expectedRevision) : NaN);
     if (typeof b.decision !== 'string' || !Number.isInteger(expectedRevision) || typeof b.idempotencyKey !== 'string') throw validationError('decision, expectedRevision and idempotencyKey are required');
-    const r = await decideOnTask(deps, { taskId: (req.params as { id: string }).id, actorId: a.id, decision: b.decision, expectedRevision, comment: typeof b.comment === 'string' ? b.comment : '', idempotencyKey: b.idempotencyKey });
+    const r = await decideOnTask({ ...deps, events: deps.eventBus }, { taskId: (req.params as { id: string }).id, actorId: a.id, decision: b.decision, expectedRevision, comment: typeof b.comment === 'string' ? b.comment : '', idempotencyKey: b.idempotencyKey });
     return reply.code(200).send({ task: r.task, draft: r.draft, nextTask: r.nextTask });
   });
   app.post('/api/tasks/:id/comments', async (req, reply) => {

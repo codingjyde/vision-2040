@@ -27,7 +27,7 @@ export function mostRestrictiveClass(hits: SearchHit[]): string | undefined {
 }
 export class ErwinAgent {
   constructor(private readonly gateway: Gateway, private readonly egress: EgressPolicy, private readonly endpoint: string, private readonly model: string) {}
-  async answer(query: string, hits: SearchHit[], opts: { synthetic?: boolean; degraded?: boolean } = {}): Promise<AgentAnswer> {
+  async answer(query: string, hits: SearchHit[], opts: { synthetic?: boolean; degraded?: boolean; onDelta?: (meta: { sequence: number; chars: number }) => void } = {}): Promise<AgentAnswer> {
     const contentClass = mostRestrictiveClass(hits);
     validateEgress(this.egress, { endpoint: this.endpoint, model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}) });
     const passages = hits.map((h) => `[${h.document.id} ${h.document.status} ${h.document.version ?? ''} ${h.chunk.locator}] ${h.chunk.text}`).join('\n');
@@ -35,7 +35,7 @@ export class ErwinAgent {
       messages: [
         { role: 'system', content: `You are Erwin, the Rhema Nigeria Vision 2040 assistant (${routePersona(query)} persona). Answer only from the passages supplied. Cite each claim.` },
         { role: 'user', content: `${query}\n\nPassages:\n${passages || '(none)'}` },
-      ], model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}),
+      ], model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}), ...(opts.onDelta ? { onDelta: opts.onDelta } : {}),
     });
     return { text: result.text, persona: routePersona(query), servingModel: result.servingModel, citations: hits.map((h) => h.citation), degraded: Boolean(opts.degraded) };
   }

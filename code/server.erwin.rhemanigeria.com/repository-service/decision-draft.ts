@@ -6,6 +6,7 @@ import type { AccessPolicy, ServerBinding } from './authorisation.js';
 import { assertApprovedPolicy, buildAbility, requireAbility, asSubject } from './authorisation.js';
 import { InMemoryApprovalStore, chainFor, type ApprovalStore, type DecisionDraft } from './approval.js';
 import { createStepTask } from './approval.js';
+import type { EventBus } from '../common/events.js';
 import { parseFrontmatter, validateRecord } from './document-metadata.js';
 export interface GitWrite { createBranch(branch: string): Promise<string>; writeFile(branch: string, path: string, content: string): Promise<string>; rollback?(branch: string): Promise<void>; }
 const run = promisify(execFile);
@@ -42,7 +43,7 @@ export class FakeGitWrite implements GitWrite {
 }
 export interface DraftInput { conversationId: string; requestId: string; workstream: string; documentType: string; title: string; content: string; sourceClasses: string[]; sourceWorkstreams: string[]; idempotencyKey: string; }
 export function slugify(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'decision'; }
-export async function createDecisionDraft(deps: { store: ApprovalStore; policy: AccessPolicy; git: GitWrite; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; conversationExists: (conversationId: string, ownerId: string) => Promise<boolean>; requestBelongs: (requestId: string, conversationId: string) => Promise<boolean> }, actorId: string, input: DraftInput): Promise<{ draft: DecisionDraft; taskId: string | null }> {
+export async function createDecisionDraft(deps: { store: ApprovalStore; policy: AccessPolicy; git: GitWrite; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; conversationExists: (conversationId: string, ownerId: string) => Promise<boolean>; requestBelongs: (requestId: string, conversationId: string) => Promise<boolean>; events?: EventBus | undefined }, actorId: string, input: DraftInput): Promise<{ draft: DecisionDraft; taskId: string | null }> {
   if (!input.idempotencyKey || !input.title || !input.content) throw validationError('Title, content and idempotency key are required');
   assertApprovedPolicy(deps.policy);
   // Ownership checks BEFORE idempotency replay.
@@ -79,7 +80,7 @@ export async function createDecisionDraft(deps: { store: ApprovalStore; policy: 
   }
   const saved = await deps.store.updateDraft(draft.id, { revisionHash: hash });
   const assignee = await deps.resolveApprover(first.role, input.workstream);
-  const task = await createStepTask(deps.store, saved, first, assignee);
+  const task = await createStepTask(deps.store, saved, first, assignee, 'approval', deps.events);
   return { draft: saved, taskId: task.id };
 }
 export { InMemoryApprovalStore };

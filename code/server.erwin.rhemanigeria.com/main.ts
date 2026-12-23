@@ -27,6 +27,8 @@ import { approvedFixturePolicy } from './tests/fixtures/local.js';
 import { registerDecisionDraftRoutes } from './web/decision-drafts.js';
 import { registerTaskRoutes } from './web/tasks.js';
 import { registerDashboardRoutes } from './web/dashboard.js';
+import { registerEventRoutes } from './web/events.js';
+import { PgEventBus, InMemoryEventBus, type EventBus } from './common/events.js';
 import { PgApprovalStore } from './repository-service/approval.js';
 import { LocalGitWrite } from './repository-service/decision-draft.js';
 import { PgDashboardStore, FixtureGoalsSource, GitGoalsSource } from './repository-service/dashboard.js';
@@ -55,6 +57,7 @@ import { assertApprovedPolicy, loadPolicy, type AccessPolicy } from './repositor
 
 export { dispatchJob, type DispatchDeps, type DispatchResult } from './worker/dispatch.js';
 
+let eventBusRef: EventBus | undefined;
 function buildEgressPolicy(config: Config): EgressPolicy {
   if (config.fixtureMode) return fixtureEgressPolicy();
   const endpoints = config.providerBaseUrl ? [config.providerBaseUrl] : [];
@@ -65,7 +68,7 @@ function buildGateway(config: Config): Gateway | null {
   if (config.fixtureMode) return new FixtureGateway();
   if (config.providerBaseUrl && config.chatModel && config.embedModel) {
     const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel });
-    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels });
+    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
   }
   return null;
 }
@@ -94,6 +97,10 @@ function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egr
 async function startWeb(config: Config) {
   const app = Fastify({ logger: false });
   const pool = createPool(config.databaseUrl);
+  const eventBus: EventBus = pool ? new PgEventBus(config.databaseUrl, pool) : new InMemoryEventBus();
+  eventBusRef = eventBus;
+  if (pool) void (eventBus as PgEventBus).start();
+  let demoEventDeps: { store: import('./repository-service/conversations.js').ConversationStore; approvalStore?: import('./repository-service/approval.js').ApprovalStore; requireAccount: (req: import('fastify').FastifyRequest) => Promise<{ id: string }> } | undefined;
   registerHealthRoutes(app, pool);
   if (pool && config.googleClientId && config.googleClientSecret) {
     registerAuthRoutes(app, {
@@ -118,7 +125,7 @@ async function startWeb(config: Config) {
       const pgGenerations = new PgGenerationStore(pool as never);
       let cached: ReturnType<PgGenerationStore['loadActive']> extends Promise<infer T> ? T : never = null;
       const deps = attachAgent({
-        store: new PgConversationStore(pool as never), jobs: new PgJobStore(pool),
+        eventBus, store: new PgConversationStore(pool as never), jobs: new PgJobStore(pool),
         policy, canRead,
         getGeneration: () => cached,
         loadBinding: (id) => new PgBindingStore(pool).loadBinding(id),
@@ -136,15 +143,16 @@ async function startWeb(config: Config) {
       const resolveApprover = async (role: string, workstream: string): Promise<string | null> => { if (role === 'decision_approver') { const list = await bindingStore.listDecisionApprovers(workstream); return list.length === 1 ? list[0]!.accountId : null; } return null; };
       const loadBinding = (id: string) => new PgBindingStore(pool).loadBinding(id);
       const convStore = deps.store;
+      demoEventDeps = { store: convStore, approvalStore, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) };
       registerDecisionDraftRoutes(app, {
-        store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled,
+        eventBus, store: approvalStore, policy, git: new LocalGitWrite(process.cwd()), enabled: config.decisionDraftsEnabled,
         loadBinding, resolveApprover,
         conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
         requestBelongs: async (rid, cid) => { const r = await convStore.getRequestById(rid); return r?.conversationId === cid; },
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
       registerTaskRoutes(app, {
-        store: approvalStore, conversations: convStore, policy, bindingLookup,
+        eventBus, store: approvalStore, conversations: convStore, policy, bindingLookup,
         checker: { canView: async () => false }, loadBinding, resolveApprover,
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
       });
@@ -159,14 +167,21 @@ async function startWeb(config: Config) {
   } else if (config.demoMode && config.fixtureMode) {
     // Demo header auth only in fixture mode, and demo mode is rejected in production by loadConfig.
     const generationStore = new GenerationStore();
-    registerConversationRoutes(app, attachAgent({
-      store: new InMemoryConversationStore(), jobs: new InMemoryJobStore(), policy: approvedFixturePolicy(), canRead,
+    const demoStore = new InMemoryConversationStore();
+    const demoDeps = attachAgent({
+      eventBus, store: demoStore, jobs: new InMemoryJobStore(), policy: approvedFixturePolicy(), canRead,
       getGeneration: () => generationStore.active(),
       requireAccount: async (req) => { const id = req.headers['x-account-id']; if (typeof id !== 'string' || !id) throw new Error('unauthenticated'); return { id }; },
-    }, config, agent, gateway, egress));
+    }, config, agent, gateway, egress);
+    demoEventDeps = { store: demoStore, requireAccount: demoDeps.requireAccount };
+    registerConversationRoutes(app, demoDeps);
   } else if (config.demoMode) {
     console.error('demo mode requires FIXTURE_MODE=true; conversation routes not registered');
   }
+  // SSE routes: web/all only (never worker). Recheck stores are bound where
+  // a pool exists; in demo mode the in-memory store is bound below via
+  // demoEventDeps when set, otherwise conversation recheck fails closed.
+  registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof AppError) return reply.code(err.statusCode).send({ category: err.category, message: err.message });
     return reply.code(500).send({ category: 'internal', message: 'Internal error' });

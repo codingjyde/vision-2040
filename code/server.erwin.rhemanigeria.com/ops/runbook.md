@@ -43,3 +43,24 @@ curl -fsS http://127.0.0.1:3000/health/ready
 Re-deploy the previous image and, if migrations changed schema in a
 breaking way, restore from the pre-release backup. Do not edit merged
 decision records directly on main.
+
+## Server-Sent Events (SSE)
+
+Realtime updates are served only by the web process (MODE=web or MODE=all),
+never by a worker-only process. Endpoints are GET /api/events (signed-in
+user scope) and GET /api/conversations/:id/events (owner only; missing and
+non-owned conversations return an identical 404). Unauthenticated requests
+return 401. Streams send connected on open and a heartbeat every 25 seconds.
+
+Event types are limited to: connected, heartbeat, request.queued,
+request.thinking, response.delta, response.completed, response.failed,
+task.created, task.updated, model.status.
+
+Payloads are ID-based only and must never contain raw question or response
+text, passages, comments, or credentials. response.delta carries only
+sequence and character-count metadata; clients fetch content via the API.
+PostgreSQL LISTEN/NOTIFY (erwin_events) bridges processes when a database
+is configured; otherwise an in-memory bus is used. On client disconnect the
+server clears the heartbeat and unsubscribes. response.delta is only emitted
+when a streaming gateway invokes the delta callback; the non-streaming HTTP
+gateway emits no fabricated deltas.

@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../common/errors.js';
 import { EMBEDDING_PROFILE } from './embedding-profile.js';
+import { publishSafe, makeEvent } from '../common/events.js';
 
 export interface EgressPolicy {
   approvedEndpoints: string[];        // exact endpoint IDs/URLs
@@ -13,7 +14,8 @@ export interface EgressPolicy {
   fallbackModels: string[];
   syntheticOnly?: boolean;            // fixture/integration check mode
 }
-export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal }
+export interface DeltaMeta { sequence: number; chars: number }
+export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void }
 export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
 export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal }
 export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(req: EmbedRequest): Promise<number[][]> }
@@ -30,13 +32,21 @@ export class RateGate {
     }
   }
 }
-export interface QueuedGatewayOptions { fallbackModels?: string[] }
+export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus }
 export class QueuedGateway implements Gateway {
   private chain: Promise<void> = Promise.resolve();
   private queuedCount = 0;
   private readonly fallbackModels: string[];
+  private readonly eventBus?: import('../common/events.js').EventBus | undefined;
+  private modelStatus: string | null = null;
   constructor(private readonly inner: Gateway, private readonly gate = new RateGate(), private readonly maxQueue = 50, private readonly timeoutMs = 10000, opts: QueuedGatewayOptions = {}) {
     this.fallbackModels = opts.fallbackModels ?? [];
+    this.eventBus = opts.eventBus;
+  }
+  // Emit model.status only on state transitions, never on every call.
+  private setModelStatus(status: 'available' | 'degraded' | 'down' | 'fallback'): void {
+    if (this.modelStatus === status) return; this.modelStatus = status;
+    publishSafe(this.eventBus, makeEvent('model.status', { data: { status } }));
   }
   private async runWithTimeout<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const ctl = new AbortController();
@@ -65,9 +75,11 @@ export class QueuedGateway implements Gateway {
       try {
         const model = models[i]!;
         const result = await this.enqueue((signal) => this.inner.chat({ ...req, model, signal }));
+        this.setModelStatus(i > 0 ? 'fallback' : 'available');
         return { ...result, servingModel: result.servingModel || model, fallbackUsed: i > 0 };
-      } catch (e) { lastErr = e; if (i === models.length - 1) throw e; }
+      } catch (e) { lastErr = e; if (i === models.length - 1) { this.setModelStatus('down'); throw e; } }
     }
+    this.setModelStatus('down');
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
@@ -134,7 +146,10 @@ export class FixtureGateway implements Gateway {
     if (req.signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
     this.calls.push({ kind: 'chat', ...(req.contentClass !== undefined ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}), signal: !!req.signal });
     const last = req.messages[req.messages.length - 1]?.content ?? '';
-    return { text: `Fixture answer for: ${last.slice(0, 120)}`, servingModel: req.model ?? 'fixture-chat-1' };
+    const text = `Fixture answer for: ${last.slice(0, 120)}`;
+    // Fake streaming only: emit metadata (sequence/chars), never prose.
+    if (req.onDelta) req.onDelta({ sequence: 0, chars: text.length });
+    return { text, servingModel: req.model ?? 'fixture-chat-1' };
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
     if (req.signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');

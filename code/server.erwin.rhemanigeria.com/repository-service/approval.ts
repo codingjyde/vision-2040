@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { AppError, conflict, forbidden, notFound, unavailable, validationError } from '../common/errors.js';
 import type { AccessPolicy, ServerBinding } from './authorisation.js';
+import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
+function emitTask(events: EventBus | undefined, type: 'task.created' | 'task.updated', t: { id: string; assigneeId: string | null }): void { if (t.assigneeId) publishSafe(events, makeEvent(type, { accountId: t.assigneeId, taskId: t.id })); }
 
 export type DraftState = 'pending_review' | 'pending_approval' | 'approved_for_publication' | 'authoritative' | 'rejected' | 'returned_to_review';
 export interface DecisionDraft { id: string; requesterId: string; editorId: string; conversationId: string; requestId: string; workstream: string; classification: string; documentType: string; targetPath: string; branch: string; revision: number; revisionHash: string; policyVersion: string; chain: string; state: DraftState; sourceClasses: string[]; mixedSourceFlag: boolean; idempotencyKey: string; prNumber: number | null; createdAt: string; updatedAt: string; }
@@ -80,14 +82,15 @@ export function chainFor(policy: AccessPolicy, chainName: string): ChainStep[] {
 export function hasRole(binding: ServerBinding, role: string, workstream?: string): boolean {
   return binding.roles.some((g) => g.role === role && (!workstream || g.workstream === workstream));
 }
-export async function createStepTask(store: ApprovalStore, draft: DecisionDraft, step: ChainStep, assigneeId: string | null, kind = 'approval'): Promise<Task> {
+export async function createStepTask(store: ApprovalStore, draft: DecisionDraft, step: ChainStep, assigneeId: string | null, kind = 'approval', events?: EventBus): Promise<Task> {
   const now = new Date().toISOString();
-  return store.createTask({ id: randomUUID(), kind, assigneeId, draftId: draft.id, draftRevision: draft.revision, step: step.step, status: assigneeId ? 'open' : 'pending', dueAt: null, escalated: false, createdAt: now, updatedAt: now });
+  const t = await store.createTask({ id: randomUUID(), kind, assigneeId, draftId: draft.id, draftRevision: draft.revision, step: step.step, status: assigneeId ? 'open' : 'pending', dueAt: null, escalated: false, createdAt: now, updatedAt: now });
+  emitTask(events, 'task.created', t); return t;
 }
 export interface BindingLookup { listDecisionApprovers(workstream: string): Promise<ServerBinding[]>; }
 export interface DecideInput { taskId: string; actorId: string; decision: string; expectedRevision: number; comment: string; idempotencyKey: string; }
 export interface DecideResult { task: Task; draft: DecisionDraft; approval: Approval; nextTask: Task | null }
-export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessPolicy; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: BindingLookup; onApprovedForPublication?: (draft: DecisionDraft) => Promise<void> }, input: DecideInput): Promise<DecideResult> {
+export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessPolicy; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: BindingLookup; onApprovedForPublication?: (draft: DecisionDraft) => Promise<void>; events?: EventBus | undefined }, input: DecideInput): Promise<DecideResult> {
   if (!input.idempotencyKey || !input.decision) throw validationError('Idempotency key and decision are required');
   const task = await deps.store.getTask(input.taskId); if (!task || !task.draftId) throw notFound('Task not found');
   const draft = await deps.store.getDraft(task.draftId); if (!draft) throw notFound('Draft not found');
@@ -138,17 +141,21 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   };
   const result = deps.store.withTransaction ? await deps.store.withTransaction(mutate) : await mutate(deps.store);
   if (result.draft.state === 'approved_for_publication' && deps.onApprovedForPublication) await deps.onApprovedForPublication(result.draft);
+  emitTask(deps.events, 'task.updated', result.task); if (result.nextTask) emitTask(deps.events, 'task.created', result.nextTask);
   return result;
 }
-export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null> }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
+export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
   const draft = await deps.store.getDraft(draftId); if (!draft) throw notFound('Draft not found');
   if (draft.state === 'authoritative' || draft.state === 'rejected') throw conflict('Draft cannot be revised in state ' + draft.state);
   if (editorId !== draft.requesterId && editorId !== draft.editorId) throw forbidden('Only requester or editor may revise');
   const next = await deps.store.updateDraft(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId });
   const open = (await deps.store.tasksForDraft(draftId)).filter((t) => t.status === 'open' || t.status === 'pending');
-  for (const t of open) await deps.store.updateTask(t.id, { status: 'closed' });
+  for (const t of open) {
+    const closed = await deps.store.updateTask(t.id, { status: 'closed' });
+    emitTask(deps.events, 'task.updated', closed);
+  }
   const first = { step: 'workstream_review', role: 'workstream_lead', decision: 'recommend' };
   const assignee = await deps.resolveApprover(first.role, next.workstream);
-  const nextTask = await createStepTask(deps.store, next, first, assignee);
+  const nextTask = await createStepTask(deps.store, next, first, assignee, 'approval', deps.events);
   return { draft: next, nextTask };
 }

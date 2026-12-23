@@ -17,6 +17,7 @@ import type { JobStore } from '../worker/jobs.js';
 import { searchIndex, canRead } from '../retrieval/search.js';
 import type { IndexGeneration } from '../retrieval/generations.js';
 import type { ErwinAgent } from '../agents/agent.js';
+import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import type { EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible } from '../agents/gateway.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
@@ -38,6 +39,7 @@ export interface ConversationDeps {
   questionClass?: string; // Access Class of the question itself for egress checks
   resolveHistorical?: (documentId: string) => { id: string; title: string; status: string | null; version: string | null; path: string; classification: string | null; workstream: string | null } | null;
   requireAccount(req: FastifyRequest): Promise<{ id: string }>;
+  eventBus?: EventBus;
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -59,6 +61,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
   const { operationId, requestId, conversationId } = job.payload as { operationId: string; requestId: string; conversationId: string };
   const op = await deps.store.getOperationById(operationId);
   if (!op) throw notFound('Operation not found');
+  publishSafe(deps.eventBus, makeEvent('request.thinking', { accountId: op.ownerId, conversationId, requestId, operationId }));
   await deps.store.updateOperation(operationId, { status: 'running' });
   try {
     const gen = deps.getGeneration?.();
@@ -94,11 +97,13 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded });
+    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
     await deps.store.recordResponse(resp);
+    publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id });
   } catch (e) {
+    publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' });
     throw e; // no answer persisted on provider failure
   }
@@ -161,6 +166,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
       return reply.code(202).send({ status: 'queued', operationId: prev?.id ?? null, requestId: request.id, replay: true });
     }
     const op = await enqueueRequest(deps.store, deps.jobs, { conversationId: id, ownerId: account.id, requestId: request.id, idempotencyKey, correlationId: req.id, text });
+    publishSafe(deps.eventBus, makeEvent('request.queued', { accountId: account.id, conversationId: id, requestId: request.id, operationId: op.id }));
     return reply.code(202).send({ status: 'queued', operationId: op.id, requestId: request.id });
   });
   app.get('/api/conversations/:id/export', async (req, reply) => {
