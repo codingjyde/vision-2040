@@ -4,13 +4,25 @@ import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
 import { navigate } from '../router';
+import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
+
+export type PendingPhase = 'queued' | 'thinking' | 'streaming';
 
 interface PendingRequest {
   id: string;
   text: string;
   operationId: string | null;
+  serverRequestId?: string;
+  phase: PendingPhase;
   failed?: boolean;
   failureMessage?: string;
+}
+
+function failureMessageFor(category: string | undefined): string {
+  if (category === 'provider_unavailable' || category === 'unavailable') {
+    return 'Erwin could not answer this request. Please try again.';
+  }
+  return 'This request failed. Please try again.';
 }
 
 const POLL_DELAYS = [500, 1000, 2000, 3000];
@@ -50,7 +62,7 @@ export function ResponseBubble({ response }: { response: ResponseRecord }) {
   );
 }
 
-export function ChatView({ api, conversationId }: { api: ApiClient; conversationId: string }) {
+export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient; conversationId: string; tasksUpdated?: boolean }) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
@@ -58,11 +70,22 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [sseAvailable, setSseAvailable] = useState(false);
+  const sseAvailableRef = useRef(false);
+  const connectionStateRef = useRef<'connecting' | 'open' | 'closed'>('connecting');
+  const pollingRef = useRef(new Set<string>());
+  const pendingRef = useRef<PendingRequest[]>([]);
+  useEffect(() => { pendingRef.current = pending; }, [pending]);
+  const handleEventRef = useRef(handleEvent);
+  useEffect(() => { handleEventRef.current = handleEvent; });
+  const pollRef = useRef(poll);
+  useEffect(() => { pollRef.current = poll; });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
+    mounted.current = true;
     let cancelled = false;
     void (async () => {
       try {
@@ -76,8 +99,108 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
     return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
   }, [api, conversationId]);
 
+  // Confirmation retry: the server now persists the terminal state before
+  // publishing, but a 'running' read or transient error can still race the
+  // event. Retry with bounded backoff regardless of SSE availability; on
+  // exhaustion mark the pending failed.
+  async function confirmFromOperation(requestId: string, operationId: string, expectFailure: boolean): Promise<void> {
+    const delays = [400, 800, 1600, 3200, 6400];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      if (!mounted.current) return;
+      try {
+        const operation = await api.getOperation(operationId);
+        if (!mounted.current) return;
+        if (operation.status === 'completed' && operation.response) {
+          if (expectFailure) { setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) } : p)); return; }
+          pollingRef.current.delete(requestId);
+          setPending((current) => current.filter((p) => p.id !== requestId));
+          setResponses((current) => (current.some((r) => r.id === operation.response?.id) ? current : [...current, operation.response as ResponseRecord]));
+          return;
+        }
+        if (operation.status === 'failed') {
+          pollingRef.current.delete(requestId);
+          setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) } : p));
+          return;
+        }
+        // 'running' (or other non-terminal): fall through to retry.
+      } catch (e) {
+        if (!mounted.current) return;
+        if (e instanceof ApiError && TERMINAL_CATEGORIES.has(e.category)) {
+          setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+          return;
+        }
+      }
+      if (attempt < delays.length) await new Promise((resolve) => { timers.current.push(setTimeout(resolve, delays[attempt])); });
+    }
+    if (mounted.current) {
+      pollingRef.current.delete(requestId);
+      setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: 'This request failed. Please try again.' } : p));
+    }
+  }
+
+  async function completeFromOperation(requestId: string, operationId: string): Promise<void> {
+    void confirmFromOperation(requestId, operationId, false);
+  }
+
+  async function failFromOperation(requestId: string, operationId: string | null): Promise<void> {
+    if (!mounted.current) return;
+    pollingRef.current.delete(requestId);
+    if (!operationId) {
+      setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: 'This request failed. Please try again.' } : p));
+      return;
+    }
+    void confirmFromOperation(requestId, operationId, true);
+  }
+
+  function handleEvent(event: ErwinEvent): void {
+    if (!mounted.current || event.conversationId !== conversationId) return;
+    // SSE events carry server ids: match by operationId, then server requestId.
+    const found = pendingRef.current.find((p) => (event.operationId && p.operationId === event.operationId)
+      || (event.requestId && p.serverRequestId === event.requestId));
+    if (!found) return;
+    const target = found.id;
+    if (event.type === 'request.queued') {
+      setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'queued' as PendingPhase } : p));
+    } else if (event.type === 'request.thinking') {
+      setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'thinking' as PendingPhase } : p));
+    } else if (event.type === 'response.delta') {
+      // Metadata only ({sequence, chars}): signal streaming, never render text.
+      setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'streaming' as PendingPhase } : p));
+    } else if (event.type === 'response.completed') {
+      const opId = event.operationId ?? found.operationId;
+      if (opId) void completeFromOperation(target, opId);
+    } else if (event.type === 'response.failed') {
+      void failFromOperation(target, event.operationId ?? found.operationId ?? null);
+    }
+  }
+
+  // SSE-first: connect the thread stream. When it drops, fall back to the
+  // chunk-1 polling for in-flight requests only.
+  useEffect(() => {
+    const connection = connectEvents(conversationEventsUrl(conversationId), {
+      onEvent: (event) => handleEventRef.current(event),
+      onConnectionState: (state) => {
+        connectionStateRef.current = state;
+        if (state === 'closed') {
+          // Definitively down: poll pending requests with an operation.
+          for (const p of [...pendingRef.current]) {
+            if (!p.failed && p.operationId && !pollingRef.current.has(p.id)) {
+              pollingRef.current.add(p.id);
+              void pollRef.current(p.operationId, p.id, 0);
+            }
+          }
+        }
+      },
+      onAvailableChange: (available) => {
+        sseAvailableRef.current = available;
+        setSseAvailable(available);
+      },
+    });
+    return () => connection.close();
+  }, [conversationId]);
+
   function schedulePoll(operationId: string, requestId: string, attempt: number): void {
-    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS) return;
+    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS || connectionStateRef.current !== 'closed') { pollingRef.current.delete(requestId); return; }
     const delay = POLL_DELAYS[Math.min(attempt, POLL_DELAYS.length - 1)];
     timers.current.push(setTimeout(() => { if (mounted.current) void poll(operationId, requestId, attempt + 1); }, delay));
   }
@@ -88,14 +211,15 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
       const operation = await api.getOperation(operationId);
       if (!mounted.current) return;
       if (operation.status === 'completed' && operation.response) {
+        pollingRef.current.delete(requestId);
         setPending((current) => current.filter((p) => p.id !== requestId));
-        setResponses((current) => [...current, operation.response as ResponseRecord]);
+        setResponses((current) => (current.some((r) => r.id === operation.response?.id) ? current : [...current, operation.response as ResponseRecord]));
         return;
       }
       if (operation.status === 'failed') {
+        pollingRef.current.delete(requestId);
         setPending((current) => current.map((p) => p.id === requestId
-          ? { ...p, failed: true, failureMessage: operation.errorCategory === 'provider_unavailable'
-              ? 'Erwin could not answer this request. Please try again.' : 'This request failed. Please try again.' }
+          ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) }
           : p));
         return;
       }
@@ -122,14 +246,18 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
     setSending(true);
     setError(null);
     const requestId = crypto.randomUUID();
-    setPending((current) => [...current, { id: requestId, text, operationId: null }]);
+    setPending((current) => [...current, { id: requestId, text, operationId: null, phase: 'queued' }]);
     setDraft('');
     try {
       const accepted = await api.sendRequest(conversationId, text);
       if (!mounted.current) return;
       if (accepted.operationId) {
-        setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId } : p));
-        void poll(accepted.operationId, requestId, 0);
+        setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
+        // SSE-first: only poll when the stream is definitively closed, not CONNECTING.
+        if (connectionStateRef.current === 'closed' && !pollingRef.current.has(requestId)) {
+          pollingRef.current.add(requestId);
+          void poll(accepted.operationId, requestId, 0);
+        }
       } else {
         setPending((current) => current.filter((p) => p.id !== requestId));
         setError('Erwin accepted the request but returned no operation to track.');
@@ -167,7 +295,7 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
   }
 
   return (
-    <AppShell current="conversations">
+    <AppShell current="conversations" tasksUpdated={tasksUpdated}>
       <div className="panel">
         <h1>{conversation?.title || 'Conversation'}</h1>
         <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -184,13 +312,23 @@ export function ChatView({ api, conversationId }: { api: ApiClient; conversation
         {error ? <p role="alert" style={{ marginTop: '1rem' }}>{error}</p> : null}
         <div className="thread" style={{ marginTop: '1.5rem' }} aria-live="polite">
           {pending.map((p) => (
-            <p key={p.id} className="request">{p.text}</p>
+            <div key={p.id} className="pending-request">
+              <p className="request">{p.text}</p>
+              {p.failed ? (
+                <p className="note pending-status" role="alert">{p.failureMessage ?? 'This request failed. Please try again.'}</p>
+              ) : (
+              <p className="note pending-status">
+                <Avatar state={p.phase === 'thinking' ? 'thinking' : p.phase === 'streaming' ? 'streaming' : 'idle'} size={20} />
+                {p.phase === 'queued' ? 'Queued — waiting for Erwin…'
+                  : p.phase === 'thinking' ? 'Erwin is thinking…'
+                  : 'Erwin is writing a response…'}
+              </p>
+              )}
+            </div>
           ))}
           {responses.map((r) => <ResponseBubble key={r.id} response={r} />)}
-          {pending.filter((p) => !p.failed).length > 0 ? <p className="note">Erwin is preparing a response…</p> : null}
-          {pending.filter((p) => p.failed).map((p) => (
-            <p key={`${p.id}-failed`} role="alert">{p.failureMessage}</p>
-          ))}
+          {pending.filter((p) => !p.failed && p.phase === 'queued').length > 0 && sseAvailable
+            ? <p className="note">Connected — updates arrive live.</p> : null}
           {responses.length === 0 && pending.length === 0 ? (
             <p className="note">No messages yet. Ask Erwin a question below.</p>
           ) : null}

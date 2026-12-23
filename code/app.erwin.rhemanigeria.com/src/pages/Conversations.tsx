@@ -3,7 +3,7 @@ import { ApiError, type ApiClient, type Conversation } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { navigate } from '../router';
 
-export function ConversationsList({ api }: { api: ApiClient }) {
+export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasksUpdated?: boolean }) {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -33,7 +33,7 @@ export function ConversationsList({ api }: { api: ApiClient }) {
   }
 
   return (
-    <AppShell current="conversations">
+    <AppShell current="conversations" tasksUpdated={tasksUpdated}>
       <div className="panel">
         <h1>Conversations</h1>
         <p className="note">Your private conversations with Erwin.</p>

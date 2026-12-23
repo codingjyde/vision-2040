@@ -4,8 +4,10 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-export function parseRoute(pathname: string): { name: 'sign-in' | 'conversations' | 'conversation'; id?: string } {
+export function parseRoute(pathname: string): { name: 'sign-in' | 'conversations' | 'conversation' | 'dashboard' | 'tasks'; id?: string } {
   if (pathname === '/' || pathname === '/login') return { name: 'sign-in' };
+  if (pathname === '/app/dashboard' || pathname === '/app/dashboard/') return { name: 'dashboard' };
+  if (pathname === '/app/tasks' || pathname === '/app/tasks/') return { name: 'tasks' };
   const match = pathname.match(/^\/conversations(?:\/([^/]+))?\/?$/);
   if (match) return match[1] ? { name: 'conversation', id: decodeURIComponent(match[1]) } : { name: 'conversations' };
   return { name: 'sign-in' };

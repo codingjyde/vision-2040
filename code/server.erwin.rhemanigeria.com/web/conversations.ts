@@ -48,6 +48,7 @@ export function sessionAccountResolver(store: IdentityStore) {
     if (!sessionId) throw unauthenticated('Authentication required');
     const session = await store.findSession(sessionId);
     if (!isSessionValid(session)) throw unauthenticated('Session expired');
+    try { await store.touchLastActive?.(session!.accountId); } catch { /* best-effort throttled touch */ }
     return { id: session!.accountId, session: session as SessionRecord };
   };
 }
@@ -100,11 +101,11 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
     await deps.store.recordResponse(resp);
-    publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id });
+    publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
   } catch (e) {
-    publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' });
+    publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     throw e; // no answer persisted on provider failure
   }
 }

@@ -110,6 +110,7 @@ h3 { font-size: 1rem; line-height: 1.4; font-weight: 700; }
   font-weight: 600;
   white-space: nowrap;
 }
+.tab-badge { display:inline-block; margin-left:0.35rem; padding:0 0.4rem; border-radius:999px; background: var(--erwin-earth); color:#fff; font-size:0.7rem; line-height:1.4; }
 .tabs a[aria-current='page'] { color: var(--erwin-earth); border-bottom-color: var(--erwin-earth); font-weight: 800; }
 
 .frame { width: min(100% - 2rem, var(--content-max)); margin: clamp(var(--space-5), 4vw, var(--space-7)) auto; }
@@ -158,7 +159,20 @@ h3 { font-size: 1rem; line-height: 1.4; font-weight: 700; }
   border-radius: 50%;
   background: var(--erwin-ink) url('/erwin.webp') 50% 20% / 182% auto no-repeat;
   overflow: hidden;
+  display: inline-grid;
+  place-items: center;
 }
+.avatar--thinking { animation: avatar-pulse 1.6s ease-in-out infinite; }
+.avatar-dots { display: inline-flex; gap: 3px; }
+.avatar-dots span { width: 4px; height: 4px; border-radius: 50%; background: var(--erwin-white); animation: avatar-dot 1.2s ease-in-out infinite; }
+.avatar-dots span:nth-child(2) { animation-delay: 0.2s; }
+.avatar-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes avatar-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@keyframes avatar-dot { 0%, 100% { opacity: 0.35; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+.pending-request { display: grid; gap: 0.35rem; justify-items: end; }
+.pending-status { display: inline-flex; align-items: center; gap: 0.4rem; }
+.server-frame { width: 100%; min-height: 32rem; border: 1px solid var(--erwin-line); border-radius: var(--radius-md); background: var(--erwin-white); }
+.model-status-card { padding: 0.8rem 1rem; border: 1px solid var(--erwin-line); border-radius: var(--radius-md); background: var(--erwin-paper); margin-bottom: 1rem; }
 
 .intro { min-height: 100vh; display: grid; place-items: center; padding: var(--space-4); }
 .intro-card {

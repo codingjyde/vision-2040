@@ -1,5 +1,6 @@
 import { navigate } from '../router';
 import { createApiClient } from '../api/client';
+import { closeAllConnections } from '../realtime/events';
 
 export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boolean; size?: string }) {
   return (
@@ -14,6 +15,7 @@ export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boole
 // once the /api/conversations probe succeeds; no user data is invented.
 export function ShellHeader({ accountLabel = 'Signed in' }: { accountLabel?: string }) {
   async function signOut() {
+    closeAllConnections();
     try { await createApiClient().logout(); } catch { /* redirect regardless */ }
     window.location.assign('/');
   }
@@ -27,36 +29,34 @@ export function ShellHeader({ accountLabel = 'Signed in' }: { accountLabel?: str
 }
 
 const TABS = [
-  { label: 'Dashboard', href: '/dashboard', serverRendered: true },
-  { label: 'Conversations', href: '/conversations', serverRendered: false },
-  { label: 'Tasks', href: '/tasks', serverRendered: true },
+  { label: 'Dashboard', href: '/app/dashboard' },
+  { label: 'Conversations', href: '/conversations' },
+  { label: 'Tasks', href: '/app/tasks' },
 ] as const;
 
-export function Tabs({ current }: { current: 'dashboard' | 'conversations' | 'tasks' }) {
+// Dashboard and Tasks are SPA routes that embed the server-rendered HTML
+// in an iframe (see pages/Dashboard.tsx and pages/Tasks.tsx). The Tasks
+// badge is a transient "Updated" indicator set by task.* SSE events; the
+// iframe itself reloads on those events.
+export function Tabs({ current, tasksUpdated = false }: {
+  current: 'dashboard' | 'conversations' | 'tasks'; tasksUpdated?: boolean;
+}) {
   return (
     <nav className="tabs" aria-label="Primary">
       {TABS.map((tab) => {
         const key = tab.label.toLowerCase() as 'dashboard' | 'conversations' | 'tasks';
-        const isCurrent = key === current;
-        if (tab.serverRendered) {
-          // Dashboard and Tasks are server-rendered pages; leave the SPA.
-          return (
-            <a key={tab.label} href={tab.href} aria-current={isCurrent ? 'page' : undefined}>
-              {tab.label}
-            </a>
-          );
-        }
         return (
           <a
             key={tab.label}
             href={tab.href}
-            aria-current={isCurrent ? 'page' : undefined}
+            aria-current={key === current ? 'page' : undefined}
             onClick={(event) => {
               event.preventDefault();
               navigate(tab.href);
             }}
           >
             {tab.label}
+            {key === 'tasks' && tasksUpdated ? <span className="tab-badge"> Updated</span> : null}
           </a>
         );
       })}
@@ -64,11 +64,13 @@ export function Tabs({ current }: { current: 'dashboard' | 'conversations' | 'ta
   );
 }
 
-export function AppShell({ children, current }: { children: React.ReactNode; current: 'dashboard' | 'conversations' | 'tasks' }) {
+export function AppShell({ children, current, tasksUpdated }: {
+  children: React.ReactNode; current: 'dashboard' | 'conversations' | 'tasks'; tasksUpdated?: boolean;
+}) {
   return (
     <div>
       <ShellHeader />
-      <Tabs current={current} />
+      <Tabs current={current} tasksUpdated={tasksUpdated} />
       <main className="frame">{children}</main>
     </div>
   );

@@ -67,9 +67,9 @@ function openStream(deps: EventsDeps, req: FastifyRequest, reply: unknown, accou
     Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Correlation-Id': req.id,
   });
   const write = (chunk: string) => { try { raw.write(chunk); } catch { /* client gone */ } };
-  write(`event: connected\ndata: ${JSON.stringify({ accountId, timestamp: new Date().toISOString() })}\n\n`);
+  write(`event: connected\ndata: ${JSON.stringify({ type: 'connected', accountId, timestamp: new Date().toISOString() })}\n\n`);
   const heartbeatMs = deps.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-  const timer = setInterval(() => write(`event: heartbeat\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`), heartbeatMs);
+  const timer = setInterval(() => write(`event: heartbeat\ndata: ${JSON.stringify({ type: 'heartbeat', timestamp: new Date().toISOString() })}\n\n`), heartbeatMs);
   timer.unref?.();
   let closed = false;
   const cleanup = () => {
