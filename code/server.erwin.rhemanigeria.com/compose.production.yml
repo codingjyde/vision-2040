@@ -1,9 +1,20 @@
+# Production stack. Run from code/server.erwin.rhemanigeria.com/.
+# Build contexts: server and migrate use this directory; app uses
+# ../app.erwin.rhemanigeria.com; host uses ../host.erwin.rhemanigeria.com.
+# The server binds PORT_WEB=20400 (config.ts default). The API is only
+# reached internally (erwin:20400); Traefik terminates TLS for the two
+# SPA origins, each of which proxies /api, /auth and /health to the server.
+# The access policy lives outside the server build context: the repository
+# root is bind-mounted read-only and ERWIN_ACCESS_POLICY_PATH points into it.
 services:
   erwin:
     build: .
     environment:
       NODE_ENV: production
       MODE: all
+      PORT_WEB: "20400"
+      HOST: "0.0.0.0"
+      ERWIN_ACCESS_POLICY_PATH: /repo/corpus/governance/erwin-access-policy.json
       DATABASE_URL: ${DATABASE_URL:?required}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?required}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?required}
@@ -16,16 +27,46 @@ services:
       ZEPTOMAIL_ENDPOINT: ${ZEPTOMAIL_ENDPOINT:-}
       ZEPTOMAIL_TOKEN: ${ZEPTOMAIL_TOKEN:-}
       ZEPTOMAIL_FROM: ${ZEPTOMAIL_FROM:-}
+    volumes:
+      - ../../:/repo:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
     expose:
-      - "3000"
+      - "20400"
     # No host port: TLS termination is handled by the proxy below.
+  app:
+    build: ../app.erwin.rhemanigeria.com
+    depends_on:
+      - erwin
+    expose:
+      - "20401"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.erwin-app.rule=Host(`erwin.rhemanigeria.com`)"
+      - "traefik.http.routers.erwin-app.entrypoints=websecure"
+      - "traefik.http.routers.erwin-app.tls.certresolver=letsencrypt"
+      - "traefik.http.services.erwin-app.loadbalancer.server.port=20401"
+  host:
+    build: ../host.erwin.rhemanigeria.com
+    depends_on:
+      - erwin
+    expose:
+      - "20403"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.erwin-host.rule=Host(`host.erwin.rhemanigeria.com`)"
+      - "traefik.http.routers.erwin-host.entrypoints=websecure"
+      - "traefik.http.routers.erwin-host.tls.certresolver=letsencrypt"
+      - "traefik.http.services.erwin-host.loadbalancer.server.port=20403"
   migrate:
-    build: .
+    # Build the build stage, not production: npm run migrate builds first
+    # (dist/migrations) and needs devDependencies present.
+    build:
+      context: .
+      target: build
     environment:
       DATABASE_URL: ${DATABASE_URL:?required}
     command: ["npm", "run", "migrate"]
@@ -46,8 +87,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-  # TLS entry placeholder: Traefik (or Caddy) terminates TLS and forwards to erwin:3000.
-  # Set TLS_CERT/TLS_KEY (Traefik) or enable Caddy automatic HTTPS in front of this stack.
   proxy:
     image: traefik:v3
     command:
@@ -61,15 +100,11 @@ services:
       - "80:80"
       - "443:443"
     depends_on:
-      - erwin
+      - app
+      - host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - letsencrypt:/letsencrypt
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.erwin.rule=Host(`${ERWIN_HOST:?required}`)"
-      - "traefik.http.routers.erwin.tls.certresolver=letsencrypt"
-      - "traefik.http.services.erwin.loadbalancer.server.port=3000"
 volumes:
   pgdata:
   letsencrypt:

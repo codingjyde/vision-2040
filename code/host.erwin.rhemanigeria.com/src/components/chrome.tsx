@@ -72,9 +72,10 @@ export function HostShell({ children, current, api }: {
 }) {
   return (
     <div>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <ShellHeader api={api} />
       <Tabs current={current} />
-      <main className="frame">{children}</main>
+      <main id="main-content" className="frame" tabIndex={-1}>{children}</main>
     </div>
   );
 }

@@ -33,6 +33,7 @@ test('T014 in-memory app boots and serves login without Docker', async () => {
   assert.equal(res.statusCode, 200); assert.match(res.body, /Sign in/);
   const css = await app.inject({ method: 'GET', url: '/assets/erwin.css' });
   assert.equal(css.statusCode, 200);
+  assert.match(css.body, /--ink:\s*#29283F/);
   await app.close();
 });
 

@@ -82,9 +82,10 @@ export function AppShell({ children, current, tasksUpdated, api }: {
 }) {
   return (
     <div>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <ShellHeader api={api} />
       <Tabs current={current} tasksUpdated={tasksUpdated} />
-      <main className="frame">{children}</main>
+      <main id="main-content" className="frame" tabIndex={-1}>{children}</main>
     </div>
   );
 }

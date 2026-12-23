@@ -5,6 +5,7 @@ import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
 import { navigate } from '../router';
 import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
+import { reconcilePendingOperations } from '../realtime/reconcile';
 
 export type PendingPhase = 'queued' | 'thinking' | 'streaming';
 
@@ -30,14 +31,18 @@ const MAX_POLL_ATTEMPTS = 30;
 const TRANSIENT_CATEGORIES = new Set(['provider_unavailable', 'unavailable', 'rate_limited']);
 const TERMINAL_CATEGORIES = new Set(['unauthenticated', 'forbidden', 'not_found', 'validation', 'conflict', 'stale_revision']);
 
-function errorMessage(e: unknown): string {
+export function chatErrorMessage(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.status === 401 || e.category === 'unauthenticated') return 'Please sign in to continue.';
+    if (e.status === 403 || e.category === 'forbidden') return 'You do not have access to this. If you think this is a mistake, ask a host administrator.';
+    if (e.status === 404 || e.category === 'not_found') return 'This conversation could not be found.';
     if (e.category === 'rate_limited') return 'You have sent too many requests. Please wait a moment and try again.';
     if (e.category === 'provider_unavailable' || e.category === 'unavailable') return 'Erwin is unavailable right now. Please try again shortly.';
     return e.message;
   }
   return 'Something went wrong. Please try again.';
 }
+const errorMessage = chatErrorMessage;
 
 export function ResponseBubble({ response }: { response: ResponseRecord }) {
   return (
@@ -67,6 +72,11 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [outage, setOutage] = useState(false);
+  const wasClosedRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const reconcileRef = useRef(reconcileAfterReconnect);
+  useEffect(() => { reconcileRef.current = reconcileAfterReconnect; });
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -118,7 +128,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
         const operation = await api.getOperation(operationId);
         if (!mounted.current) return;
         if (operation.status === 'completed' && operation.response) {
-          if (expectFailure) { setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) } : p)); return; }
+          if (expectFailure) { pollingRef.current.delete(requestId); markFailed(requestId, failureMessageFor(operation.errorCategory)); return; }
           pollingRef.current.delete(requestId);
           setPending((current) => current.filter((p) => p.id !== requestId));
           setResponses((current) => (current.some((r) => r.id === operation.response?.id) ? current : [...current, operation.response as ResponseRecord]));
@@ -126,14 +136,15 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
         }
         if (operation.status === 'failed') {
           pollingRef.current.delete(requestId);
-          setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) } : p));
+          markFailed(requestId, failureMessageFor(operation.errorCategory));
           return;
         }
         // 'running' (or other non-terminal): fall through to retry.
       } catch (e) {
         if (!mounted.current) return;
         if (e instanceof ApiError && TERMINAL_CATEGORIES.has(e.category)) {
-          setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+          pollingRef.current.delete(requestId);
+          markFailed(requestId, errorMessage(e));
           return;
         }
       }
@@ -141,7 +152,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
     if (mounted.current) {
       pollingRef.current.delete(requestId);
-      setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: 'This request failed. Please try again.' } : p));
+      markFailed(requestId, 'This request failed. Please try again.');
     }
   }
 
@@ -153,10 +164,42 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     if (!mounted.current) return;
     pollingRef.current.delete(requestId);
     if (!operationId) {
-      setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: 'This request failed. Please try again.' } : p));
+      markFailed(requestId, 'This request failed. Please try again.');
       return;
     }
     void confirmFromOperation(requestId, operationId, true);
+  }
+
+  // A failed request keeps its text in the composer so it can be retried
+  // without retyping. The server assigns a new idempotency key per submit
+  // unless one is supplied, so retrying sends the same draft afresh.
+  function restoreDraft(text: string): void {
+    setDraft((current) => current || text);
+  }
+
+  function markFailed(requestId: string, message: string): void {
+    const failed = pendingRef.current.find((p) => p.id === requestId);
+    if (failed) restoreDraft(failed.text);
+    setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: message } : p));
+  }
+
+  async function reconcileAfterReconnect(): Promise<void> {
+    const snapshot = pendingRef.current.filter((p) => !p.failed && p.operationId);
+    if (!snapshot.length) return;
+    const { conversation: fresh, outcomes } = await reconcilePendingOperations(api, conversationId, snapshot);
+    if (!mounted.current) return;
+    if (fresh) { setConversation(fresh.conversation); setResponses((current) => {
+      const seen = new Set(current.map((r) => r.id));
+      return [...current, ...fresh.responses.filter((r) => !seen.has(r.id))];
+    }); }
+    for (const outcome of outcomes) {
+      if (outcome.kind === 'completed') {
+        setPending((current) => current.filter((p) => p.id !== outcome.pendingId));
+        setResponses((current) => (current.some((r) => r.id === outcome.response.id) ? current : [...current, outcome.response]));
+      } else if (outcome.kind === 'failed') {
+        markFailed(outcome.pendingId, failureMessageFor(outcome.operation.errorCategory));
+      }
+    }
   }
 
   function handleEvent(event: ErwinEvent): void {
@@ -189,7 +232,16 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       onEvent: (event) => handleEventRef.current(event),
       onConnectionState: (state) => {
         connectionStateRef.current = state;
+        if (state === 'open') {
+          wasOpenRef.current = true;
+          setOutage(false);
+          if (wasClosedRef.current) { wasClosedRef.current = false; void reconcileRef.current(); }
+        }
         if (state === 'closed') {
+          wasClosedRef.current = true;
+          // Only a drop after a successful connection is an outage; an
+          // initially-disabled stream must not raise the banner.
+          if (wasOpenRef.current) { wasOpenRef.current = false; setOutage(true); }
           // Definitively down: poll pending requests with an operation.
           for (const p of [...pendingRef.current]) {
             if (!p.failed && p.operationId && !pollingRef.current.has(p.id)) {
@@ -226,21 +278,21 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       }
       if (operation.status === 'failed') {
         pollingRef.current.delete(requestId);
-        setPending((current) => current.map((p) => p.id === requestId
-          ? { ...p, failed: true, failureMessage: failureMessageFor(operation.errorCategory) }
-          : p));
+        markFailed(requestId, failureMessageFor(operation.errorCategory));
         return;
       }
       schedulePoll(operationId, requestId, attempt + 1);
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof ApiError && TERMINAL_CATEGORIES.has(e.category)) {
-        setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+        pollingRef.current.delete(requestId);
+        markFailed(requestId, errorMessage(e));
         return;
       }
       if (e instanceof ApiError && !TRANSIENT_CATEGORIES.has(e.category)) {
         // Non-transient, non-terminal (e.g. internal): do not spin forever.
-        setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: errorMessage(e) } : p));
+        pollingRef.current.delete(requestId);
+        markFailed(requestId, errorMessage(e));
         return;
       }
       schedulePoll(operationId, requestId, attempt + 1);
@@ -267,11 +319,14 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           void poll(accepted.operationId, requestId, 0);
         }
       } else {
-        setPending((current) => current.filter((p) => p.id !== requestId));
-        setError('Erwin accepted the request but returned no operation to track.');
+        markFailed(requestId, 'Erwin accepted the request but returned no operation to track.');
       }
     } catch (e) {
       setPending((current) => current.filter((p) => p.id !== requestId));
+      // Never accept then drop the text: restore the draft on any failure
+      // (including a rejected submit) so the user can retry.
+      restoreDraft(text);
+      if (e instanceof ApiError && TRANSIENT_CATEGORIES.has(e.category)) setOutage(true);
       setError(errorMessage(e));
     } finally {
       setSending(false);
@@ -318,6 +373,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           )}
         </p>
         {error ? <p role="alert" style={{ marginTop: '1rem' }}>{error}</p> : null}
+        {outage ? <p role="alert" style={{ marginTop: '1rem' }}>Connection lost. Retrying; your draft is kept. If this persists, please try again shortly.</p> : null}
         {featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Could not load feature status. Features are disabled until this loads.</p> : null}
         {maintenance && !featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Maintenance mode: the app is read-only. Mutations are blocked.</p> : null}
         {!conversationsEnabled ? <p role="alert" style={{ marginTop: '1rem' }}>New requests are disabled.</p> : null}

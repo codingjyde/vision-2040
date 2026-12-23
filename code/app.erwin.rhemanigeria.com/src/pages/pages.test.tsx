@@ -125,7 +125,7 @@ describe('Chat view', () => {
     const api = fakeApi({ getOperation: vi.fn(async () => { throw new ApiError('unauthenticated', 'Authentication required', 401); }) });
     render(<ChatView api={api} conversationId="c1" />);
     await user.type(await screen.findByLabelText('Ask Erwin'), 'Hi{Enter}');
-    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(/Authentication required/i);
+    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(/Please sign in to continue/i);
     await new Promise((r) => setTimeout(r, 700));
     expect(api.getOperation).toHaveBeenCalledTimes(1);
   });

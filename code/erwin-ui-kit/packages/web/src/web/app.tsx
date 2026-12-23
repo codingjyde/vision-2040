@@ -4,7 +4,6 @@ import ConversationsPage from "./pages/conversations";
 import TasksPage from "./pages/tasks";
 import { Provider } from "./components/provider";
 import { AppShell, ToastProvider } from "./components/erwin";
-import { AgentFeedback } from "@runablehq/website-runtime";
 
 // Example account. Illustrative only.
 const account = { name: "Example user", role: "Programme team, Vision 2040" };
@@ -39,8 +38,6 @@ function App() {
           </Switch>
         </AppShell>
       </ToastProvider>
-      {/* Do not remove — off by default, activated by parent iframe via postMessage */}
-      {import.meta.env.DEV && <AgentFeedback />}
     </Provider>
   );
 }

@@ -6,12 +6,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && mkdir -p dist/web/assets && cp web/assets/erwin.css dist/web/assets/erwin.css",
     "start": "node dist/main.js",
     "dev": "npm run build && node --watch dist/main.js",
     "test": "npm run build && node --test \"dist/tests/**/*.test.js\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "migrate": "node-pg-migrate up --migrations-dir ./migrations --database-url-var DATABASE_URL"
+    "migrate": "npm run build && node node_modules/node-pg-migrate/bin/node-pg-migrate up --migrations-dir ./dist/migrations --database-url-var DATABASE_URL",
+    "migrate:down": "npm run build && node node_modules/node-pg-migrate/bin/node-pg-migrate down --migrations-dir ./dist/migrations --database-url-var DATABASE_URL"
   },
   "dependencies": {
     "@casl/ability": "7.1.4",

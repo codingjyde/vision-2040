@@ -47,6 +47,9 @@ import { join } from 'node:path';
 
 /** Resolve the access policy from the repo root whether started in repo root, code/, or code/server.erwin.rhemanigeria.com/. */
 function resolvePolicyPath(): string {
+  // Docker production images run outside the repository tree, so the policy
+  // is supplied by bind-mount plus this explicit override (compose.production.yml).
+  if (process.env.ERWIN_ACCESS_POLICY_PATH) return process.env.ERWIN_ACCESS_POLICY_PATH;
   const rel = 'corpus/governance/erwin-access-policy.json';
   if (existsSync(rel)) return rel;
   const parent = join(process.cwd(), '..', rel);
@@ -112,7 +115,7 @@ async function startWeb(config: Config) {
   eventBusRef = eventBus;
   if (pool) void (eventBus as PgEventBus).start();
   let demoEventDeps: { store: import('./repository-service/conversations.js').ConversationStore; approvalStore?: import('./repository-service/approval.js').ApprovalStore; requireAccount: (req: import('fastify').FastifyRequest) => Promise<{ id: string }> } | undefined;
-  registerHealthRoutes(app, pool);
+  registerHealthRoutes(app, pool, { nodeEnv: config.nodeEnv, policyPath: resolvePolicyPath(), migrationsDir: join(process.cwd(), 'dist', 'migrations') });
   if (pool && config.googleClientId && config.googleClientSecret) {
     registerAuthRoutes(app, {
       identityStore: new PgIdentityStore(pool),

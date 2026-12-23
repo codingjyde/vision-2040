@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
 
@@ -36,6 +36,12 @@ export function DropdownMenu({ triggerLabel, items }: DropdownMenuProps) {
     return () => document.removeEventListener("pointerdown", onPointer);
   }, [open]);
 
+  // Focus leaving the wrapper closes the menu. Escape handling lives in
+  // onKeyDown and returns focus to the trigger.
+  function onBlur(event: FocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+  }
+
   function move(next: number) {
     const count = items.length;
     const index = (next + count) % count;
@@ -64,7 +70,7 @@ export function DropdownMenu({ triggerLabel, items }: DropdownMenuProps) {
   }
 
   return (
-    <div ref={wrapRef} className="erwin-popover-wrap">
+    <div ref={wrapRef} className="erwin-popover-wrap" onBlur={onBlur}>
       <Button
         ref={triggerRef}
         variant="secondary"

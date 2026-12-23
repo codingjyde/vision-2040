@@ -50,6 +50,10 @@
   --content-max: 1120px;
 }
 
+/* Skip link: visually hidden until focused. */
+.skip-link { position: absolute; left: var(--space-4); top: -100px; z-index: 100; background: var(--erwin-ink); color: var(--erwin-white); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); text-decoration: none; font-weight: 600; }
+.skip-link:focus, .skip-link:focus-visible { top: var(--space-3); }
+
 * { box-sizing: border-box; }
 body {
   margin: 0;

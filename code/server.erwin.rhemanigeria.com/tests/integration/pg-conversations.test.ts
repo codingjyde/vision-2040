@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPool } from '../../common/database.js';
 import { PgConversationStore, enqueueRequest } from '../../repository-service/conversations.js';
-import { PgJobStore, claimJob } from '../../worker/jobs.js';
+import { PgJobStore, claimJob, failJob, type Job } from '../../worker/jobs.js';
 import { dispatchJob } from '../../worker/dispatch.js';
 import { FixtureGateway, fixtureEgressPolicy } from '../../agents/gateway.js';
 import { ErwinAgent } from '../../agents/agent.js';
@@ -20,25 +20,29 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
   assert.ok(pool);
   const owner = `pg-conv-${randomUUID()}`;
   const other = `pg-other-${randomUUID()}`;
-  await pool!.query("INSERT INTO accounts (id, issuer, subject, google_email, active) VALUES ($1,'fixture','pg-conv','a@example.invalid',true),($2,'fixture','pg-other','b@example.invalid',true) ON CONFLICT (id) DO NOTHING", [owner, other]);
+  const suffix = randomUUID().slice(0, 8);
+  await pool!.query("INSERT INTO accounts (id, issuer, subject, google_email, active) VALUES ($1,'fixture',$3,$4,true),($2,'fixture',$5,$6,true) ON CONFLICT (id) DO NOTHING", [owner, other, `pg-conv-${suffix}`, `a-${suffix}@example.invalid`, `pg-other-${suffix}`, `b-${suffix}@example.invalid`]);
   const store = new PgConversationStore(pool!);
   const jobs = new PgJobStore(pool!);
+  let opId = '';
   try {
     const conv = await store.create(owner, 'PG test');
     assert.equal(conv.ownerId, owner);
     await assert.rejects(store.getOwned(conv.id, other), /not found/i);
-    const { request, replay } = await store.createRequest(conv.id, owner, 'k-pg-1', 'campus target');
+    const idem = `k-pg-${randomUUID().slice(0, 8)}`;
+    const { request, replay } = await store.createRequest(conv.id, owner, idem, 'campus target');
     assert.equal(replay, false);
     assert.equal(request.conversationId, conv.id);
-    assert.equal(request.idempotencyKey, 'k-pg-1');
+    assert.equal(request.idempotencyKey, idem);
     // Duplicate createRequest returns existing row (mapped, not raw snake_case).
-    const dup = await store.createRequest(conv.id, owner, 'k-pg-1', 'campus target');
+    const dup = await store.createRequest(conv.id, owner, idem, 'campus target');
     assert.equal(dup.replay, true);
     assert.equal(dup.request.id, request.id);
 
-    const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', });
+    const op = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: idem, correlationId: 'corr-pg', });
+    opId = op.id;
     // Duplicate enqueue returns the existing operation via getOperationById.
-    const again = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: 'k-pg-1', correlationId: 'corr-pg', });
+    const again = await enqueueRequest(store, jobs, { conversationId: conv.id, ownerId: owner, requestId: request.id, idempotencyKey: idem, correlationId: 'corr-pg', });
     assert.equal(again.id, op.id);
 
     const { generation, embeddings } = await buildFixtureGeneration();
@@ -50,7 +54,15 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
       loadBinding: async (id: string) => ({ accountId: id, active: true, roles: [{ role: 'team_member', workstream: null, documentType: null }], workstreams: [], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 }),
       requireAccount: async () => ({ id: owner }),
     };
-    const claimed = await claimJob(jobs, 'w-pg');
+    // claimJob is global (oldest pending first): claim until our operation's
+    // job is returned, releasing foreign claims, so only our completion is asserted.
+    let claimed: Job | null = null;
+    for (let i = 0; i < 20 && !claimed; i++) {
+      const candidate = await claimJob(jobs, 'w-pg');
+      assert.ok(candidate, 'expected a claimable job');
+      if ((candidate.payload as { operationId?: string }).operationId === op.id) claimed = candidate;
+      else await failJob(jobs, candidate.id, candidate.attemptToken!);
+    }
     assert.ok(claimed);
     claimed!.payload = { ...claimed!.payload, }; // exercise getRequestById fallback
     const res = await dispatchJob(claimed!, { conversations: deps as never });
@@ -74,6 +86,9 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
     assert.equal(byId?.text, 'campus target');
     assert.equal(byId?.conversationId, conv.id);
   } finally {
+    // Accounts cascade to conversations/requests/responses/operations.
+    // worker_jobs has no FK, so remove jobs by their payload operation id.
+    await pool!.query("DELETE FROM worker_jobs WHERE payload->>'operationId' = $1", [opId]).catch(() => undefined);
     await pool!.query('DELETE FROM accounts WHERE id IN ($1,$2)', [owner, other]).catch(() => undefined);
     await pool!.end();
   }
@@ -82,13 +97,16 @@ test('PgConversationStore: enqueue, dispatch persists answer, owner checks, fall
 test("PG-gated: submitRequest atomic, completeResponse persists citations, getRequestById owner/sources", { skip }, async () => {
   const pool = createPool(url!); assert.ok(pool);
   const owner = 'pg-sub-' + randomUUID();
-  await pool!.query("INSERT INTO accounts (id, issuer, subject, google_email, active) VALUES ($1,'fixture','pg-sub','sub@example.invalid',true) ON CONFLICT (id) DO NOTHING", [owner]);
+  await pool!.query("INSERT INTO accounts (id, issuer, subject, google_email, active) VALUES ($1,'fixture',$2,$3,true) ON CONFLICT (id) DO NOTHING", [owner, `pg-sub-${randomUUID().slice(0, 8)}`, `sub-${randomUUID().slice(0, 8)}@example.invalid`]);
   const store = new PgConversationStore(pool!);
+  let subOpId = '';
   try {
     const conv = await store.create(owner, "PG submit");
-    const sub = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: "ks1", text: "hello", correlationId: "c1" });
+    const idem2 = `ks-${randomUUID().slice(0, 8)}`;
+    const sub = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: idem2, text: "hello", correlationId: "c1" });
+    subOpId = sub.operation.id;
     assert.equal(sub.replay, false);
-    const dup = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: "ks1", text: "hello", correlationId: "c1" });
+    const dup = await store.submitRequest({ conversationId: conv.id, ownerId: owner, idempotencyKey: idem2, text: "hello", correlationId: "c1" });
     assert.equal(dup.replay, true);
     await store.completeResponse(sub.operation.id, { id: randomUUID(), requestId: sub.request.id, conversationId: conv.id, text: "answer", servingModel: "fixture-chat-1", citations: [{ documentId: "doc-1" }], degraded: false, createdAt: new Date().toISOString() });
     const got = await store.getRequestById(sub.request.id);
@@ -96,5 +114,9 @@ test("PG-gated: submitRequest atomic, completeResponse persists citations, getRe
     assert.deepEqual(got?.sources, ["doc-1"]);
     const op = await store.getOperationById(sub.operation.id);
     assert.equal(op?.status, "completed");
-  } finally { await pool!.end(); }
+  } finally {
+    await pool!.query("DELETE FROM worker_jobs WHERE payload->>'operationId' = $1", [subOpId]).catch(() => undefined);
+    await pool!.query('DELETE FROM accounts WHERE id = $1', [owner]).catch(() => undefined);
+    await pool!.end();
+  }
 });

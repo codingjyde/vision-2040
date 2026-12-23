@@ -87,3 +87,7 @@ heartbeat and close when the session is revoked, suspended, or expired.
 Host admin mutations (suspend, reinstate, grant, revoke) write the mutation,
 role_grant_history and the audit event in one PostgreSQL transaction. An
 audit failure rolls the whole change back.
+
+## Docker build context and access policy
+
+Server image build context is `code/server.erwin.rhemanigeria.com/`. `corpus/governance/erwin-access-policy.json` is outside that context and is bind-mounted read-only in `compose.production.yml` with `ERWIN_ACCESS_POLICY_PATH=/repo/corpus/governance/erwin-access-policy.json`. The server binds `PORT_WEB=20400`; the app and host SPAs are separate services that proxy `/api`, `/auth` and `/health` to `erwin:20400` behind Traefik.
