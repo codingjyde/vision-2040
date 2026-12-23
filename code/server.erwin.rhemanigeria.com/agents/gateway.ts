@@ -100,14 +100,22 @@ export function isContentClassEgressEligible(policy: EgressPolicy, contentClass:
 }
 export function egressEligibleClasses(policy: EgressPolicy): string[] { return [...policy.approvedContentClasses]; }
 
+function parseNonStreamingChat(data: { choices?: { message?: { content?: string } }[]; model?: string } | undefined, model: string): ChatResult {
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== 'string') throw new AppError('provider_unavailable', 'Provider returned no chat text');
+  return { text, servingModel: data?.model ?? model };
+}
+
 // Production OpenAI-compatible gateway (chat + embeddings) over fetch.
 export interface HttpGatewayOptions {
   baseUrl: string; apiKey?: string; chatModel: string; embedModel: string;
   fetchFn?: typeof fetch;
+  /** Alias for fetchFn, following the naming used in the streaming tests. */
+  fetchImpl?: typeof fetch;
 }
 export class HttpGateway implements Gateway {
   private readonly fetchFn: typeof fetch;
-  constructor(private readonly opts: HttpGatewayOptions) { this.fetchFn = opts.fetchFn ?? fetch; }
+  constructor(private readonly opts: HttpGatewayOptions) { this.fetchFn = opts.fetchImpl ?? opts.fetchFn ?? fetch; }
   private headers(): Record<string, string> {
     const h: Record<string, string> = { 'content-type': 'application/json' };
     if (this.opts.apiKey) h.authorization = `Bearer ${this.opts.apiKey}`;
@@ -126,10 +134,134 @@ export class HttpGateway implements Gateway {
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const model = req.model ?? this.opts.chatModel;
-    const data = await this.post<{ choices?: { message?: { content?: string } }[]; model?: string }>('/chat/completions', { model, messages: req.messages }, req.signal);
-    const text = data.choices?.[0]?.message?.content;
-    if (typeof text !== 'string') throw new AppError('provider_unavailable', 'Provider returned no chat text');
-    return { text, servingModel: data.model ?? model };
+    // Streaming only when a delta callback is present. Without one the
+    // provider is asked for a single JSON response, as before.
+    if (!req.onDelta) {
+      const data = await this.post<{ choices?: { message?: { content?: string } }[]; model?: string }>('/chat/completions', { model, messages: req.messages }, req.signal);
+      return parseNonStreamingChat(data, model);
+    }
+    return this.chatStreaming(req, model);
+  }
+
+  private parseNonStreaming(data: unknown, model: string): ChatResult {
+    return parseNonStreamingChat(data as { choices?: { message?: { content?: string } }[]; model?: string }, model);
+  }
+
+  // Streaming variant of the chat endpoint. Deltas are forwarded as
+  // metadata only ({sequence, chars}); the delta text itself never leaves
+  // this method except into the accumulated result. A mid-stream failure
+  // throws, so QueuedGateway retries with the next fallback model and
+  // chat() never returns a partial answer. Earlier partial deltas are
+  // metadata-only counts (see web/conversations.ts), so retrying on a
+  // fallback model cannot leak or duplicate response text.
+  private async chatStreaming(req: ChatRequest, model: string): Promise<ChatResult> {
+    const signal = req.signal;
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.opts.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST', headers: this.headers(),
+        body: JSON.stringify({ model, messages: req.messages, stream: true }),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (e) {
+      if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
+      throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
+    }
+    if (!res.ok) throw new AppError('provider_unavailable', `Provider returned ${res.status}`);
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      // Provider ignored stream:true and answered with plain JSON.
+      const data = await res.json().catch(() => undefined);
+      return this.parseNonStreaming(data, model);
+    }
+    if (!res.body) {
+      const text = await res.text().catch(() => '');
+      try { return this.parseNonStreaming(JSON.parse(text), model); } catch { throw new AppError('provider_unavailable', 'Provider returned no chat text'); }
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+    let sequence = 0;
+    let servingModel: string | undefined;
+    let sawDone = false;
+    let sawJsonFallback = false;
+    let jsonFallbackText = '';
+    let seenContentLine = false;
+
+    const fail = (): never => { throw new AppError('provider_unavailable', signal?.aborted ? 'Provider timeout' : 'Provider stream failed'); };
+    const handleLine = (rawLine: string): void => {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (line && !line.startsWith(':')) seenContentLine = true;
+      if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+      const payload = line.slice('data:'.length).trim();
+      if (!payload || payload === '[DONE]') { if (payload === '[DONE]') sawDone = true; return; }
+      let chunk: { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[]; model?: string };
+      try { chunk = JSON.parse(payload); } catch { return; } // Skip malformed lines; keep reading.
+      if (typeof chunk.model === 'string' && chunk.model) servingModel = chunk.model;
+      const content = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || !content) return;
+      if (signal?.aborted) fail();
+      accumulated += content;
+      sequence += 1;
+      req.onDelta!({ sequence: sequence - 1, chars: content.length });
+    };
+
+    try {
+      while (!sawDone) {
+        if (signal?.aborted) { await reader.cancel().catch(() => undefined); fail(); }
+        let result: ReadableStreamReadResult<Uint8Array>;
+        try {
+          result = await reader.read();
+        } catch {
+          await reader.cancel().catch(() => undefined);
+          // A stream error is never a usable result, even after partial
+          // deltas: throw so QueuedGateway falls back and no partial
+          // answer is persisted.
+          fail();
+          throw new AppError('provider_unavailable', 'Provider stream failed');
+        }
+        if (result.done) break;
+        const text = decoder.decode(result.value, { stream: true });
+        if (sawJsonFallback) { jsonFallbackText += text; continue; }
+        if (!seenContentLine) {
+          if (!text.trim()) continue; // Skip leading whitespace-only chunks.
+          if (text.trimStart().startsWith('{')) {
+          // Plain JSON body despite an SSE-looking content type: collect
+          // the whole body and parse it as a non-streaming response.
+            sawJsonFallback = true;
+            jsonFallbackText = text;
+            continue;
+          }
+        }
+        buffer += text;
+        let idx: number;
+        while ((idx = buffer.indexOf('\n')) >= 0) {
+          handleLine(buffer.slice(0, idx));
+          buffer = buffer.slice(idx + 1);
+          if (sawDone) break;
+        }
+      }
+      if (sawJsonFallback) {
+        // The main loop collected the whole JSON body; parse it as a
+        // non-streaming response, with no deltas.
+        try { return this.parseNonStreaming(JSON.parse(jsonFallbackText), model); } catch { throw new AppError('provider_unavailable', 'Provider returned no chat text'); }
+      }
+      // Flush pending multi-byte bytes into buffer BEFORE handling the
+      // trailing partial line, so split characters are not lost.
+      buffer += decoder.decode();
+      if (buffer) handleLine(buffer);
+    } catch (e) {
+      // Abort (or any failure after a read started) must cancel the
+      // underlying stream, not just release the lock.
+      await reader.cancel().catch(() => undefined);
+      throw e;
+    } finally {
+      reader.releaseLock();
+    }
+    if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
+    if (!accumulated) throw new AppError('provider_unavailable', 'Provider returned no chat text');
+    return { text: accumulated, servingModel: servingModel ?? model };
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
     const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal);

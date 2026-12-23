@@ -62,5 +62,11 @@ sequence and character-count metadata; clients fetch content via the API.
 PostgreSQL LISTEN/NOTIFY (erwin_events) bridges processes when a database
 is configured; otherwise an in-memory bus is used. On client disconnect the
 server clears the heartbeat and unsubscribes. response.delta is only emitted
-when a streaming gateway invokes the delta callback; the non-streaming HTTP
-gateway emits no fabricated deltas.
+when a streaming gateway invokes the delta callback. The streaming
+HttpGateway sends `stream: true` whenever the callback is present, parses
+the SSE response incrementally, and forwards deltas as metadata only
+(sequence and character count). It falls back to a non-streaming JSON parse
+if the provider ignores `stream: true`, and throws on HTTP, network or
+mid-stream errors so QueuedGateway can retry with a fallback model. Calls
+without a delta callback keep the non-streaming behaviour and emit no
+fabricated deltas.
