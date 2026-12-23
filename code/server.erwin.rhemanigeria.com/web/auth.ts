@@ -5,11 +5,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { unauthenticated, unavailable, forbidden, AppError } from '../common/errors.js';
 import { authenticateClaims, isSessionValid, type IdentityProvider, type IdentityStore } from '../repository-service/identity.js';
+import type { AuditStore } from '../common/audit.js';
 import { InMemoryPendingLogins } from '../repository-service/identity.js';
 import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
 
 export interface AuthDeps {
   identityStore: IdentityStore;
+  audit?: AuditStore;
   provider: IdentityProvider;
   pendingLogins?: InMemoryPendingLogins;
   sessionTtlSeconds: number;
@@ -44,7 +46,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     });
     let account;
     try {
-      account = await authenticateClaims(deps.identityStore, claims);
+      account = await authenticateClaims(deps.identityStore, claims, { audit: deps.audit, correlationId: req.id });
     } catch (e) {
       // Browser flow: redirect, never leak JSON. Unprovisioned is distinct
       // from other auth failures (inactive account, bad token, ...).

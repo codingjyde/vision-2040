@@ -20,7 +20,7 @@ const account = { id: 'a1', issuer: 'https://accounts.google.com', subject: 'sub
 
 test('GET /api/me returns exact shape with roles and workstreams', async () => {
   const store = new InMemoryIdentityStore();
-  store.accounts.set(`${account.issuer}|${account.subject}`, account);
+  store.accounts.set(account.id, account);
   const session = await store.createSession('a1', 600);
   const { app } = await makeApp(store, async () => ({ accountId: 'a1', active: true, roles: [{ role: 'workstream_lead', workstream: 'governance', documentType: null }, { role: 'workstream_lead', workstream: null, documentType: null }], workstreams: ['governance', 'training'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 }));
   const res = await app.inject({ url: '/api/me', cookies: { erwin_session: session.id } });
@@ -34,7 +34,7 @@ test('GET /api/me returns exact shape with roles and workstreams', async () => {
 
 test('GET /api/me 401 unauthenticated and inactive', async () => {
   const store = new InMemoryIdentityStore();
-  store.accounts.set(`${account.issuer}|${account.subject}`, { ...account, active: false });
+  store.accounts.set(account.id, { ...account, active: false });
   const session = await store.createSession('a1', 600);
   const { app } = await makeApp(store);
   assert.equal((await app.inject({ url: '/api/me' })).statusCode, 401);
@@ -44,7 +44,7 @@ test('GET /api/me 401 unauthenticated and inactive', async () => {
 
 test('GET /api/me without binding loader returns empty roles and workstreams', async () => {
   const store = new InMemoryIdentityStore();
-  store.accounts.set(`${account.issuer}|${account.subject}`, account);
+  store.accounts.set(account.id, account);
   const session = await store.createSession('a1', 600);
   const { app } = await makeApp(store);
   const res = await app.inject({ url: '/api/me', cookies: { erwin_session: session.id } });

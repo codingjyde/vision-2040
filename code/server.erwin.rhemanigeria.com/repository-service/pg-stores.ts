@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { AppError, conflict, forbidden, unavailable } from '../common/errors.js';
 import type { AccountRecord, IdentityStore, SessionRecord } from './identity.js';
+import type { AuditEvent, AuditStore } from '../common/audit.js';
 import type { ProvisionStore, ProvisionQueryable } from './provision-account.js';
 import type { RoleGrant, ServerBinding } from './authorisation.js';
 
@@ -20,7 +21,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   constructor(private readonly pool: pg.Pool) {}
 
   private toAccount(r: Row): AccountRecord {
-    return { id: s(r, 'id'), issuer: s(r, 'issuer'), subject: s(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record') };
+    return { id: s(r, 'id'), issuer: n(r, 'issuer'), subject: n(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record'), displayName: 'display_name' in r ? n(r, 'display_name') : null };
   }
   private toSession(r: Row): SessionRecord {
     return { id: s(r, 'id'), accountId: s(r, 'account_id'), csrfToken: s(r, 'csrf_token'), createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : s(r, 'created_at'), expiresAt: r.expires_at instanceof Date ? r.expires_at.toISOString() : s(r, 'expires_at'), revokedAt: r.revoked_at instanceof Date ? r.revoked_at.toISOString() : n(r, 'revoked_at') };
@@ -32,12 +33,35 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   }
   private async insertAccountQ(q: Queryable, account: AccountRecord): Promise<void> {
     try {
-      await q.query('INSERT INTO accounts (id, issuer, subject, google_email, email_verified, active, approval_record) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [account.id, account.issuer, account.subject, account.googleEmail, account.emailVerified, account.active, account.approvalRecord]);
+      await q.query('INSERT INTO accounts (id, issuer, subject, google_email, email_verified, active, approval_record, display_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [account.id, account.issuer, account.subject, account.googleEmail.toLowerCase(), account.emailVerified, account.active, account.approvalRecord, account.displayName ?? null]);
     } catch (e: unknown) {
       if ((e as { code?: string }).code === '23505') throw conflict('Account already provisioned');
       throw e;
     }
+  }
+  private async findPendingInviteByEmailQ(q: Queryable, email: string): Promise<AccountRecord | null> {
+    const { rows } = await q.query<Row>('SELECT * FROM accounts WHERE subject IS NULL AND active = true AND lower(google_email) = $1', [email.toLowerCase()]);
+    return rows[0] ? this.toAccount(rows[0]) : null;
+  }
+  async findPendingInviteByEmail(email: string): Promise<AccountRecord | null> { return this.findPendingInviteByEmailQ(this.pool, email); }
+  async bindSubject(accountId: string, issuer: string, subject: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('UPDATE accounts SET issuer = $1, subject = $2, email_verified = true WHERE id = $3 AND subject IS NULL AND active = true', [issuer, subject, accountId]);
+    return rowCount === 1;
+  }
+  /** Test hook: replace the audit insert inside bindSubjectAndAudit. */
+  auditInsertHook?: (q: Queryable, event: Omit<AuditEvent, 'id' | 'createdAt'>) => Promise<void>;
+  async bindSubjectAndAudit(accountId: string, issuer: string, subject: string, event: Omit<AuditEvent, 'id' | 'createdAt'>, _audit?: AuditStore): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rowCount } = await client.query('UPDATE accounts SET issuer = $1, subject = $2, email_verified = true WHERE id = $3 AND subject IS NULL AND active = true', [issuer, subject, accountId]);
+      if (rowCount !== 1) { await client.query('ROLLBACK'); return false; }
+      if (this.auditInsertHook) await this.auditInsertHook(client, event);
+      else await client.query('INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), event.actorAccountId, event.actorKind, event.action, event.subjectType, event.subjectId, event.workstream, event.correlationId, event.detailHash]);
+      await client.query('COMMIT');
+      return true;
+    } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
   private async addRoleGrantQ(q: Queryable, grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> {
     await q.query('INSERT INTO role_grants (id, account_id, role, workstream, document_type, active) VALUES ($1,$2,$3,$4,$5,true)',
@@ -67,6 +91,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
       await client.query('SELECT pg_advisory_xact_lock($1)', [APPROVER_LOCK_KEY]);
       const q: ProvisionQueryable = {
         findByIssuerSubject: (issuer, subject) => this.findByIssuerSubjectQ(client, issuer, subject),
+        findPendingInviteByEmail: (email) => this.findPendingInviteByEmailQ(client, email),
         countActiveDecisionApprovers: (excl) => this.countActiveDecisionApproversQ(client, excl),
         insertAccount: (account) => this.insertAccountQ(client, account),
         addRoleGrant: (grant) => this.addRoleGrantQ(client, grant),

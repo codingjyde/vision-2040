@@ -7,6 +7,7 @@ import {
   type Configuration, type TokenEndpointResponseHelpers,
 } from 'openid-client';
 import { unauthenticated, unavailable } from '../common/errors.js';
+import { hashDetail, type AuditEvent, type AuditStore } from '../common/audit.js';
 
 export interface IdentityProvider {
   buildAuthorizationUrl(opts: { redirectUri: string }): Promise<{ url: URL; state: string; nonce: string; codeVerifier: string }>;
@@ -77,11 +78,17 @@ export class InMemoryPendingLogins {
   }
 }
 
-export interface AccountRecord { id: string; issuer: string; subject: string; googleEmail: string; emailVerified: boolean; active: boolean; approvalRecord: string | null; }
+export interface AccountRecord { id: string; issuer: string | null; subject: string | null; googleEmail: string; emailVerified: boolean; active: boolean; approvalRecord: string | null; displayName?: string | null; }
 export interface SessionRecord { id: string; accountId: string; csrfToken: string; createdAt: string; expiresAt: string; revokedAt: string | null; }
 
 export interface IdentityStore {
   findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null>;
+  findPendingInviteByEmail?(email: string): Promise<AccountRecord | null>;
+  bindSubject?(accountId: string, issuer: string, subject: string): Promise<boolean>;
+  // Atomic bind + audit: only the winning conditional update writes the
+  // audit row, in the same transaction (Pg) / single step (in-memory).
+  // Audit failure must roll the bind back and reject login.
+  bindSubjectAndAudit?(accountId: string, issuer: string, subject: string, event: Omit<AuditEvent, 'id' | 'createdAt'>, audit?: AuditStore): Promise<boolean>;
   findAccountById?(id: string): Promise<AccountRecord | null>;
   createSession(accountId: string, ttlSeconds: number): Promise<SessionRecord>;
   findSession(id: string): Promise<SessionRecord | null>;
@@ -91,11 +98,50 @@ export interface IdentityStore {
   revokeAllSessions?(accountId: string): Promise<void>;
 }
 
-export async function authenticateClaims(store: IdentityStore, claims: VerifiedClaims): Promise<AccountRecord> {
+export interface AuthenticateOptions {
+  audit?: AuditStore | undefined;
+  correlationId?: string;
+}
+
+export async function authenticateClaims(store: IdentityStore, claims: VerifiedClaims, opts: AuthenticateOptions = {}): Promise<AccountRecord> {
   const account = await store.findByIssuerSubject(claims.issuer, claims.subject);
-  if (!account) throw unauthenticated('Account not provisioned');
-  if (!account.active || !account.emailVerified || !account.approvalRecord) throw unauthenticated('Account inactive');
-  return account;
+  if (account) {
+    if (!account.active || !account.emailVerified || !account.approvalRecord) throw unauthenticated('Account inactive');
+    return account;
+  }
+  // First-login binding for pending invites only. Requires a verified email;
+  // never auto-create, and never bind a suspended invite.
+  if (claims.emailVerified === true && store.findPendingInviteByEmail && store.bindSubject) {
+    const pending = await store.findPendingInviteByEmail(claims.email.toLowerCase());
+    if (pending && pending.active && !pending.approvalRecord) throw unauthenticated('Account inactive');
+    if (pending && pending.active && pending.approvalRecord) {
+      const boundAccount: AccountRecord = { ...pending, issuer: claims.issuer, subject: claims.subject, emailVerified: true };
+      if (opts.audit && store.bindSubjectAndAudit) {
+        const bound = await store.bindSubjectAndAudit(pending.id, claims.issuer, claims.subject, {
+          actorAccountId: boundAccount.id, actorKind: 'user', action: 'account.subject_bound',
+          subjectType: 'account', subjectId: boundAccount.id, workstream: null,
+          correlationId: opts.correlationId ?? 'first-login',
+          detailHash: hashDetail({ googleEmail: boundAccount.googleEmail }),
+        }, opts.audit);
+        if (!bound) throw unauthenticated('Account not provisioned');
+        return boundAccount;
+      }
+      const bound = await store.bindSubject(pending.id, claims.issuer, claims.subject);
+      if (!bound) throw unauthenticated('Account not provisioned');
+      if (opts.audit) {
+        // No atomic combined method: audit failure rejects login rather
+        // than leaving an unaudited binding.
+        await opts.audit.append({
+          actorAccountId: boundAccount.id, actorKind: 'user', action: 'account.subject_bound',
+          subjectType: 'account', subjectId: boundAccount.id, workstream: null,
+          correlationId: opts.correlationId ?? 'first-login',
+          detailHash: hashDetail({ googleEmail: boundAccount.googleEmail }),
+        });
+      }
+      return boundAccount;
+    }
+  }
+  throw unauthenticated('Account not provisioned');
 }
 
 export function isSessionValid(session: SessionRecord | null, now: Date = new Date()): boolean {

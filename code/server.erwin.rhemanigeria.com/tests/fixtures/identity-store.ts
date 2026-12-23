@@ -2,14 +2,41 @@
 import { randomUUID } from 'node:crypto';
 import type { AccountRecord, IdentityStore, SessionRecord } from '../../repository-service/identity.js';
 import type { ProvisionStore } from '../../repository-service/provision-account.js';
+import type { AuditEvent, AuditStore } from '../../common/audit.js';
+import { conflict } from '../../common/errors.js';
 
 export class InMemoryIdentityStore implements IdentityStore, ProvisionStore {
-  accounts = new Map<string, AccountRecord>(); // key issuer|subject
+  accounts = new Map<string, AccountRecord>(); // keyed by account id
   sessions = new Map<string, SessionRecord>();
   grants: { accountId: string; role: string; workstream: string | null; documentType: string | null }[] = [];
-  async findByIssuerSubject(issuer: string, subject: string) { return this.accounts.get(`${issuer}|${subject}`) ?? null; }
-  async findAccountById(id: string) { return [...this.accounts.values()].find((a) => a.id === id) ?? null; }
-  async insertAccount(a: AccountRecord) { this.accounts.set(`${a.issuer}|${a.subject}`, a); }
+  async findByIssuerSubject(issuer: string, subject: string) {
+    return [...this.accounts.values()].find((a) => a.issuer === issuer && a.subject === subject) ?? null;
+  }
+  async findPendingInviteByEmail(email: string) {
+    const lower = email.toLowerCase();
+    return [...this.accounts.values()].find((a) => a.subject === null && a.active && a.googleEmail.toLowerCase() === lower) ?? null;
+  }
+  async bindSubject(accountId: string, issuer: string, subject: string): Promise<boolean> {
+    const a = this.accounts.get(accountId);
+    if (!a || a.subject !== null || !a.active) return false;
+    this.accounts.set(accountId, { ...a, issuer, subject, emailVerified: true });
+    return true;
+  }
+  async bindSubjectAndAudit(accountId: string, issuer: string, subject: string, event: Omit<AuditEvent, 'id' | 'createdAt'>, audit?: AuditStore): Promise<boolean> {
+    // Single synchronous step: bind only if unbound+active, then audit;
+    // an audit failure reverts the bind so no partial state remains.
+    const a = this.accounts.get(accountId);
+    if (!a || a.subject !== null || !a.active) return false;
+    this.accounts.set(accountId, { ...a, issuer, subject, emailVerified: true });
+    if (audit) { try { await audit.append(event); } catch (e) { this.accounts.set(accountId, a); throw e; } }
+    return true;
+  }
+  async findAccountById(id: string) { return this.accounts.get(id) ?? null; }
+  async insertAccount(a: AccountRecord) {
+    if (a.subject !== null && [...this.accounts.values()].some((x) => x.issuer === a.issuer && x.subject === a.subject)) throw conflict('Account already provisioned');
+    if (a.active && [...this.accounts.values()].some((x) => x.active && x.googleEmail.toLowerCase() === a.googleEmail.toLowerCase())) throw conflict('Account already provisioned');
+    this.accounts.set(a.id, { ...a, googleEmail: a.googleEmail.toLowerCase() });
+  }
   async addRoleGrant(g: { accountId: string; role: string; workstream: string | null; documentType: string | null }) { this.grants.push(g); }
   async countActiveDecisionApprovers(excludingAccountId?: string) {
     const ids = new Set(this.grants.filter((g) => g.role === 'decision_approver' && g.accountId !== excludingAccountId).map((g) => g.accountId));

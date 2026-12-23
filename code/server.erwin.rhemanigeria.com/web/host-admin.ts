@@ -18,12 +18,14 @@ import { AppError, unauthenticated, forbidden, notFound, validationError, AppErr
 import { recordAudit, type AuditStore, type PgAuditStoreFilters } from '../common/audit.js';
 import type { EventBus } from '../common/events.js';
 import type { HostAdminStore } from '../repository-service/host-admin.js';
+import { inviteByEmail, type ProvisionStore } from '../repository-service/provision-account.js';
 import { requireCsrf } from './http.js';
 import { redactHostPayload, isPublicFeatureKey } from './host-redact.js';
 
 export interface HostAccount { id: string; session?: { csrfToken: string } }
 export interface HostAdminDeps {
   store: HostAdminStore;
+  inviteStore?: ProvisionStore;
   audit: AuditStore;
   requireAccount(req: FastifyRequest): Promise<HostAccount>;
   eventBus?: EventBus;
@@ -114,6 +116,34 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     const r = await store.listUsers(onlyDefined({ status, search: str(q, 'search'), role: str(q, 'role'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listUsers>[0]);
     await doAudit(req, account, 'users.list', 'users', '', { status, role: str(q, 'role') });
     return send(reply, paged(r.users, r.nextCursor));
+  });
+  app.post('/api/host/users/invite', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req);
+    await csrf(req, account, 'user.invite.denied', '');
+    const b = bodyOf(req);
+    if (!deps.inviteStore) throw new AE('unavailable', 'Invite provisioning is not configured');
+    if (typeof b.googleEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.googleEmail.trim())) throw validationError('googleEmail (valid email) is required');
+    if (b.displayName !== undefined && b.displayName !== null && typeof b.displayName !== 'string') throw validationError('displayName must be a string');
+    if (!Array.isArray(b.workstreams) || !b.workstreams.every((w) => typeof w === 'string' && w.trim())) throw validationError('workstreams (array of strings) is required');
+    if (!Array.isArray(b.roles) || !b.roles.length) throw validationError('roles (non-empty array) is required');
+    const roles = b.roles.map((r) => {
+      if (typeof r === 'string' && r.trim()) return { role: r, workstream: null as string | null, documentType: null as string | null };
+      if (r && typeof r === 'object' && typeof (r as Record<string, unknown>).role === 'string' && (r as Record<string, unknown>).role) {
+        const o = r as Record<string, unknown>;
+        return { role: o.role as string, workstream: typeof o.workstream === 'string' ? o.workstream : null, documentType: typeof o.documentType === 'string' ? o.documentType : null };
+      }
+      throw validationError('roles entries must be role names or { role, workstream?, documentType? }');
+    });
+    const reason = requireReason(req);
+    const invited = await inviteByEmail(deps.inviteStore, {
+      googleEmail: b.googleEmail.toLowerCase(), displayName: typeof b.displayName === 'string' ? b.displayName : null,
+      workstreams: b.workstreams as string[], roles, reason, invitedBy: account.id,
+    });
+    await doAudit(req, account, 'user.invited', 'user', invited.id, { googleEmail: invited.googleEmail, reason });
+    return send(reply, {
+      id: invited.id, googleEmail: invited.googleEmail, displayName: invited.displayName ?? null,
+      active: invited.active, subject: null, emailVerified: false, roles, workstreams: b.workstreams,
+    }, 201);
   });
   app.get('/api/host/users/:id', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;

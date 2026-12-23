@@ -109,6 +109,7 @@ async function startWeb(config: Config) {
   if (pool && config.googleClientId && config.googleClientSecret) {
     registerAuthRoutes(app, {
       identityStore: new PgIdentityStore(pool),
+      audit: new PgAuditStore(pool),
       provider: new GoogleOidcProvider(config.googleClientId, config.googleClientSecret),
       sessionTtlSeconds: config.sessionTtlSeconds,
       redirectUri: config.googleRedirectUri,
@@ -192,7 +193,7 @@ async function startWeb(config: Config) {
   // demoEventDeps when set, otherwise conversation recheck fails closed.
   registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
   if (pool && config.hostAdminEnabled) {
-    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
+    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
   }
   if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');

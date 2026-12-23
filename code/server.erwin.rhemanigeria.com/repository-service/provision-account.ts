@@ -11,6 +11,7 @@ import type { AccountRecord } from './identity.js';
 
 export type ProvisionQueryable = {
   findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null>;
+  findPendingInviteByEmail?(email: string): Promise<AccountRecord | null>;
   countActiveDecisionApprovers(excludingAccountId?: string): Promise<number>;
   insertAccount(account: AccountRecord): Promise<void>;
   addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void>;
@@ -54,6 +55,52 @@ export async function provisionAccount(store: ProvisionStore, input: ProvisionIn
   }
   if (store.runProvisionTransaction) return store.runProvisionTransaction((q) => provisionWithQueryable(q, input));
   return provisionWithQueryable(store, input);
+}
+
+export interface InviteInput {
+  googleEmail: string; displayName?: string | null;
+  workstreams: string[]; roles: { role: string; workstream: string | null; documentType?: string | null }[];
+  reason: string; invitedBy: string;
+}
+
+async function inviteWithQueryable(q: ProvisionQueryable, input: InviteInput): Promise<AccountRecord> {
+  const googleEmail = input.googleEmail.toLowerCase();
+  if (q.findPendingInviteByEmail && await q.findPendingInviteByEmail(googleEmail)) {
+    throw conflict('An active invite already exists for this email');
+  }
+  const isFinalAuthority = input.roles.some((r) => r.role === FINAL_AUTHORITY_ROLE);
+  if (isFinalAuthority && (await q.countActiveDecisionApprovers()) >= 1) {
+    throw conflict('A final decision authority is already bound (Decision 0004: at most one active binding)');
+  }
+  const account: AccountRecord = {
+    id: randomUUID(), issuer: null, subject: null, googleEmail,
+    displayName: input.displayName ?? null,
+    emailVerified: false, active: true, approvalRecord: input.reason,
+  };
+  try {
+    await q.insertAccount(account);
+  } catch (e) {
+    // PostgreSQL partial unique index on lower(google_email) (23505) and
+    // in-memory duplicate guards both surface as a conflict.
+    if ((e as { category?: string }).category === 'conflict') throw conflict('An active invite already exists for this email');
+    throw e;
+  }
+  for (const r of input.roles) {
+    await q.addRoleGrant({ accountId: account.id, role: r.role, workstream: r.workstream, documentType: r.documentType ?? null });
+  }
+  return account;
+}
+
+export async function inviteByEmail(store: ProvisionStore, input: InviteInput): Promise<AccountRecord> {
+  void input.invitedBy;
+  if (!input.googleEmail?.trim() || !input.reason?.trim()) {
+    throw validationError('Invite requires a Google email and a reason (approval record)');
+  }
+  if (!Array.isArray(input.workstreams) || !Array.isArray(input.roles)) {
+    throw validationError('Invite requires workstreams and roles arrays');
+  }
+  if (store.runProvisionTransaction) return store.runProvisionTransaction((q) => inviteWithQueryable(q, input));
+  return inviteWithQueryable(store, input);
 }
 
 export { FINAL_AUTHORITY_ROLE };
