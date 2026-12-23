@@ -16,3 +16,6 @@ corpus/_deckbuild/node_modules/
 # Windows NTFS Zone.Identifier metadata
 *.Zone.Identifier
 *:Zone.Identifier
+
+# Local environment files
+.env
