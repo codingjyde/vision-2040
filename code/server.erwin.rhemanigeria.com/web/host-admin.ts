@@ -1,0 +1,247 @@
+// Host DevOps admin routes (Chunk 2). Spec: specs/001-system-architecture/contracts/host-admin-api.md
+// Fail-closed: nothing registers when deps.enabled === false. main.ts only
+// calls registerHostAdminRoutes when config.hostAdminEnabled && pool.
+// Guard: requireAccount (throws unauthenticated on failure) then
+// store.hasActiveHostAdmin(id). Both InMemory and Pg implementations check
+// the account's `active` flag as part of that query, so a suspended account
+// with a stale grant is rejected without a second getUser query.
+// Audit: every sensitive read and mutation is audited via recordAudit.
+// Mutations audit after the store op succeeds; an audit failure propagates
+// to a 500 even though the mutation was already applied (limitation:
+// audit-after-mutation is not atomic with the mutation).
+// Accepted limitations: no host_admin-specific session TTL is enforced here
+// (sessions use the shared session TTL); feature-flag toggles do not push
+// events to clients (no suitable EventType / no client push on feature
+// toggle); main.ts may pass deps.onFeatureToggled, currently undefined.
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
+import { AppError, unauthenticated, forbidden, notFound, validationError, AppError as AE } from '../common/errors.js';
+import { recordAudit, type AuditStore, type PgAuditStoreFilters } from '../common/audit.js';
+import type { EventBus } from '../common/events.js';
+import type { HostAdminStore } from '../repository-service/host-admin.js';
+import { requireCsrf } from './http.js';
+import { redactHostPayload, isPublicFeatureKey } from './host-redact.js';
+
+export interface HostAccount { id: string; session?: { csrfToken: string } }
+export interface HostAdminDeps {
+  store: HostAdminStore;
+  audit: AuditStore;
+  requireAccount(req: FastifyRequest): Promise<HostAccount>;
+  eventBus?: EventBus;
+  enabled?: boolean;
+  onFeatureToggled?: (key: string, enabled: boolean) => void;
+}
+
+export function hostHeaders(req: FastifyRequest, reply: FastifyReply): void {
+  reply.header('Cache-Control', 'no-store');
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Frame-Options', 'DENY');
+  reply.header('X-Correlation-Id', req.id);
+}
+export function hostErrorHandler(err: unknown, req: FastifyRequest, reply: FastifyReply): FastifyReply {
+  hostHeaders(req, reply);
+  if (err instanceof AppError) return reply.code(err.statusCode).send({ error: { category: err.category, message: err.message, correlationId: req.id } });
+  return reply.code(500).send({ error: { category: 'internal', message: 'Internal error', correlationId: req.id } });
+}
+export function hostNotFoundHandler(req: FastifyRequest, reply: FastifyReply): FastifyReply {
+  hostHeaders(req, reply);
+  return reply.code(404).send({ error: { category: 'not_found', message: 'Not found', correlationId: req.id } });
+}
+
+function parseLimit(q: Record<string, unknown>): number {
+  const n = typeof q.limit === 'string' ? Number(q.limit) : undefined;
+  return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n!), 1), 200) : 50;
+}
+function cursorOf(q: Record<string, unknown>): string | undefined {
+  return typeof q.cursor === 'string' && q.cursor ? q.cursor : undefined;
+}
+function str(q: Record<string, unknown>, k: string): string | undefined {
+  return typeof q[k] === 'string' && q[k] ? q[k] as string : undefined;
+}
+function bodyOf(req: FastifyRequest): Record<string, unknown> {
+  return (req.body ?? {}) as Record<string, unknown>;
+}
+function requireReason(req: FastifyRequest, source?: Record<string, unknown>): string {
+  const r = source?.reason ?? bodyOf(req).reason;
+  if (typeof r !== 'string' || !r.trim()) throw validationError('reason is required');
+  return r;
+}
+function onlyDefined<T extends Record<string, unknown>>(o: T): Partial<T> {
+  const out = {} as Partial<T>;
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) out[k as keyof T] = v as T[keyof T];
+  return out;
+}
+function paged(items: unknown[], nextCursor?: string): Record<string, unknown> {
+  return nextCursor ? { items, nextCursor } : { items };
+}
+// Preview rate limit: 30/min per admin, in-memory. Not distributed.
+const previewBuckets = new Map<string, { count: number; resetAt: number }>();
+function checkPreviewRate(adminId: string): void {
+  const now = Date.now(); const b = previewBuckets.get(adminId);
+  if (!b || now >= b.resetAt) { previewBuckets.set(adminId, { count: 1, resetAt: now + 60_000 }); return; }
+  if (++b.count > 30) throw new AE('rate_limited', 'Preview rate limit exceeded');
+}
+
+export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDeps): void {
+  if (deps.enabled === false) return;
+  const { store, audit } = deps;
+
+  const guard = async (req: FastifyRequest): Promise<HostAccount> => {
+    let account: HostAccount;
+    try { account = await deps.requireAccount(req); }
+    catch (e) { if (e instanceof AppError && e.category === 'unauthenticated') throw e; throw unauthenticated(); }
+    if (!(await store.hasActiveHostAdmin(account.id))) throw forbidden('Host admin required');
+    return account;
+  };
+  const doAudit = async (req: FastifyRequest, account: HostAccount, action: string, subjectType: string, subjectId: string, detail?: unknown) =>
+    recordAudit(audit, { actorAccountId: account.id, actorKind: 'host_admin', action, subjectType, subjectId, workstream: null, correlationId: req.id }, detail);
+  const send = (reply: FastifyReply, data: unknown, status = 200) => reply.code(status).send(redactHostPayload(data));
+  // Fail closed: unlike web/http requireCsrf (used elsewhere, tolerant of a
+  // missing session), host mutations require a session. Denials are audited
+  // best-effort; an audit failure must not mask the 403.
+  const csrf = async (req: FastifyRequest, account: HostAccount, deniedAction = 'csrf.denied', subjectId = '') => {
+    try {
+      if (!account.session) throw forbidden('Anti-forgery check failed');
+      requireCsrf(req, account);
+    } catch (e) {
+      try { await doAudit(req, account, deniedAction, 'user', subjectId); } catch { /* denial still returns 403 */ }
+      throw e;
+    }
+  };
+
+  app.get('/api/host/users', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
+    const status = q.status === 'active' || q.status === 'suspended' ? q.status : undefined;
+    const r = await store.listUsers(onlyDefined({ status, search: str(q, 'search'), role: str(q, 'role'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listUsers>[0]);
+    await doAudit(req, account, 'users.list', 'users', '', { status, role: str(q, 'role') });
+    return send(reply, paged(r.users, r.nextCursor));
+  });
+  app.get('/api/host/users/:id', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
+    const user = await store.getUser(id); if (!user) throw notFound('Account not found');
+    await doAudit(req, account, 'users.get', 'user', id);
+    return send(reply, user);
+  });
+  app.post('/api/host/users/:id/suspend', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
+    await csrf(req, account, 'user.suspend.denied', id); const reason = requireReason(req);
+    if (id === account.id) { try { await doAudit(req, account, 'user.suspend.denied', 'user', id); } catch {} throw forbidden('Cannot suspend your own account'); }
+    const user = await store.suspendUser(id, reason, account.id);
+    await doAudit(req, account, 'user.suspended', 'user', id, { reason });
+    return send(reply, user);
+  });
+  app.post('/api/host/users/:id/reinstate', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
+    await csrf(req, account, 'user.reinstate.denied', id); const reason = requireReason(req);
+    const user = await store.reinstateUser(id, reason, account.id);
+    await doAudit(req, account, 'user.reinstated', 'user', id, { reason });
+    return send(reply, user);
+  });
+  app.get('/api/host/users/:id/permissions/history', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id; const q = req.query as Record<string, unknown>;
+    const r = await store.listRoleHistory(id, onlyDefined({ from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listRoleHistory>[1]);
+    await doAudit(req, account, 'permissions.history', 'user', id);
+    return send(reply, paged(r.entries, r.nextCursor));
+  });
+  app.get('/api/host/users/:id/permissions/at', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id; const q = req.query as Record<string, unknown>;
+    const ts = str(q, 'timestamp'); if (!ts || Number.isNaN(Date.parse(ts))) throw validationError('timestamp query param (ISO-8601) is required');
+    const data = await store.reconstructAt(id, ts);
+    await doAudit(req, account, 'permissions.at', 'user', id, { timestamp: ts });
+    return send(reply, data);
+  });
+  app.post('/api/host/users/:id/roles', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
+    await csrf(req, account, 'role.grant.denied', id); const b = bodyOf(req);
+    if (typeof b.role !== 'string' || !b.role.trim()) throw validationError('role is required');
+    const reason = requireReason(req);
+    const entry = await store.grantRole({ accountId: id, role: b.role, workstream: typeof b.workstream === 'string' ? b.workstream : null, documentType: typeof b.documentType === 'string' ? b.documentType : null, reason, actorId: account.id });
+    await doAudit(req, account, 'role.granted', 'user', id, { role: b.role, grantId: entry.grantId });
+    return send(reply, entry, 201);
+  });
+  app.delete('/api/host/users/:id/roles/:grantId', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const { id, grantId } = req.params as { id: string; grantId: string };
+    await csrf(req, account, 'role.revoke.denied', id);
+    const reason = requireReason(req, req.query as Record<string, unknown>);
+    let entry;
+    try { entry = await store.revokeRole(id, grantId, reason, account.id); }
+    catch (e) { if (e instanceof AppError && e.category === 'conflict' && id === account.id) { try { await doAudit(req, account, 'role.revoke.denied', 'user', id, { grantId }); } catch {} } throw e; }
+    await doAudit(req, account, 'role.revoked', 'user', id, { grantId });
+    return send(reply, entry);
+  });
+
+  const preview = async (req: FastifyRequest, reply: FastifyReply, kind: 'dashboard' | 'tasks' | 'conversations') => {
+    hostHeaders(req, reply); const account = await guard(req); const userId = (req.params as { userId: string }).userId;
+    checkPreviewRate(account.id);
+    const data = kind === 'dashboard' ? await store.previewDashboard(userId) : kind === 'tasks' ? await store.previewTasks(userId) : await store.previewConversations(userId);
+    reply.header('X-Erwin-Preview-User', userId);
+    await doAudit(req, account, `preview.${kind}`, 'user', userId);
+    return send(reply, data);
+  };
+  app.get('/api/host/preview/:userId/dashboard', (req, reply) => preview(req, reply, 'dashboard'));
+  app.get('/api/host/preview/:userId/tasks', (req, reply) => preview(req, reply, 'tasks'));
+  app.get('/api/host/preview/:userId/conversations', (req, reply) => preview(req, reply, 'conversations'));
+
+  app.get('/api/host/errors', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
+    const r = await store.listErrorEvents(onlyDefined({ accountId: str(q, 'accountId'), category: str(q, 'category'), source: str(q, 'source'), from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listErrorEvents>[0]);
+    await doAudit(req, account, 'errors.list', 'error_events', '', { category: str(q, 'category'), source: str(q, 'source') });
+    return send(reply, paged(r.events, r.nextCursor));
+  });
+  app.get('/api/host/errors/:id', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
+    const event = await store.getErrorEvent(id); if (!event) throw notFound('Error event not found');
+    let out: Record<string, unknown> = { ...event };
+    if (event.accountId) { const u = await store.getUser(event.accountId); if (u) out.accountEmail = u.googleEmail; }
+    await doAudit(req, account, 'errors.get', 'error_event', id);
+    return send(reply, out);
+  });
+  app.get('/api/host/audit', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
+    if (str(q, 'actorKind') !== undefined && str(q, 'actorKind') !== 'host_admin') throw forbidden('Broader audit inspection is not authorised');
+    const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: str(q, 'from'), to: str(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as PgAuditStoreFilters;
+    const listFiltered = (audit as { listFiltered?: (f: PgAuditStoreFilters) => Promise<{ events: unknown[]; nextCursor?: string }> }).listFiltered;
+    let events: unknown[]; let nextCursor: string | undefined;
+    if (typeof listFiltered === 'function') { const r = await listFiltered.call(audit, filters); events = r.events; nextCursor = r.nextCursor; }
+    else {
+      const all = await audit.list();
+      const f = all.filter((e) => (!filters.actorKind || e.actorKind === filters.actorKind) && (!filters.actorId || e.actorAccountId === filters.actorId) && (!filters.action || e.action === filters.action) && (!filters.subjectId || e.subjectId === filters.subjectId) && (!filters.from || e.createdAt >= filters.from!) && (!filters.to || e.createdAt <= filters.to!));
+      const start = filters.cursor ? Number(filters.cursor) || 0 : 0;
+      events = f.slice(start, start + (filters.limit ?? 50));
+      if (start + (filters.limit ?? 50) < f.length) nextCursor = String(start + (filters.limit ?? 50));
+    }
+    await doAudit(req, account, 'audit.list', 'audit', '', { action: filters.action });
+    return send(reply, paged(events, nextCursor));
+  });
+  app.get('/api/host/features', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req);
+    const flags = await store.listFeatureFlags();
+    await doAudit(req, account, 'features.list', 'feature_flags', '');
+    return send(reply, flags);
+  });
+  app.patch('/api/host/features/:key', async (req, reply) => {
+    hostHeaders(req, reply); const account = await guard(req); const key = (req.params as { key: string }).key;
+    await csrf(req, account, 'feature.toggle.denied', (req.params as { key: string }).key); const b = bodyOf(req);
+    if (typeof b.enabled !== 'boolean') throw validationError('enabled (boolean) is required');
+    const reason = requireReason(req);
+    const flag = await store.setFeatureFlag(key, b.enabled, account.id);
+    await doAudit(req, account, 'feature.toggled', 'feature_flag', key, { enabled: b.enabled, reason });
+    deps.onFeatureToggled?.(key, b.enabled);
+    return send(reply, flag);
+  });
+}
+
+export function registerPublicFeatureRoutes(app: FastifyInstance, deps: { store: HostAdminStore }): void {
+  app.get('/api/features', async (_req, reply) => {
+    hostHeaders(_req, reply);
+    const flags = await deps.store.listFeatureFlags();
+    return reply.send(redactHostPayload({ features: flags.filter((f) => isPublicFeatureKey(f.key)).sort((a, b) => a.key.localeCompare(b.key)).map((f) => ({ key: f.key, enabled: f.enabled })) }));
+  });
+}
+
+export function createHostAdminApp(deps: HostAdminDeps): FastifyInstance {
+  const app = Fastify({ logger: false });
+  registerHostAdminRoutes(app, deps);
+  app.setErrorHandler(hostErrorHandler);
+  app.setNotFoundHandler(hostNotFoundHandler);
+  return app;
+}

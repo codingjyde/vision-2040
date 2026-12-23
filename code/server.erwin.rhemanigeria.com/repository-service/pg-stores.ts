@@ -51,6 +51,10 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   }
 
   async findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null> { return this.findByIssuerSubjectQ(this.pool, issuer, subject); }
+  async findAccountById(id: string): Promise<AccountRecord | null> {
+    const { rows } = await this.pool.query<Row>('SELECT * FROM accounts WHERE id = $1', [id]);
+    return rows[0] ? this.toAccount(rows[0]) : null;
+  }
   async insertAccount(account: AccountRecord): Promise<void> { return this.insertAccountQ(this.pool, account); }
   async addRoleGrant(grant: { accountId: string; role: string; workstream: string | null; documentType: string | null }): Promise<void> { return this.addRoleGrantQ(this.pool, grant); }
   async countActiveDecisionApprovers(excludingAccountId?: string): Promise<number> { return this.countActiveDecisionApproversQ(this.pool, excludingAccountId); }
@@ -86,6 +90,15 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   }
   async revokeSession(id: string): Promise<void> {
     await this.pool.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [id]);
+  }
+  async touchLastLogin(accountId: string): Promise<void> {
+    await this.pool.query('UPDATE accounts SET last_login_at = now() WHERE id = $1', [accountId]);
+  }
+  async touchLastActive(accountId: string): Promise<void> {
+    await this.pool.query("UPDATE accounts SET last_active_at = now() WHERE id = $1 AND (last_active_at IS NULL OR last_active_at < now() - interval '5 minutes')", [accountId]);
+  }
+  async revokeAllSessions(accountId: string): Promise<void> {
+    await this.pool.query('UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [accountId]);
   }
 }
 

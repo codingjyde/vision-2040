@@ -9,6 +9,7 @@ import { createPool } from './common/database.js';
 import { AppError } from './common/errors.js';
 import { registerHealthRoutes } from './web/health.js';
 import { registerAuthRoutes } from './web/auth.js';
+import { registerMeRoutes } from './web/me.js';
 import { GoogleOidcProvider } from './repository-service/identity.js';
 import { PgIdentityStore, PgBindingStore } from './repository-service/pg-stores.js';
 import { GitReadBoundary, LocalGitRunner } from './repository-service/git-read.js';
@@ -28,6 +29,9 @@ import { registerDecisionDraftRoutes } from './web/decision-drafts.js';
 import { registerTaskRoutes } from './web/tasks.js';
 import { registerDashboardRoutes } from './web/dashboard.js';
 import { registerEventRoutes } from './web/events.js';
+import { registerHostAdminRoutes, registerPublicFeatureRoutes, hostErrorHandler, hostNotFoundHandler } from './web/host-admin.js';
+import { PgHostAdminStore } from './repository-service/host-admin.js';
+import { PgAuditStore } from './common/audit.js';
 import { PgEventBus, InMemoryEventBus, type EventBus } from './common/events.js';
 import { PgApprovalStore } from './repository-service/approval.js';
 import { LocalGitWrite } from './repository-service/decision-draft.js';
@@ -113,6 +117,10 @@ async function startWeb(config: Config) {
     });
   }
   if (pool) (app as unknown as { bindingStore: PgBindingStore }).bindingStore = new PgBindingStore(pool);
+  if (pool) {
+    const meIdentityStore = new PgIdentityStore(pool);
+    registerMeRoutes(app, { identityStore: meIdentityStore, requireAccount: sessionAccountResolver(meIdentityStore), loadBinding: (id) => new PgBindingStore(pool).loadBinding(id) });
+  }
   if (config.gitRemote) {
     const boundary = new GitReadBoundary(new LocalGitRunner(), process.cwd(), new InMemoryAuditStore());
     (app as unknown as { gitReadBoundary: GitReadBoundary }).gitReadBoundary = boundary;
@@ -183,9 +191,19 @@ async function startWeb(config: Config) {
   // a pool exists; in demo mode the in-memory store is bound below via
   // demoEventDeps when set, otherwise conversation recheck fails closed.
   registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
-  app.setErrorHandler((err, _req, reply) => {
+  if (pool && config.hostAdminEnabled) {
+    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
+  }
+  if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
+  const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
+  app.setErrorHandler((err, req, reply) => {
+    if (isHostPath(req.url)) return hostErrorHandler(err, req, reply);
     if (err instanceof AppError) return reply.code(err.statusCode).send({ category: err.category, message: err.message });
     return reply.code(500).send({ category: 'internal', message: 'Internal error' });
+  });
+  app.setNotFoundHandler((req, reply) => {
+    if (isHostPath(req.url)) return hostNotFoundHandler(req, reply);
+    return reply.code(404).send({ message: `Route ${req.method}:/${req.url} not found`, error: 'Not Found', statusCode: 404 });
   });
   await app.listen({ port: config.port, host: config.host });
   return app;

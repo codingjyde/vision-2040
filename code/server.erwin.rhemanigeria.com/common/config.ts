@@ -21,6 +21,7 @@ export interface Config {
   githubToken: string | undefined; githubRepo: string | undefined;
   zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFrom: string | undefined;
   operatorId: string | undefined;
+  hostAdminEnabled: boolean;
 }
 
 function requireHttpUrl(value: string, name: string): void {
@@ -70,5 +71,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
     zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
     operatorId: env.ERWIN_OPERATOR_ID || undefined,
+    hostAdminEnabled: env.HOST_ADMIN_ENABLED === 'true',
   };
 }

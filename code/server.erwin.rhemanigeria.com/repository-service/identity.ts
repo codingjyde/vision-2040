@@ -82,9 +82,13 @@ export interface SessionRecord { id: string; accountId: string; csrfToken: strin
 
 export interface IdentityStore {
   findByIssuerSubject(issuer: string, subject: string): Promise<AccountRecord | null>;
+  findAccountById?(id: string): Promise<AccountRecord | null>;
   createSession(accountId: string, ttlSeconds: number): Promise<SessionRecord>;
   findSession(id: string): Promise<SessionRecord | null>;
   revokeSession(id: string): Promise<void>;
+  touchLastLogin?(accountId: string): Promise<void>;
+  touchLastActive?(accountId: string): Promise<void>;
+  revokeAllSessions?(accountId: string): Promise<void>;
 }
 
 export async function authenticateClaims(store: IdentityStore, claims: VerifiedClaims): Promise<AccountRecord> {

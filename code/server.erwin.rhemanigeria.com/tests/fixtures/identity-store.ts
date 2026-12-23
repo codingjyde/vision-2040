@@ -8,6 +8,7 @@ export class InMemoryIdentityStore implements IdentityStore, ProvisionStore {
   sessions = new Map<string, SessionRecord>();
   grants: { accountId: string; role: string; workstream: string | null; documentType: string | null }[] = [];
   async findByIssuerSubject(issuer: string, subject: string) { return this.accounts.get(`${issuer}|${subject}`) ?? null; }
+  async findAccountById(id: string) { return [...this.accounts.values()].find((a) => a.id === id) ?? null; }
   async insertAccount(a: AccountRecord) { this.accounts.set(`${a.issuer}|${a.subject}`, a); }
   async addRoleGrant(g: { accountId: string; role: string; workstream: string | null; documentType: string | null }) { this.grants.push(g); }
   async countActiveDecisionApprovers(excludingAccountId?: string) {
