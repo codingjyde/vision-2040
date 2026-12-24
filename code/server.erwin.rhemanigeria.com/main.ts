@@ -79,8 +79,13 @@ function buildGateway(config: Config): Gateway | null {
   if (config.fixtureMode) return new FixtureGateway();
   if (config.providerBaseUrl && config.chatModel && config.embedModel) {
     // Async flag evaluation (cache-primed on startup); fail-closed when no service.
-    const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), ...(config.embedBaseUrl ? { embedBaseUrl: config.embedBaseUrl } : {}), ...(config.embedProviderApiKey ? { embedApiKey: config.embedProviderApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel, streamingEnabled: async () => (featureFlagService ? featureFlagService.isEnabled('streaming_responses') : false), egressPolicy: buildEgressPolicy(config), endpoint: config.providerBaseUrl, ...(config.embedBaseUrl ? { embedEndpoint: config.embedBaseUrl } : {}) });
-    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, egressPolicy: buildEgressPolicy(config), endpoint: config.providerBaseUrl, ...(config.embedBaseUrl ? { embedEndpoint: config.embedBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
+    // Only pass embedBaseUrl/embedEndpoint when EMBED_PROVIDER_BASE_URL was
+    // explicitly configured: the gateways must be able to tell an explicit
+    // embed endpoint (own key only, or no key) from a fallback to the chat
+    // endpoint. config.embedBaseUrl is the resolved fallback and must not be
+    // passed through as if explicit.
+    const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), ...(config.embedProviderBaseUrl ? { embedBaseUrl: config.embedProviderBaseUrl } : {}), ...(config.embedProviderApiKey ? { embedApiKey: config.embedProviderApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel, streamingEnabled: async () => (featureFlagService ? featureFlagService.isEnabled('streaming_responses') : false), egressPolicy: buildEgressPolicy(config), endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}) });
+    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, egressPolicy: buildEgressPolicy(config), endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
   }
   return null;
 }

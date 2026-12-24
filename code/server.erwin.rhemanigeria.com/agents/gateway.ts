@@ -18,9 +18,9 @@ export interface EgressPolicy {
 }
 export const MAX_STREAM_LINE_BYTES = 64 * 1024;
 export interface DeltaMeta { sequence: number; chars: number }
-export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void }
+export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number }
 export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
-export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal }
+export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number }
 export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(req: EmbedRequest): Promise<number[][]> }
 
 export class RateGate {
@@ -124,8 +124,10 @@ export class QueuedGateway implements Gateway {
     return result.finally(() => { this.queuedCount--; });
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
-    // One end-to-end deadline shared by every fallback attempt.
-    const deadline = this.now() + this.totalBudgetMs;
+    // One end-to-end deadline, computed before any queue wait (callers may
+    // supply a lease-derived deadline, e.g. from processRequestJob, so embed,
+    // queue wait and every fallback attempt share one budget).
+    const deadline = req.deadline ?? this.now() + this.totalBudgetMs;
     const models = [...new Set([req.model, ...this.fallbackModels].filter((m): m is string => !!m))];
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
@@ -164,7 +166,9 @@ export class QueuedGateway implements Gateway {
     const embedEndpoint = this.embedEndpoint ?? this.endpoint;
     if (this.egressPolicy && (!embedEndpoint || !this.embedModel)) throw new AppError('provider_unavailable', 'Egress policy present but endpoint/embed model not configured');
     if (this.egressPolicy) validateEgress(this.egressPolicy, { endpoint: embedEndpoint!, model: this.embedModel!, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
-    return this.enqueue((signal) => this.inner.embed({ ...req, signal }), req.signal);
+    // Deadline (if supplied) is already computed before queue wait; queue
+    // wait counts against it.
+    return this.enqueue((signal) => this.inner.embed({ ...req, signal }), req.signal, undefined, req.deadline ?? this.now() + this.totalBudgetMs);
   }
 }
 export function hasProviderApproval(policy: EgressPolicy, opts: { endpoint: string; model: string; contentClass: string }): boolean {
@@ -403,11 +407,12 @@ export class HttpGateway implements Gateway {
     const embedBaseUrl = this.opts.embedBaseUrl ?? this.opts.baseUrl;
     const embedEndpoint = this.opts.embedEndpoint ?? this.opts.embedBaseUrl ?? this.opts.endpoint ?? this.opts.baseUrl;
     if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: embedEndpoint, model: this.opts.embedModel, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
-    // Credential is selected strictly by destination: a distinct embed base
-    // URL only ever uses EMBED_PROVIDER_API_KEY (or no header when unset).
-    // Only when the embed endpoint is the chat endpoint may the chat key be used.
-    const sameEndpoint = !this.opts.embedBaseUrl || this.opts.embedBaseUrl.replace(/\/$/, '') === this.opts.baseUrl.replace(/\/$/, '');
-    const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal, embedBaseUrl, this.opts.embedApiKey, !sameEndpoint);
+    // Credential selection is based on whether EMBED_PROVIDER_BASE_URL was
+    // explicitly configured, not on whether it differs from the chat URL:
+    // an explicitly configured embed endpoint only ever uses
+    // EMBED_PROVIDER_API_KEY (or no header when unset). The chat key is
+    // only used when no separate embed endpoint was configured at all.
+    const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal, embedBaseUrl, this.opts.embedApiKey, this.opts.embedBaseUrl !== undefined);
     if (!Array.isArray(data.data)) throw new AppError('provider_unavailable', 'Provider returned no embeddings');
     return [...data.data].sort((a, b) => a.index - b.index).map((d) => d.embedding);
   }

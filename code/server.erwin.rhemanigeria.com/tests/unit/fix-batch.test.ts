@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import { HttpGateway, QueuedGateway, RateGate } from '../../agents/gateway.js';
 import { registerAuthRoutes, requestOrigin } from '../../web/auth.js';
 import { InMemoryPendingLogins } from '../../repository-service/identity.js';
-import { GitReadBoundary, MAX_BLOB_BYTES, parseLsTreeZ } from '../../repository-service/git-read.js';
+import { GitReadBoundary, MAX_BLOB_BYTES, OversizedBlobError, parseLsTreeZ } from '../../repository-service/git-read.js';
 import { ReconcileState, runInitialReconciliation } from '../../worker/reconcile-index.js';
 import { GenerationStore } from '../../retrieval/generations.js';
 
@@ -155,6 +155,64 @@ test('GitReadBoundary.readBlob rejects oversized blob via ls-tree -l before show
   const boundary = new GitReadBoundary(runner as never, '/repo', { record: async () => undefined } as never, false);
   await assert.rejects(boundary.readBlob('a'.repeat(40), 'docs/big.md', null, 'c1'), /exceeds maximum size/);
 });
+// Sign-off fix 1: explicit EMBED_PROVIDER_BASE_URL equal to chat URL still
+// means embed key only (or no header), never the chat key.
+test('embed: explicitly configured embedBaseUrl equal to chat URL still sends no chat key', async () => {
+  const seen: { headers: Record<string, string> }[] = [];
+  const stub = (async (_url: unknown, init: unknown) => { seen.push({ headers: (init as { headers: Record<string, string> }).headers }); return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1] }] })); }) as typeof fetch;
+  const gw = new HttpGateway({ baseUrl: 'https://chat.test/v1', apiKey: 'chatkey', embedBaseUrl: 'https://chat.test/v1', chatModel: 'c', embedModel: 'e', fetchImpl: stub });
+  await gw.embed({ inputs: ['x'], inputType: 'query' });
+  assert.equal(seen[0]!.headers.authorization, undefined, 'explicit embed endpoint with no embed key must send no Authorization header');
+});
+
+// Sign-off fix 2: only OversizedBlobError is skipped; other read failures abort.
+test('applyGit re-throws non-oversized Git read failures and publishes nothing', async () => {
+  const commit = 'd'.repeat(40);
+  const git = {
+    resolveAuthoritativeCommit: async () => commit,
+    listFiles: async () => ['docs/a.md', 'docs/b.md'],
+    readBlob: async (_c: string, p: string) => {
+      if (p === 'docs/a.md') throw new OversizedBlobError(p);
+      throw new Error('git show failed');
+    },
+  };
+  let published = false;
+  const state = new ReconcileState(new GenerationStore(), { gitReader: git as never, authoritativeRef: 'main', publisher: async () => { published = true; } });
+  await assert.rejects(state.applyGit(commit, 1), /git show failed/);
+  assert.equal(published, false, 'no generation may be published after a non-oversized read failure');
+});
+test('applyGit skips OversizedBlobError from readBlob and processes other files', async () => {
+  const commit = 'e'.repeat(40);
+  const git = {
+    resolveAuthoritativeCommit: async () => commit,
+    listFiles: async () => ['docs/a.md', 'docs/b.md'],
+    readBlob: async (_c: string, p: string) => { if (p === 'docs/a.md') throw new OversizedBlobError(p); return valid('doc-b'); },
+  };
+  let keys: string[] = [];
+  const state = new ReconcileState(new GenerationStore(), { gitReader: git as never, authoritativeRef: 'main', publisher: async (g) => { keys = [...g.documents.keys()]; } });
+  const r = await state.applyGit(commit, 1);
+  assert.equal(r.applied, true);
+  assert.deepEqual(keys, ['doc-b']);
+});
+
+// Sign-off fix 3: deadline is computed before queue wait; queue wait counts
+// against it, for chat and embed alike.
+test('deadline computed before queue wait blocks a queued attempt', async () => {
+  const calls: string[] = [];
+  const inner = {
+    chat: async (req: { model?: string }) => { calls.push(req.model!); await new Promise((r) => setTimeout(r, 60)); return { text: 'ok', servingModel: req.model! }; },
+    embed: async () => { calls.push('embed'); return [[1]]; },
+  };
+  const gw = new QueuedGateway(inner as never, new RateGate(10, 5), 50, 10000, {});
+  const first = gw.chat({ messages: msgs, model: 'm1' });
+  // Second call's deadline expires while it waits behind the first attempt.
+  await assert.rejects(gw.chat({ messages: msgs, model: 'm2', deadline: Date.now() + 10 }));
+  await first;
+  assert.deepEqual(calls, ['m1'], 'queued attempt past its deadline must never reach the provider');
+  await assert.rejects(gw.embed({ inputs: ['x'], inputType: 'query', deadline: Date.now() - 1 }), /budget exhausted/);
+  assert.deepEqual(calls, ['m1'], 'expired embed deadline must never reach the provider');
+});
+
 test('runInitialReconciliation resolves head and applies', async () => {
   const commit = 'c'.repeat(40);
   const git = { resolveAuthoritativeCommit: async () => commit, listFiles: async () => ['docs/a.md'], readBlob: async () => valid('doc-a') };

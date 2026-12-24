@@ -13,7 +13,7 @@ import { extractMarkdown } from '../retrieval/extract-markdown.js';
 import { extractPdf } from '../retrieval/extract-pdf.js';
 import { extractOffice } from '../retrieval/extract-office.js';
 import type { GitReadService, LsTreeEntry } from '../repository-service/git-read.js';
-import { MAX_BLOB_BYTES } from '../repository-service/git-read.js';
+import { MAX_BLOB_BYTES, OversizedBlobError } from '../repository-service/git-read.js';
 
 export interface GitReconcileReader { resolveAuthoritativeCommit(ref: string): Promise<string>; listFiles(commit: string): Promise<string[]>; listEntries?(commit: string): Promise<LsTreeEntry[]>; readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>; readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>; }
 export async function extractBlob(path: string, content: string): Promise<ExtractionResult> {
@@ -101,10 +101,16 @@ export class ReconcileState {
         } else {
           extraction = await extractBlob(path, await this.gitReader.readBlob(commit, path, null, `reconcile-${sequence}`));
         }
-      } catch {
-        // A single unreadable/oversized blob must not abort reconciliation.
-        files.push({ path, blob: path, record: {}, extract: async () => ({ blocks: [], status: 'unavailable', warnings: ['blob could not be read'] }) });
-        continue;
+      } catch (e) {
+        // Only a known oversized blob is skipped for this file. Any other
+        // Git read or audit failure must abort reconciliation (re-thrown)
+        // so no partial generation is published and the existing active
+        // generation is preserved.
+        if (e instanceof OversizedBlobError) {
+          files.push({ path, blob: path, record: {}, extract: async () => ({ blocks: [], status: 'unavailable', warnings: [`blob exceeds ${MAX_BLOB_BYTES} bytes`] }) });
+          continue;
+        }
+        throw e;
       }
       files.push({ path, blob: path, record: (extraction.record ?? {}) as Record<string, unknown>, extract: async () => extraction });
     }

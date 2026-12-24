@@ -23,7 +23,7 @@ import type { ErwinAgent } from '../agents/agent.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import type { EgressPolicy } from '../agents/gateway.js';
-import { validateEgress, isContentClassEgressEligible } from '../agents/gateway.js';
+import { validateEgress, isContentClassEgressEligible, DEFAULT_TOTAL_BUDGET_MS } from '../agents/gateway.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
 import { filterResponsesForAccount, responseToView } from './response-filter.js';
@@ -39,7 +39,7 @@ export interface ConversationDeps {
   loadBinding?: (accountId: string) => Promise<ServerBinding>;
   canRead: typeof canRead;
   agent?: ErwinAgent;
-  gateway?: { embed(req: { inputs: string[]; inputType: 'query'; synthetic?: boolean; contentClass?: string }): Promise<number[][]> };
+  gateway?: { embed(req: { inputs: string[]; inputType: 'query'; synthetic?: boolean; contentClass?: string; signal?: AbortSignal; deadline?: number }): Promise<number[][]> };
   embeddings?: Map<string, number[]>;
   // Normal answers are Approved/Released only; drafts require an explicit draft context.
   allowDraft?: boolean;
@@ -75,6 +75,12 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
   publishSafe(deps.eventBus, makeEvent('request.thinking', { accountId: op.ownerId, conversationId, requestId, operationId }));
   const fence = job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined;
   await deps.store.updateOperation(operationId, { status: 'running' }, fence); // same fenced path as completion
+  // One lease-derived deadline and AbortSignal, computed before any provider
+  // call or queue wait, shared by embedding, queue wait and chat so the
+  // whole job stays inside the 60s worker lease budget.
+  const deadline = Date.now() + DEFAULT_TOTAL_BUDGET_MS;
+  const leaseCtl = new AbortController();
+  const leaseTimer = setTimeout(() => leaseCtl.abort(), DEFAULT_TOTAL_BUDGET_MS);
   try {
     const gen = await deps.getGeneration?.();
     if (!gen || !deps.agent || !deps.loadBinding) throw new Error('retrieval unavailable');
@@ -96,7 +102,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
         validateEgress(deps.egressPolicy, { endpoint: deps.gatewayEndpoint, model: deps.gatewayModel, contentClass: questionClass, synthetic });
       }
       try {
-        const [e] = await deps.gateway.embed({ inputs: [text], inputType: 'query', synthetic, contentClass: questionClass });
+        const [e] = await deps.gateway.embed({ inputs: [text], inputType: 'query', synthetic, contentClass: questionClass, signal: leaseCtl.signal, deadline });
         queryEmbedding = e;
       } catch {
         // Lexical-only fallback is degraded, not a failed operation.
@@ -107,7 +113,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
+    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
     if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
@@ -115,6 +121,8 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' }, job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined);
     publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     throw e; // no answer persisted on provider failure
+  } finally {
+    clearTimeout(leaseTimer);
   }
 }
 

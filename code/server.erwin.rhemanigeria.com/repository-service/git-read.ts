@@ -23,6 +23,12 @@ export class LocalGitRunner implements GitRunner {
 export const MANAGED_CORPUS_PREFIXES = ['corpus/', 'docs/', 'specs/'] as const;
 /** Blobs larger than this are never loaded into memory during reconciliation. */
 export const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+/** Distinct from other Git/audit failures: only this error may be skipped per-file
+ * during reconciliation; any other read failure must abort the run so the
+ * existing active generation is preserved. */
+export class OversizedBlobError extends Error {
+  constructor(public readonly path: string) { super(`Blob exceeds maximum size (${MAX_BLOB_BYTES} bytes): ${path}`); this.name = 'OversizedBlobError'; }
+}
 export interface LsTreeEntry { path: string; blobId: string; mode: string; size?: number; }
 export function isManagedCorpusPath(path: string): boolean {
   if (!path || /zone\.identifier/i.test(path)) return false;
@@ -81,7 +87,7 @@ export class GitReadBoundary implements GitReadService {
     let entries: LsTreeEntry[];
     try { entries = await this.listEntries(commit); } catch { return; } // listing unavailable: proceed, read is still bounded
     const entry = entries.find((e) => e.path === path);
-    if (entry?.size !== undefined && entry.size > MAX_BLOB_BYTES) throw unavailable('Blob exceeds maximum size');
+    if (entry?.size !== undefined && entry.size > MAX_BLOB_BYTES) throw new OversizedBlobError(path);
   }
   async listFiles(commit: string): Promise<string[]> {
     return (await this.listEntries(commit)).map((e) => e.path);
