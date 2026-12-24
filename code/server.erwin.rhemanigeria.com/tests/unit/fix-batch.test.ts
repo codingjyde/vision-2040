@@ -213,6 +213,26 @@ test('deadline computed before queue wait blocks a queued attempt', async () => 
   assert.deepEqual(calls, ['m1'], 'expired embed deadline must never reach the provider');
 });
 
+// Sign-off: queue waiting itself is abortable. A queued request with a
+// 20ms deadline behind a 150ms in-flight request must reject well before
+// the slow request finishes, with zero calls to the inner provider.
+test('queued request with short deadline rejects during queue wait, before dequeue', async () => {
+  const calls: string[] = [];
+  const inner = {
+    chat: async (req: { model?: string }) => { calls.push(req.model!); await new Promise((r) => setTimeout(r, 150)); return { text: 'ok', servingModel: req.model! }; },
+    embed: async () => { calls.push('embed'); return [[1]]; },
+  };
+  const gw = new QueuedGateway(inner as never, new RateGate(10, 5), 50, 10000, {});
+  const first = gw.chat({ messages: msgs, model: 'slow' });
+  const start = Date.now();
+  await assert.rejects(gw.chat({ messages: msgs, model: 'queued', deadline: Date.now() + 20 }));
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed < 150, `queued request must reject during queue wait (took ${elapsed}ms)`);
+  await first;
+  assert.deepEqual(calls, ['slow'], 'queued request must never reach the inner provider');
+  assert.equal((gw as unknown as { queuedCount: number }).queuedCount, 0, 'waiter must be removed and queuedCount decremented');
+});
+
 test('runInitialReconciliation resolves head and applies', async () => {
   const commit = 'c'.repeat(40);
   const git = { resolveAuthoritativeCommit: async () => commit, listFiles: async () => ['docs/a.md'], readBlob: async () => valid('doc-a') };

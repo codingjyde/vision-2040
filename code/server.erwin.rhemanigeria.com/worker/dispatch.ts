@@ -26,7 +26,7 @@ export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<Dispatc
         const existing = await deps.conversations.store.getOperationById(operationId).catch(() => null);
         if (existing && (existing.status === 'completed' || existing.status === 'failed')) { await settleTerminalJob(deps, job, existing.status); return { dispatched: false, kind: job.kind, settled: true, terminalStatus: existing.status, reason: 'operation already terminal' }; }
       }
-      const terminal = await processRequestJob(deps.conversations, { payload: job.payload, attemptToken: job.attemptToken, id: job.id });
+      const terminal = await processRequestJob(deps.conversations, { payload: job.payload, attemptToken: job.attemptToken, id: job.id, leaseExpiresAt: job.leaseExpiresAt ?? null });
       if (terminal) { await settleTerminalJob(deps, job, terminal); return { dispatched: false, kind: job.kind, settled: true, terminalStatus: terminal, reason: 'operation already terminal' }; }
       // processRequestJob's completeResponse settles the job atomically; if the
       // job is already completed, the caller must not complete it again.

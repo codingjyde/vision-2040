@@ -18,9 +18,9 @@ export interface EgressPolicy {
 }
 export const MAX_STREAM_LINE_BYTES = 64 * 1024;
 export interface DeltaMeta { sequence: number; chars: number }
-export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number }
+export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
 export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
-export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number }
+export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
 export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(req: EmbedRequest): Promise<number[][]> }
 
 export class RateGate {
@@ -106,28 +106,67 @@ export class QueuedGateway implements Gateway {
       throw e;
     } finally { clearTimeout(timer); }
   }
+  /** Effective deadline: the request deadline (already computed before any
+   * queue wait), capped at the actual worker lease expiry when provided. */
+  private effectiveDeadline(deadline?: number, leaseExpiresAt?: number): number {
+    let d = deadline ?? this.now() + this.totalBudgetMs;
+    if (leaseExpiresAt !== undefined) d = Math.min(d, leaseExpiresAt);
+    return d;
+  }
+  private async acquireAbortable(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(new AppError('provider_unavailable', 'Provider timeout'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try { await Promise.race([this.gate.acquire(), aborted]); } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
   private enqueue<T>(fn: (signal: AbortSignal) => Promise<T>, callerSignal?: AbortSignal, model?: string, deadline?: number): Promise<T> {
     // Queue bound checked BEFORE incrementing / accepting the request.
     if (this.queuedCount >= this.maxQueue) throw new AppError('rate_limited', 'Gateway queue full');
     if (callerSignal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
     this.queuedCount++;
     const effectiveDeadline = deadline ?? this.now() + this.totalBudgetMs;
+    // Waiting itself is abortable: a deadline expiry or caller abort while
+    // this request is still queued (behind the chain or the rate gate)
+    // rejects immediately, removes the waiter and decrements queuedCount,
+    // instead of waiting until dequeue. The chained run still fires later
+    // but is a no-op once cancelled.
+    let cancelled = false;
+    const waitCtl = new AbortController();
+    const timer = setTimeout(() => { cancelled = true; waitCtl.abort(); }, Math.max(0, effectiveDeadline - this.now()));
+    const onCallerAbort = () => { cancelled = true; waitCtl.abort(); };
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    const waitAbortError = () => new AppError('provider_unavailable', 'Provider timeout');
     const run = async (): Promise<T> => {
-      await this.gate.acquire();
+      if (cancelled) throw waitAbortError();
+      await this.acquireAbortable(waitCtl.signal);
+      if (cancelled) throw waitAbortError();
       // Re-check cooldown after leaving the queue: a model may have been
       // cooled while this request waited for the gate.
       if (model !== undefined && this.isCooled(model)) throw new CooledAfterQueueError();
       return this.runWithTimeout(fn, callerSignal, effectiveDeadline);
     };
-    const result = this.chain.then(run, run);
-    this.chain = result.then(() => undefined, () => undefined);
-    return result.finally(() => { this.queuedCount--; });
+    const runPromise = this.chain.then(run, run);
+    this.chain = runPromise.then(() => undefined, () => undefined);
+    const waiter = new Promise<never>((_resolve, reject) => {
+      if (waitCtl.signal.aborted) { reject(waitAbortError()); return; }
+      waitCtl.signal.addEventListener('abort', () => reject(waitAbortError()), { once: true });
+    });
+    return Promise.race([runPromise, waiter]).finally(() => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+      this.queuedCount--;
+    });
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     // One end-to-end deadline, computed before any queue wait (callers may
     // supply a lease-derived deadline, e.g. from processRequestJob, so embed,
     // queue wait and every fallback attempt share one budget).
-    const deadline = req.deadline ?? this.now() + this.totalBudgetMs;
+    const deadline = this.effectiveDeadline(req.deadline, req.leaseExpiresAt);
     const models = [...new Set([req.model, ...this.fallbackModels].filter((m): m is string => !!m))];
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
@@ -167,8 +206,8 @@ export class QueuedGateway implements Gateway {
     if (this.egressPolicy && (!embedEndpoint || !this.embedModel)) throw new AppError('provider_unavailable', 'Egress policy present but endpoint/embed model not configured');
     if (this.egressPolicy) validateEgress(this.egressPolicy, { endpoint: embedEndpoint!, model: this.embedModel!, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
     // Deadline (if supplied) is already computed before queue wait; queue
-    // wait counts against it.
-    return this.enqueue((signal) => this.inner.embed({ ...req, signal }), req.signal, undefined, req.deadline ?? this.now() + this.totalBudgetMs);
+    // wait counts against it, capped at the lease expiry when provided.
+    return this.enqueue((signal) => this.inner.embed({ ...req, signal }), req.signal, undefined, this.effectiveDeadline(req.deadline, req.leaseExpiresAt));
   }
 }
 export function hasProviderApproval(policy: EgressPolicy, opts: { endpoint: string; model: string; contentClass: string }): boolean {

@@ -39,7 +39,7 @@ export interface ConversationDeps {
   loadBinding?: (accountId: string) => Promise<ServerBinding>;
   canRead: typeof canRead;
   agent?: ErwinAgent;
-  gateway?: { embed(req: { inputs: string[]; inputType: 'query'; synthetic?: boolean; contentClass?: string; signal?: AbortSignal; deadline?: number }): Promise<number[][]> };
+  gateway?: { embed(req: { inputs: string[]; inputType: 'query'; synthetic?: boolean; contentClass?: string; signal?: AbortSignal; deadline?: number; leaseExpiresAt?: number }): Promise<number[][]> };
   embeddings?: Map<string, number[]>;
   // Normal answers are Approved/Released only; drafts require an explicit draft context.
   allowDraft?: boolean;
@@ -65,7 +65,7 @@ function requireCsrf(req: FastifyRequest, account: { session?: SessionRecord }):
   if (typeof header !== 'string' || !cookie || !safeEqual(header, account.session.csrfToken) || !safeEqual(cookie, account.session.csrfToken)) throw forbidden('Anti-forgery check failed');
 }
 
-export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown>; attemptToken?: string | null; id?: string }): Promise<'completed' | 'failed' | undefined> {
+export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown>; attemptToken?: string | null; id?: string; leaseExpiresAt?: string | null }): Promise<'completed' | 'failed' | undefined> {
   const { operationId, requestId, conversationId } = job.payload as { operationId: string; requestId: string; conversationId: string };
   requireUuid(operationId, 'operationId'); requireUuid(requestId, 'requestId'); requireUuid(conversationId, 'conversationId');
   const op = await deps.store.getOperationById(operationId);
@@ -78,9 +78,11 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
   // One lease-derived deadline and AbortSignal, computed before any provider
   // call or queue wait, shared by embedding, queue wait and chat so the
   // whole job stays inside the 60s worker lease budget.
-  const deadline = Date.now() + DEFAULT_TOTAL_BUDGET_MS;
+  // Cap the budget at the actual worker lease expiry when known.
+  const leaseMs = job.leaseExpiresAt ? Date.parse(job.leaseExpiresAt) : NaN;
+  const deadline = Number.isFinite(leaseMs) ? Math.min(Date.now() + DEFAULT_TOTAL_BUDGET_MS, leaseMs) : Date.now() + DEFAULT_TOTAL_BUDGET_MS;
   const leaseCtl = new AbortController();
-  const leaseTimer = setTimeout(() => leaseCtl.abort(), DEFAULT_TOTAL_BUDGET_MS);
+  const leaseTimer = setTimeout(() => leaseCtl.abort(), Math.max(0, deadline - Date.now()));
   try {
     const gen = await deps.getGeneration?.();
     if (!gen || !deps.agent || !deps.loadBinding) throw new Error('retrieval unavailable');
@@ -102,7 +104,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
         validateEgress(deps.egressPolicy, { endpoint: deps.gatewayEndpoint, model: deps.gatewayModel, contentClass: questionClass, synthetic });
       }
       try {
-        const [e] = await deps.gateway.embed({ inputs: [text], inputType: 'query', synthetic, contentClass: questionClass, signal: leaseCtl.signal, deadline });
+        const [e] = await deps.gateway.embed({ inputs: [text], inputType: 'query', synthetic, contentClass: questionClass, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}) });
         queryEmbedding = e;
       } catch {
         // Lexical-only fallback is degraded, not a failed operation.
@@ -113,7 +115,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
+    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
     if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
