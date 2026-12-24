@@ -28,6 +28,15 @@ export function mostRestrictiveClass(hits: SearchHit[]): string | undefined {
 export class ErwinAgent {
   constructor(private readonly gateway: Gateway, private readonly egress: EgressPolicy, private readonly endpoint: string, private readonly model: string) {}
     async answer(query: string, hits: SearchHit[], opts: { synthetic?: boolean; degraded?: boolean; onDelta?: (meta: { sequence: number; chars: number }) => void; signal?: AbortSignal; deadline?: number; leaseExpiresAt?: number } = {}): Promise<AgentAnswer> {
+    if (hits.length === 0) {
+      return {
+        text: 'No authorised source evidence was found for this question.',
+        persona: routePersona(query),
+        servingModel: 'none',
+        citations: [],
+        degraded: Boolean(opts.degraded),
+      };
+    }
     const contentClass = mostRestrictiveClass(hits);
     validateEgress(this.egress, { endpoint: this.endpoint, model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}) });
     const passages = hits.map((h) => `[${h.document.id} ${h.document.status} ${h.document.version ?? ''} ${h.chunk.locator}] ${h.chunk.text}`).join('\n');

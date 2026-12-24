@@ -42,7 +42,7 @@ export function parseLsTreeZ(raw: string | Buffer): LsTreeEntry[] {
     if (!record) continue;
     const tab = record.indexOf('\t');
     if (tab <= 0) continue;
-    const [mode, type, blobId, sizeRaw] = record.slice(0, tab).split(' ');
+    const [mode, type, blobId, sizeRaw] = record.slice(0, tab).split(/\s+/).filter(Boolean);
     const path = record.slice(tab + 1);
     if (type !== 'blob' || !/^[0-9a-f]{40}$/.test(blobId ?? '') || !isManagedCorpusPath(path)) continue;
     const size = sizeRaw !== undefined && /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : undefined;
@@ -64,6 +64,8 @@ export function isValidRepoPath(path: string): boolean {
   return !!path && !path.startsWith('/') && !path.includes(':') && !path.split('/').some((seg) => seg === '' || seg === '..' || seg === '.') && !path.includes('\\');
 }
 export class GitReadBoundary implements GitReadService {
+  private readonly listEntriesCache = new Map<string, Promise<LsTreeEntry[]>>();
+  private static readonly MAX_LIST_CACHE = 8;
   constructor(private readonly runner: GitRunner, private readonly repoDir: string, private readonly audit: AuditStore, private readonly production: boolean = process.env.NODE_ENV === 'production') {}
   async resolveAuthoritativeCommit(ref: string): Promise<string> {
     if (!ref || ref.includes('..') || ref.startsWith('-')) throw unavailable('Invalid ref');
@@ -74,12 +76,25 @@ export class GitReadBoundary implements GitReadService {
   }
   async listEntries(commit: string): Promise<LsTreeEntry[]> {
     if (!/^[0-9a-f]{40}$/.test(commit)) throw unavailable('Invalid commit');
-    try {
-      const raw = this.runner.runBuffer
-        ? (await this.runner.runBuffer(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout
-        : (await this.runner.run(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout;
-      return parseLsTreeZ(raw);
-    } catch { throw unavailable('File list could not be read'); }
+    const cached = this.listEntriesCache.get(commit);
+    if (cached) return cached;
+    const promise = (async () => {
+      try {
+        const raw = this.runner.runBuffer
+          ? (await this.runner.runBuffer(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout
+          : (await this.runner.run(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout;
+        return parseLsTreeZ(raw);
+      } catch (err) {
+        this.listEntriesCache.delete(commit);
+        throw unavailable('File list could not be read');
+      }
+    })();
+    this.listEntriesCache.set(commit, promise);
+    if (this.listEntriesCache.size > GitReadBoundary.MAX_LIST_CACHE) {
+      const oldest = this.listEntriesCache.keys().next().value;
+      if (oldest !== undefined) this.listEntriesCache.delete(oldest);
+    }
+    return promise;
   }
   /** Size guard via `ls-tree -l -z` before any blob content is read. When the
    * listing is unavailable the guard is skipped (the read itself is still bounded). */
