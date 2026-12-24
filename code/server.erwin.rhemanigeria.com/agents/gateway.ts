@@ -26,12 +26,21 @@ export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(re
 export class RateGate {
   private tokens: number; private last = Date.now();
   constructor(private readonly capacity = 10, private readonly refillPerSec = 5) { this.tokens = capacity; }
-  async acquire(): Promise<void> {
+  async acquire(signal?: AbortSignal): Promise<void> {
     while (true) {
+      if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       const now = Date.now();
       this.tokens = Math.min(this.capacity, this.tokens + ((now - this.last) / 1000) * this.refillPerSec); this.last = now;
+      // Only consume a token after the abort check: a wait cancelled while
+      // sleeping must not take a token on its way out.
       if (this.tokens >= 1) { this.tokens -= 1; return; }
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => { clearTimeout(timer); reject(new AppError('provider_unavailable', 'Provider timeout')); };
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 50);
+        if (!signal) return;
+        if (signal.aborted) { clearTimeout(timer); reject(new AppError('provider_unavailable', 'Provider timeout')); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
     }
   }
 }
@@ -114,15 +123,9 @@ export class QueuedGateway implements Gateway {
     return d;
   }
   private async acquireAbortable(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
-    let onAbort: (() => void) | undefined;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      onAbort = () => reject(new AppError('provider_unavailable', 'Provider timeout'));
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
-    try { await Promise.race([this.gate.acquire(), aborted]); } finally {
-      if (onAbort) signal.removeEventListener('abort', onAbort);
-    }
+    // The wait signal goes straight into acquire(): a cancelled wait stops
+    // sleeping immediately and never consumes a token.
+    await this.gate.acquire(signal);
   }
   private enqueue<T>(fn: (signal: AbortSignal) => Promise<T>, callerSignal?: AbortSignal, model?: string, deadline?: number): Promise<T> {
     // Queue bound checked BEFORE incrementing / accepting the request.

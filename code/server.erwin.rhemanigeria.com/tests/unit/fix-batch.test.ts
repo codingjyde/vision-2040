@@ -233,6 +233,27 @@ test('queued request with short deadline rejects during queue wait, before deque
   assert.equal((gw as unknown as { queuedCount: number }).queuedCount, 0, 'waiter must be removed and queuedCount decremented');
 });
 
+// Sign-off: a cancelled rate-limit wait must not consume a token.
+test('RateGate.acquire cancelled by signal rejects promptly and consumes no token', async () => {
+  const gate = new RateGate(1, 0.001); // one token, negligible refill
+  await gate.acquire(); // drain the only token
+  const ctl = new AbortController();
+  const start = Date.now();
+  const p = gate.acquire(ctl.signal);
+  setTimeout(() => ctl.abort(), 10);
+  await assert.rejects(p, /Provider timeout/);
+  assert.ok(Date.now() - start < 50, 'cancelled wait must stop sleeping immediately');
+  assert.equal((gate as unknown as { tokens: number }).tokens, 0, 'cancelled wait must not consume a token');
+  // A subsequent uncancelled acquire must still wait (no phantom token).
+  const ctl2 = new AbortController();
+  let resolved = false;
+  const p2 = gate.acquire(ctl2.signal).then(() => { resolved = true; });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(resolved, false);
+  ctl2.abort();
+  await assert.rejects(p2, /Provider timeout/);
+});
+
 test('runInitialReconciliation resolves head and applies', async () => {
   const commit = 'c'.repeat(40);
   const git = { resolveAuthoritativeCommit: async () => commit, listFiles: async () => ['docs/a.md'], readBlob: async () => valid('doc-a') };
