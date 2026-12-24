@@ -360,7 +360,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
 
   return (
     <AppShell current="conversations" tasksUpdated={tasksUpdated}>
-      <div className="panel">
+      <div className="panel advisor-panel">
         <h1>{conversation?.title || 'Conversation'}</h1>
         <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
           <button className="button secondary" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
