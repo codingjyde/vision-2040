@@ -18,6 +18,7 @@ export interface JobStore {
   claimNext(workerId: string, leaseSeconds: number): Promise<Job | null>;
   complete(jobId: string, attemptToken: string): Promise<void>;
   fail(jobId: string, attemptToken: string): Promise<void>;
+  failTerminal?(jobId: string, attemptToken: string, errorCategory?: string): Promise<void>;
   recoverExpired(nowIso: string): Promise<number>;
   claimNextByKey?(workerId: string, leaseSeconds: number, operationKeyPrefix: string): Promise<Job | null>;
 }
@@ -101,6 +102,7 @@ export class InMemoryJobStore implements JobStore {
     return job;
   }
   async complete(jobId: string, attemptToken: string) { const j = this.find(jobId, attemptToken); j.status = 'completed'; j.leaseExpiresAt = null; j.attemptToken = null; j.updatedAt = new Date().toISOString(); }
+  async failTerminal(jobId: string, attemptToken: string, _errorCategory?: string) { const j = this.find(jobId, attemptToken); j.status = 'failed'; j.leaseExpiresAt = null; j.attemptToken = null; j.claimedBy = null; j.updatedAt = new Date().toISOString(); }
   async fail(jobId: string, attemptToken: string) {
     const j = this.find(jobId, attemptToken);
     if (j.attempts >= j.maxAttempts) { j.status = 'failed'; }
@@ -177,6 +179,10 @@ export class PgJobStore implements JobStore {
       const { rowCount } = await this.pool.query("UPDATE worker_jobs SET status = 'pending', lease_expires_at = NULL, attempt_token = NULL, claimed_by = NULL, available_at = $3, updated_at = now() WHERE id = $1 AND attempt_token = $2 AND status = 'claimed' AND lease_expires_at > now()", [jobId, attemptToken, availableAt]);
       if (rowCount !== 1) throw conflict('Not the active claim for this job (stale token or expired lease)');
     }
+  }
+  async failTerminal(jobId: string, attemptToken: string, _errorCategory?: string): Promise<void> {
+    const { rowCount } = await this.pool.query("UPDATE worker_jobs SET status = 'failed', lease_expires_at = NULL, attempt_token = NULL, claimed_by = NULL, updated_at = now() WHERE id = $1 AND attempt_token = $2 AND status = 'claimed' AND lease_expires_at > now()", [jobId, attemptToken]);
+    if (rowCount !== 1) throw conflict('Not the active claim for this job (stale token or expired lease)');
   }
   async recoverExpired(nowIso: string): Promise<number> {
     const { rowCount } = await this.pool.query("UPDATE worker_jobs SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END, attempt_token = NULL, claimed_by = NULL, lease_expires_at = NULL, updated_at = now() WHERE status = 'claimed' AND lease_expires_at <= $1", [nowIso]);

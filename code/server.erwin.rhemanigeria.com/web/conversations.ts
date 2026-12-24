@@ -13,7 +13,7 @@ import { renderLogin } from './views/login.js';
 import { renderConversation } from './views/conversations.js';
 import { readFile } from 'node:fs/promises';
 import type { ConversationStore, ResponseRecord } from '../repository-service/conversations.js';
-import { enqueueRequest } from '../repository-service/conversations.js';
+import { enqueueRequest, requireUuid } from '../repository-service/conversations.js';
 import { enqueueJob } from '../worker/jobs.js';
 async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import('../repository-service/conversations.js').OperationRecord): Promise<void> { if (!operation.operationKey) return; await enqueueJob(deps.jobs, 'answer-request', operation.operationKey, { operationId: operation.id, conversationId: operation.conversationId, requestId: operation.requestId }, 'submitted'); }
 import type { JobStore } from '../worker/jobs.js';
@@ -65,10 +65,13 @@ function requireCsrf(req: FastifyRequest, account: { session?: SessionRecord }):
   if (typeof header !== 'string' || !cookie || !safeEqual(header, account.session.csrfToken) || !safeEqual(cookie, account.session.csrfToken)) throw forbidden('Anti-forgery check failed');
 }
 
-export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown>; attemptToken?: string | null; id?: string }): Promise<void> {
+export async function processRequestJob(deps: ConversationDeps, job: { payload: Record<string, unknown>; attemptToken?: string | null; id?: string }): Promise<'completed' | 'failed' | undefined> {
   const { operationId, requestId, conversationId } = job.payload as { operationId: string; requestId: string; conversationId: string };
+  requireUuid(operationId, 'operationId'); requireUuid(requestId, 'requestId'); requireUuid(conversationId, 'conversationId');
   const op = await deps.store.getOperationById(operationId);
   if (!op) throw notFound('Operation not found');
+  if (op.status === 'completed' || op.status === 'failed') return op.status; // terminal: caller must settle the claim by this status, never complete a failed operation
+  if (op.requestId !== requestId || op.conversationId !== conversationId) throw validationError('Job payload IDs do not match the stored operation');
   publishSafe(deps.eventBus, makeEvent('request.thinking', { accountId: op.ownerId, conversationId, requestId, operationId }));
   const fence = job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined;
   await deps.store.updateOperation(operationId, { status: 'running' }, fence); // same fenced path as completion

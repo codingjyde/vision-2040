@@ -11,16 +11,28 @@ import type { AccessPolicy } from '../repository-service/authorisation.js';
 
 export interface DispatchDeps {
   conversations: ConversationDeps;
+  jobs?: import('./jobs.js').JobStore;
   reconcileState?: ReconcileState;
   publish?: { store: ApprovalStore; github: GitHubBoundary; policy: AccessPolicy; baseRef?: string };
   notifications?: NotificationDeps;
 }
-export interface DispatchResult { dispatched: boolean; kind: string; reason?: string }
+export interface DispatchResult { dispatched: boolean; kind: string; reason?: string; settled?: boolean; unknownKind?: boolean; terminalStatus?: 'completed' | 'failed' }
+async function settleTerminalJob(deps: DispatchDeps, job: Job, status: 'completed' | 'failed'): Promise<void> { if (!deps.jobs || !job.attemptToken) return; if (status === 'completed') await deps.jobs.complete(job.id, job.attemptToken); else if (deps.jobs.failTerminal) await deps.jobs.failTerminal(job.id, job.attemptToken, 'operation_failed'); else await deps.jobs.fail(job.id, job.attemptToken); }
 export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<DispatchResult> {
   switch (job.kind) {
-    case 'answer-request':
-      await processRequestJob(deps.conversations, { payload: job.payload, attemptToken: job.attemptToken, id: job.id });
+    case 'answer-request': {
+      const operationId = typeof job.payload.operationId === 'string' ? job.payload.operationId : null;
+      if (operationId && deps.conversations.store.getOperationById) {
+        const existing = await deps.conversations.store.getOperationById(operationId).catch(() => null);
+        if (existing && (existing.status === 'completed' || existing.status === 'failed')) { await settleTerminalJob(deps, job, existing.status); return { dispatched: false, kind: job.kind, settled: true, terminalStatus: existing.status, reason: 'operation already terminal' }; }
+      }
+      const terminal = await processRequestJob(deps.conversations, { payload: job.payload, attemptToken: job.attemptToken, id: job.id });
+      if (terminal) { await settleTerminalJob(deps, job, terminal); return { dispatched: false, kind: job.kind, settled: true, terminalStatus: terminal, reason: 'operation already terminal' }; }
+      // processRequestJob's completeResponse settles the job atomically; if the
+      // job is already completed, the caller must not complete it again.
+      if (deps.jobs) { const self = await deps.jobs.findByOperationKey(job.operationKey); if (self?.status === 'completed') return { dispatched: true, kind: job.kind, settled: true }; }
       return { dispatched: true, kind: job.kind };
+    }
     case 'reconcile-index': {
       if (!deps.reconcileState) throw new Error('reconcile-index job requires a configured reconcile state (PgGenerationStore + verified head resolver); failing closed');
       const commit = typeof job.payload.commit === 'string' ? job.payload.commit : undefined;
@@ -62,6 +74,8 @@ export async function dispatchJob(job: Job, deps: DispatchDeps): Promise<Dispatc
       return { dispatched: true, kind: job.kind };
     }
     default:
-      return { dispatched: false, kind: job.kind, reason: 'unknown job kind' };
+      // Unknown kinds are NOT completed: the caller fails them terminally
+      // with errorCategory 'unknown_job_kind' (see main.ts tick).
+      return { dispatched: false, kind: job.kind, reason: 'unknown job kind', unknownKind: true };
   }
 }

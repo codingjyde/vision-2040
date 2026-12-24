@@ -30,7 +30,7 @@ import { registerDecisionDraftRoutes } from './web/decision-drafts.js';
 import { registerTaskRoutes } from './web/tasks.js';
 import { registerDashboardRoutes } from './web/dashboard.js';
 import { registerEventRoutes } from './web/events.js';
-import { registerHostAdminRoutes, registerPublicFeatureRoutes, hostErrorHandler, hostNotFoundHandler } from './web/host-admin.js';
+import { registerHostAdminRoutes, registerPublicFeatureRoutes, hostErrorHandler, hostNotFoundHandler, recordHostErrorEvent } from './web/host-admin.js';
 import { PgHostAdminStore } from './repository-service/host-admin.js';
 import { FeatureFlagService } from './repository-service/feature-flags.js';
 import { PgAuditStore } from './common/audit.js';
@@ -164,7 +164,9 @@ async function startWeb(config: Config) {
       const loadBinding = (id: string) => new PgBindingStore(pool).loadBinding(id);
       const convStore = deps.store;
       demoEventDeps = { store: convStore, approvalStore, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) };
+      const gitRead = config.gitRemote ? new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)) : undefined;
       registerDecisionDraftRoutes(app, {
+        ...(gitRead ? { gitRead } : {}),
         production: config.nodeEnv === 'production',
         eventBus, store: approvalStore, policy, git: new LocalGitWrite(config.gitRepoRoot, config.gitDraftWorktree), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } }, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
         loadBinding, resolveApprover,
@@ -215,8 +217,9 @@ async function startWeb(config: Config) {
     console.error('required route installation failed:', e instanceof Error ? e.message : e);
   }
   const isHostPath = (url: string) => url.startsWith('/api/host/') || url.startsWith('/api/features');
+  const hostDeps = pool && config.hostAdminEnabled === true ? { store: new PgHostAdminStore(pool), audit: new PgAuditStore(pool), enabled: true as const, requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) } : undefined;
   app.setErrorHandler((err, req, reply) => {
-    if (isHostPath(req.url)) return hostErrorHandler(err, req, reply);
+    if (isHostPath(req.url)) { if (hostDeps) void recordHostErrorEvent(hostDeps, err, req); return hostErrorHandler(err, req, reply); }
     return sendError(err, req, reply);
   });
   app.setNotFoundHandler((req, reply) => {
@@ -271,8 +274,11 @@ async function startWorker(config: Config) {
     const job = await claimJob(store, 'worker-1');
     if (!job) return;
     try {
-      const result = await dispatchJob(job, { conversations: conversationDeps, ...(reconcileState ? { reconcileState } : {}) });
-      if (!result.dispatched) console.log(`job ${job.id} (${job.kind}) skipped: ${result.reason ?? 'unknown kind'}`);
+      const publishDeps = pool && policy && config.githubToken && config.githubRepo ? { store: new PgApprovalStore(pool), github: new HttpGitHubBoundary({ token: config.githubToken, repo: config.githubRepo }), policy, baseRef: config.gitAuthoritativeRef, gitRead: config.gitRemote ? new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)) : undefined } : undefined;
+      const result = await dispatchJob(job, { conversations: conversationDeps, jobs: store, ...(reconcileState ? { reconcileState } : {}), ...(publishDeps ? { publish: publishDeps } : {}) });
+      if (result.unknownKind) { console.error(`job ${job.id} (${job.kind}) unknown job kind; failing terminally`); try { await store.failTerminal?.(job.id, job.attemptToken!, 'unknown_job_kind'); } catch { /* lease already expired */ } return; }
+      if (result.settled) { console.log(`job ${job.id} (${job.kind}) already settled: ${result.reason ?? 'terminal'}`); return; }
+      if (!result.dispatched) { console.log(`job ${job.id} (${job.kind}) not dispatched: ${result.reason ?? 'skipped'}; failing job for retry, not completing`); await failJob(store, job.id, job.attemptToken!); return; }
       await completeJob(store, job.id, job.attemptToken!);
     } catch (e) {
       console.error(`job ${job.id} (${job.kind}) failed:`, e instanceof Error ? e.message : e);

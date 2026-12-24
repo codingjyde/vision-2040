@@ -143,6 +143,22 @@ export interface HttpGatewayOptions {
   streamingEnabled?: boolean | (() => boolean | Promise<boolean>);
   egressPolicy?: EgressPolicy; endpoint?: string;
 }
+export async function readBoundedJson<T>(res: Response, maxBytes = MAX_JSON_FALLBACK_BYTES): Promise<T> {
+  if (!res.body) { const text = await res.text(); if (new TextEncoder().encode(text).length > maxBytes) throw new AppError('provider_unavailable', 'Provider JSON body exceeded maximum length'); try { return JSON.parse(text) as T; } catch { throw new AppError('provider_unavailable', 'Provider returned malformed JSON'); } }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = []; let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON body exceeded maximum length'); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const merged = new Uint8Array(total); let off = 0; for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+  try { return JSON.parse(new TextDecoder().decode(merged)) as T; } catch { throw new AppError('provider_unavailable', 'Provider returned malformed JSON'); }
+}
 export class HttpGateway implements Gateway {
   private readonly fetchFn: typeof fetch;
   constructor(private readonly opts: HttpGatewayOptions) { this.fetchFn = opts.fetchImpl ?? opts.fetchFn ?? fetch; }
@@ -160,7 +176,7 @@ export class HttpGateway implements Gateway {
       throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
     if (!res.ok) throw new AppError('provider_unavailable', `Provider returned ${res.status}`);
-    return res.json() as Promise<T>;
+    return readBoundedJson<T>(res);
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
     const model = req.model ?? this.opts.chatModel;
@@ -208,13 +224,16 @@ export class HttpGateway implements Gateway {
     if (!res.ok) throw new AppError('provider_unavailable', `Provider returned ${res.status}`);
     const contentType = res.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
-      // Provider ignored stream:true and answered with plain JSON.
-      const data = await res.json().catch(() => undefined);
+      // Provider ignored stream:true and answered with plain JSON (byte-bounded).
+      const data = await readBoundedJson<unknown>(res); // oversize/malformed errors propagate as AppError, not swallowed
       return this.parseNonStreaming(data, model);
     }
     if (!res.body) {
+      const cl = Number(res.headers.get('content-length') ?? 0);
+      if (Number.isFinite(cl) && cl > MAX_JSON_FALLBACK_BYTES) throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length');
       const text = await res.text().catch(() => '');
-      try { return this.parseNonStreaming(JSON.parse(text), model); } catch { throw new AppError('provider_unavailable', 'Provider returned no chat text'); }
+      if (new TextEncoder().encode(text).length > MAX_JSON_FALLBACK_BYTES) throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length');
+      try { return this.parseNonStreaming(JSON.parse(text), model); } catch (e) { if (e instanceof AppError) throw e; throw new AppError('provider_unavailable', 'Provider returned malformed JSON'); }
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -225,7 +244,10 @@ export class HttpGateway implements Gateway {
     let sawDone = false;
     let sawJsonFallback = false;
     let jsonFallbackText = '';
+    let jsonFallbackBytes = 0;
+    let jsonFallbackPending = false;
     let seenContentLine = false;
+    let byteTotal = 0;
 
     const fail = (): never => { throw new AppError('provider_unavailable', signal?.aborted ? 'Provider timeout' : 'Provider stream failed'); };
     const handleLine = (rawLine: string): void => {
@@ -261,16 +283,22 @@ export class HttpGateway implements Gateway {
           throw new AppError('provider_unavailable', 'Provider stream failed');
         }
         if (result.done) break;
+        byteTotal += result.value.byteLength;
         const text = decoder.decode(result.value, { stream: true });
-        if (sawJsonFallback) { jsonFallbackText += text; if (jsonFallbackText.length > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); } continue; }
+        // JSON-fallback bodies are bounded by their own check below; do not
+        // pre-empt it with the generic stream-total error.
+        if (byteTotal > MAX_STREAM_TOTAL_BYTES && !(sawJsonFallback || jsonFallbackPending || (!seenContentLine && text.trimStart().startsWith('{')))) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider stream failed: exceeded maximum total length'); }
+        if (sawJsonFallback) { jsonFallbackBytes += result.value.byteLength; jsonFallbackText += text; if (jsonFallbackBytes > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); } continue; }
         if (!seenContentLine) {
           if (!text.trim()) continue; // Skip leading whitespace-only chunks.
           if (text.trimStart().startsWith('{')) {
           // Plain JSON body despite an SSE-looking content type: collect
           // the whole body and parse it as a non-streaming response.
+            jsonFallbackPending = true;
             sawJsonFallback = true;
             jsonFallbackText = text;
-            if (jsonFallbackText.length > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); }
+            jsonFallbackBytes = result.value.byteLength;
+            if (jsonFallbackBytes > MAX_JSON_FALLBACK_BYTES) { await reader.cancel().catch(() => undefined); throw new AppError('provider_unavailable', 'Provider JSON fallback body exceeded maximum length'); }
             continue;
           }
         }
@@ -286,7 +314,7 @@ export class HttpGateway implements Gateway {
       }
       if (sawDone) { await reader.cancel().catch(() => undefined); }
       if (sawJsonFallback) {
-        try { return this.parseNonStreaming(JSON.parse(jsonFallbackText), model); } catch { throw new AppError('provider_unavailable', 'Provider returned no chat text'); }
+        try { return this.parseNonStreaming(JSON.parse(jsonFallbackText), model); } catch (e) { if (e instanceof AppError) throw e; throw new AppError('provider_unavailable', 'Provider returned malformed JSON'); }
       }
       buffer += decoder.decode();
       void buffer;

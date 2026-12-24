@@ -10,13 +10,13 @@ export interface HostQueryLike { query<T = Record<string, unknown>>(text: string
 /** Throws 409 if removing the target (or the excluded grant) would leave no usable host_admin. */
 export async function assertNotLastHostAdmin(client: HostQueryLike, accountId: string, opts: { excludeGrantId?: string } = {}): Promise<void> {
   if (opts.excludeGrantId) {
-    const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' AND g.id <> $1 WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL", [opts.excludeGrantId]);
+    const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' AND g.id <> $1 WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL", [opts.excludeGrantId]);
     if (Number(rows[0]?.n ?? 0) === 0) throw conflict('Cannot remove last active host_admin');
     return;
   }
-  const { rows: target } = await client.query<Record<string, unknown>>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [accountId]);
+  const { rows: target } = await client.query<Record<string, unknown>>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [accountId]);
   if (!target[0]) return;
-  const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL", []);
+  const { rows } = await client.query<Record<string, unknown>>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL", []);
   if (Number(rows[0]?.n ?? 0) <= 1) throw conflict('Cannot remove last active host_admin');
 }
 export function scrubErrorMessage(message: string): string {
@@ -311,7 +311,7 @@ const bn = (r: Row, k: string) => (r[k] as string | null);
 const ts = (r: Row, k: string) => (r[k] instanceof Date ? (r[k] as Date).toISOString() : bn(r, k));
 
 async function assertActorActiveHostAdmin(q: HostQueryLike, actorId: string): Promise<void> {
-  const { rows } = await q.query<Record<string, unknown>>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [actorId]);
+  const { rows } = await q.query<Record<string, unknown>>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [actorId]);
   if (!rows[0]) throw forbidden('Acting admin is no longer an active host_admin');
 }
 export class PgHostAdminStore implements HostAdminStore {
@@ -418,7 +418,11 @@ export class PgHostAdminStore implements HostAdminStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      // Lock order: approver (only for decision_approver) -> session (target account).
+      // Lock order (common/lock-order.ts): host-admin global -> approver
+      // (only for decision_approver) -> session (target account). The
+      // host-admin lock is held to COMMIT so actor recheck is serialised
+      // with suspend/revoke/reinstate.
+      await takeHostAdminLock(client as never);
       if (input.role === 'decision_approver') await takeApproverLock(client as never);
       await takeSessionLock(client as never, input.accountId);
       await assertActorActiveHostAdmin(client, input.actorId);
@@ -473,11 +477,11 @@ export class PgHostAdminStore implements HostAdminStore {
     } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
   }
   async hasActiveHostAdmin(accountId: string) {
-    const { rows } = await this.pool.query<Row>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [accountId]);
+    const { rows } = await this.pool.query<Row>("SELECT 1 FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.id = $1 AND a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL LIMIT 1", [accountId]);
     return rows.length > 0;
   }
   async countActiveHostAdmins() {
-    const { rows } = await this.pool.query<Row>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.suspended_at IS NULL");
+    const { rows } = await this.pool.query<Row>("SELECT COUNT(DISTINCT a.id) AS n FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = 'host_admin' WHERE a.active AND a.email_verified AND a.subject IS NOT NULL AND a.issuer IS NOT NULL AND a.approval_record IS NOT NULL AND a.suspended_at IS NULL");
     return Number(rows[0]?.n ?? 0);
   }
   private toError(r: Row): ErrorEvent {
@@ -512,6 +516,8 @@ export class PgHostAdminStore implements HostAdminStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await takeHostAdminLock(client as never);
+      await assertActorActiveHostAdmin(client, actorId);
       const { rows } = await client.query<Row>('UPDATE feature_flags SET enabled = $2, updated_at = now(), updated_by_account_id = $3 WHERE key = $1 RETURNING *', [key, enabled, actorId]);
       if (!rows[0]) throw validationError(`Unknown feature flag: ${key}`);
       await this.auditInTx(client, auditEvent);

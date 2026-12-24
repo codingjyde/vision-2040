@@ -200,7 +200,7 @@ test("git read: audit failure does not mask successful read", async () => {
 
 test("PgBindingStore loads from server records and fails closed on unknown account", async () => {
   const rowsBySql = (sql: string) => {
-    if (sql.includes("FROM accounts")) return [{ id: "acct-1", active: true }];
+    if (sql.includes("FROM accounts")) return [{ id: "acct-1", active: true, email_verified: true, issuer: "iss", subject: "s", approval_record: "r", suspended_at: null }];
     if (sql.includes("FROM role_grants")) return [{ role: "workstream_contributor", workstream: "WS01", document_type: null }];
     if (sql.includes("FROM memberships")) return [{ workstream: "WS01" }];
     if (sql.includes("FROM document_read_grants")) return [{ document_path: "secret/plan.md" }];

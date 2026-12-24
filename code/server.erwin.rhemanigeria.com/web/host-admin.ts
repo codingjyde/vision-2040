@@ -18,7 +18,7 @@ import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { PgHostAdminStore, type HostAdminStore, type HostAuditEvent } from '../repository-service/host-admin.js';
 import { inviteByEmail, type ProvisionStore } from '../repository-service/provision-account.js';
 import { PgIdentityStore } from '../repository-service/pg-stores.js';
-import { requireCsrf } from './http.js';
+import { requireCsrf, errorEnvelope } from './http.js';
 import { redactHostPayload, isPublicFeatureKey } from './host-redact.js';
 
 export interface HostAccount { id: string; session?: { csrfToken: string; createdAt?: string } }
@@ -41,8 +41,17 @@ export function hostHeaders(req: FastifyRequest, reply: FastifyReply): void {
 }
 export function hostErrorHandler(err: unknown, req: FastifyRequest, reply: FastifyReply): FastifyReply {
   hostHeaders(req, reply);
-  if (err instanceof AppError) return reply.code(err.statusCode).send({ error: { category: err.category, message: err.message, correlationId: req.id } });
-  return reply.code(500).send({ error: { category: 'internal', message: 'Internal error', correlationId: req.id } });
+  const e = errorEnvelope(err, req);
+  return reply.code(e.statusCode).send(e.body);
+}
+/** Records a sanitised error_events row (best-effort; never masks the response). */
+export async function recordHostErrorEvent(deps: HostAdminDeps, err: unknown, req: FastifyRequest): Promise<void> {
+  try {
+    const e = errorEnvelope(err, req);
+    let accountId: string | null = null;
+    try { accountId = (await deps.requireAccount(req)).id; } catch { accountId = null; }
+    await deps.store.recordErrorEvent({ accountId, correlationId: req.id, source: 'server', route: req.url ?? null, category: e.body.error.category, message: e.body.error.message, statusCode: e.statusCode });
+  } catch { /* recording must not mask the error response */ }
 }
 export function hostNotFoundHandler(req: FastifyRequest, reply: FastifyReply): FastifyReply {
   hostHeaders(req, reply);
@@ -54,22 +63,25 @@ function parseLimit(q: Record<string, unknown>): number {
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n!), 1), 200) : 50;
 }
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
-function isIsoDate(v: string): boolean { return ISO_DATE_RE.test(v) && !Number.isNaN(Date.parse(v)); }
-function auditCursorOf(q: Record<string, unknown>): string | undefined {
+function isValidCalendarDate(y: number, m: number, d: number): boolean { const dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; }
+function isIsoDate(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.exec(v);
+  if (!m) return false;
+  if (!isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]))) return false;
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || (m[6] !== undefined && Number(m[6]) > 59))) return false;
+  return !Number.isNaN(Date.parse(v));
+}
+export function auditCursorOf(q: Record<string, unknown>): string | undefined {
   if (typeof q.cursor !== 'string' || !q.cursor) return undefined;
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\|[^\s\x00-\x1F\x7F]+$/.test(q.cursor)) return q.cursor;
+  if (/^\d+$/.test(q.cursor)) throw badRequest('cursor is invalid');
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([^\s\x00-\x1F\x7F]+)$/.exec(q.cursor);
+  if (m && isIsoDate(m[1]!)) return q.cursor;
   throw badRequest('cursor is invalid');
 }
-function cursorOf(q: Record<string, unknown>): string | undefined {
+export function cursorOf(q: Record<string, unknown>): string | undefined {
   if (typeof q.cursor !== 'string' || !q.cursor) return undefined;
   if (/^\d+$/.test(q.cursor)) return q.cursor;
-  // Keyset cursor from PgAuditStore.listFiltered: `${ISO timestamp}|${id}`.
-  const sep = q.cursor.indexOf('|');
-  if (sep > 0) {
-    const ts = q.cursor.slice(0, sep); const id = q.cursor.slice(sep + 1);
-    if (id && !/[\s\x00-\x1F\x7F]/.test(id) && isIsoDate(ts)) return q.cursor;
-  }
-  throw badRequest('cursor is invalid');
+  throw badRequest('cursor is invalid'); // keyset cursors are rejected on offset endpoints
 }
 function dateParam(q: Record<string, unknown>, k: string): string | undefined {
   const v = str(q, k);
@@ -305,7 +317,7 @@ export function registerPublicFeatureRoutes(app: FastifyInstance, deps: { store:
 export function createHostAdminApp(deps: HostAdminDeps): FastifyInstance {
   const app = Fastify({ logger: false });
   registerHostAdminRoutes(app, deps);
-  app.setErrorHandler(hostErrorHandler);
+  app.setErrorHandler((err, req, reply) => { void recordHostErrorEvent(deps, err, req); return hostErrorHandler(err, req, reply); });
   app.setNotFoundHandler(hostNotFoundHandler);
   return app;
 }

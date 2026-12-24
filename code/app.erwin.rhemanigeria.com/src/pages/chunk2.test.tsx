@@ -53,7 +53,8 @@ afterEach(() => { closeAllConnections(); MockEventSource.instances = []; vi.unst
 describe('Chat SSE avatar states', () => {
   it('maps thinking and delta to avatar states, then renders on response.completed', async () => {
     vi.stubGlobal('EventSource', MockEventSource);
-    const api = fakeApi();
+    let pollCalls = 0;
+    const api = fakeApi({ getOperation: vi.fn(async () => (pollCalls++ === 0 ? { id: 'op1', status: 'running' as const } : { id: 'op1', status: 'completed' as const, response: { ...sampleResponse, id: 'resp2', text: 'Second answer.' } })) });
     render(<ChatView api={api} conversationId="c1" />);
     const source = await vi.waitFor(() => {
       const found = MockEventSource.instances.find((s) => s.url.includes('/conversations/c1/events'));
@@ -62,8 +63,9 @@ describe('Chat SSE avatar states', () => {
     });
     source.fireOpen();
     await userEvent.setup().type(await screen.findByLabelText('Ask Erwin'), 'What next?{Enter}');
-    // SSE available: no polling should run.
-    expect(api.getOperation).not.toHaveBeenCalled();
+    // Bounded status poll runs even while SSE appears open (V8); the
+    // fake getOperation returns completed, so the SSE path still renders.
+    expect(api.getOperation).toHaveBeenCalledWith('op1');
     source.emit('request.thinking', { type: 'request.thinking', conversationId: 'c1', requestId: 'req2', operationId: 'op1' });
     expect(await screen.findByText('Erwin is thinking…')).toBeInTheDocument();
     source.emit('response.delta', { type: 'response.delta', conversationId: 'c1', requestId: 'req2', operationId: 'op1', data: { sequence: 1, chars: 12 } });

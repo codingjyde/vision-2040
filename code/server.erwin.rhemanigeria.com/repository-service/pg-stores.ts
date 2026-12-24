@@ -156,10 +156,11 @@ export class PgBindingStore {
   async loadBinding(accountId: string): Promise<ServerBinding> { return this.loadBindingOn(this.pool, accountId); }
   async loadBindingOn(q: pg.Pool | pg.PoolClient, accountId: string): Promise<ServerBinding> {
     if (!accountId) throw forbidden('Account id required');
-    let accountRows: Row[]; let grantRows: Row[]; let membershipRows: Row[]; let docRows: Row[];
+    let accountRows: Row[]; let grantRows: Row[]; let membershipRows: Row[]; let docRows: Row[]; let acct: Row;
     try {
-      accountRows = (await q.query<Row>('SELECT id, active FROM accounts WHERE id = $1', [accountId])).rows;
-      if (!accountRows[0] || !accountRows[0].active) throw forbidden('Account inactive or unknown');
+      accountRows = (await q.query<Row>('SELECT id, active, email_verified, issuer, subject, approval_record, suspended_at FROM accounts WHERE id = $1', [accountId])).rows;
+      acct = accountRows[0]!; if (!acct || !acct.active) throw forbidden('Account inactive or unknown');
+      for (const k of ['email_verified','issuer','subject','approval_record','suspended_at']) if (!(k in acct)) throw unavailable('Server binding eligibility fields missing; failing closed');
       grantRows = (await q.query<Row>("SELECT role, workstream, document_type FROM role_grants WHERE account_id = $1 AND active ORDER BY role, workstream", [accountId])).rows;
       membershipRows = (await q.query<Row>('SELECT workstream FROM memberships WHERE account_id = $1 AND active ORDER BY workstream', [accountId])).rows;
       docRows = (await q.query<Row>('SELECT document_path FROM document_read_grants WHERE account_id = $1 AND active ORDER BY document_path', [accountId])).rows;
@@ -173,6 +174,6 @@ export class PgBindingStore {
     // from the loaded server records so compileAbility's stale check compares
     // like with like (both sides come from this load).
     const version = grantRows.length + membershipRows.length + docRows.length;
-    return { accountId, active: true, roles, workstreams, documentReadGrants: docRows.map((r) => s(r, 'document_path')), roleVersion: version, currentRoleVersion: version };
+    return { accountId, active: true, roles, workstreams, documentReadGrants: docRows.map((r) => s(r, 'document_path')), roleVersion: version, currentRoleVersion: version, emailVerified: acct.email_verified === true, issuer: n(acct, 'issuer'), subject: n(acct, 'subject'), approvalRecord: n(acct, 'approval_record'), suspendedAt: n(acct, 'suspended_at') };
   }
 }

@@ -34,9 +34,11 @@ export class HttpGitHubBoundary implements GitHubBoundary {
     return { ...current, state: 'merged' };
   }
 }
-export async function publishDraft(deps: { store: ApprovalStore; github: GitHubBoundary; policy: AccessPolicy; baseRef?: string }, draftId: string): Promise<DecisionDraft> {
+export async function publishDraft(deps: { store: ApprovalStore; github: GitHubBoundary; policy: AccessPolicy; baseRef?: string; verifyDraftBranch?: (draft: DecisionDraft) => Promise<boolean> }, draftId: string): Promise<DecisionDraft> {
   assertApprovedPolicy(deps.policy);
   const draft = await deps.store.getDraft(draftId); if (!draft) throw new AppError('not_found', 'Draft not found');
+  // V6: re-verify the stored branch + target path before any merge.
+  if (deps.verifyDraftBranch && !(await deps.verifyDraftBranch(draft))) throw conflict('Draft revision does not match the branch tip for the target path');
   if (draft.state === 'authoritative') return draft;
   if (draft.state !== 'approved_for_publication') throw conflict(`Draft is not approved for publication (state: ${draft.state})`);
   const chain = chainFor(deps.policy, draft.chain);

@@ -48,6 +48,7 @@ export interface GitReadService {
   readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>;
   readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>;
   isKnownCommit?(hash: string): Promise<boolean>;
+  branchTipMatches?(branch: string, path: string, expectedCommit: string): Promise<boolean>;
 }
 
 export function isValidRepoPath(path: string): boolean {
@@ -77,6 +78,15 @@ export class GitReadBoundary implements GitReadService {
   async isKnownCommit(hash: string): Promise<boolean> {
     if (!/^[0-9a-f]{40}$/.test(hash)) return false;
     try { await this.runner.run(['cat-file', '-e', `${hash}^{commit}`], this.repoDir); return true; } catch { return false; }
+  }
+  async branchTipMatches(branch: string, path: string, expectedCommit: string): Promise<boolean> {
+    if (!branch || branch.includes('..') || branch.startsWith('-') || !/^[0-9a-f]{40}$/.test(expectedCommit) || !isValidRepoPath(path)) return false;
+    try {
+      const tip = (await this.runner.run(['rev-parse', '--verify', `${branch}^{commit}`], this.repoDir)).stdout.trim();
+      if (tip !== expectedCommit || !(await this.isKnownCommit(tip))) return false;
+      await this.runner.run(['cat-file', '-e', `${tip}:${path}`], this.repoDir);
+      return true;
+    } catch { return false; }
   }
   async readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string> {
     if (!/^[0-9a-f]{40}$/.test(commit) || !isValidRepoPath(path)) throw unavailable('Invalid blob request');

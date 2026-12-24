@@ -18,7 +18,7 @@ const pol = {
   access_classes: { workstream: { read: [], write: [], approve: [] }, team: { read: [], write: [], approve: [] }, restricted: { read: [], write: [], approve: [] } },
   write_rules: [], workflow: {}, approval_chains: { workstream_decision: [{ step: 'workstream_review', role: 'workstream_lead', decision: 'recommend' }, { step: 'decision_approval', role: 'decision_approver', decision: 'approve' }] },
 } as unknown as AccessPolicy;
-const bind = (id: string, role: string): ServerBinding => ({ accountId: id, active: true, roles: [{ role, workstream: 'WS07', documentType: null }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 });
+const bind = (id: string, role: string): ServerBinding => ({ accountId: id, active: true, roles: [{ role, workstream: 'WS07', documentType: role === 'decision_approver' ? 'decision_record' : null }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 });
 async function approvedDraft(store: InMemoryApprovalStore) {
   const now = new Date().toISOString();
   const draft = await store.createDraft({ id: 'd1', requesterId: 'author', editorId: 'author', conversationId: 'c1', requestId: 'r1', workstream: 'WS07', classification: 'workstream', documentType: 'decision_record', targetPath: 'x.md', branch: 'b1', revision: 1, revisionHash: 'hash1', policyVersion: '1.0.0', chain: 'workstream_decision', state: 'approved_for_publication', sourceClasses: [], mixedSourceFlag: false, idempotencyKey: 'k', prNumber: null, createdAt: now, updatedAt: now });

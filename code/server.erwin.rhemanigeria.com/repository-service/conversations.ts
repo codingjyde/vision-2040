@@ -2,7 +2,7 @@
 // Owner-only access; idempotency by (conversation, key). PG store is a gated
 // sketch over migration 005; InMemoryConversationStore serves fixtures/tests.
 import { randomUUID } from 'node:crypto';
-import { notFound, conflict } from '../common/errors.js';
+import { notFound, conflict, validationError } from '../common/errors.js';
 import type { JobStore } from '../worker/jobs.js';
 import { enqueueJob } from '../worker/jobs.js';
 
@@ -12,6 +12,12 @@ export interface RequestRecord { id: string; conversationId: string; ownerId?: s
 export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; degraded: boolean; createdAt: string }
 export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string; operationKey?: string }
 export interface WriteFence { attemptToken?: string; jobStore?: JobStore }
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export function isUuid(v: unknown): v is string { return typeof v === 'string' && UUID_RE.test(v); }
+export function requireUuid(v: unknown, field: string): string { if (!isUuid(v)) throw validationError(`${field} must be a valid UUID`); return v; }
+export function assertNonTerminalTransition(current: OperationRecord['status'], next: OperationRecord['status'] | undefined): void {
+  if (next && (current === 'completed' || current === 'failed') && next !== current) throw conflict(`Operation is already ${current} and cannot move to ${next}`);
+}
 export interface ConversationStore {
   create(ownerId: string, title: string): Promise<Conversation>;
   getOwned(id: string, ownerId: string): Promise<Conversation>;
@@ -45,6 +51,7 @@ export class InMemoryConversationStore implements ConversationStore {
     this.requests.set(req.id, req); return { request: req, replay: false };
   }
   async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+    requireUuid(args.conversationId, 'conversationId');
     const key = `answer:${args.conversationId}:${args.idempotencyKey}`;
     for (const r of this.requests.values()) if (r.conversationId === args.conversationId && r.idempotencyKey === args.idempotencyKey) { const op = [...this.operations.values()].find((o) => o.requestId === r.id); if (op) return { request: r, replay: true, operation: op }; }
     await this.getOwned(args.conversationId, args.ownerId);
@@ -53,7 +60,17 @@ export class InMemoryConversationStore implements ConversationStore {
     this.requests.set(req.id, req); this.operations.set(op.id, op); return { request: req, replay: false, operation: op };
   }
   private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken || !fence.jobStore) return; const op = this.operations.get(operationId); if (!op?.operationKey) return; const job = await fence.jobStore.findByOperationKey(op.operationKey); if (!job || job.status !== 'claimed' || job.attemptToken !== fence.attemptToken || !job.leaseExpiresAt || job.leaseExpiresAt <= new Date().toISOString()) throw conflict('Stale attempt token: job lease is no longer active'); }
-  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) { await this.checkFence(operationId, fence); await this.recordResponse(response); const req = this.requests.get(response.requestId); if (req) req.sources = [...new Set(response.citations.map((c) => (c as { documentId?: unknown })?.documentId).filter((v): v is string => typeof v === 'string'))]; await this.updateOperation(operationId, { status: 'completed', responseId: response.id }, fence); }
+  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) {
+    requireUuid(operationId, 'operationId'); requireUuid(response.id, 'response id'); requireUuid(response.requestId, 'requestId'); requireUuid(response.conversationId, 'conversationId');
+    const existing = this.operations.get(operationId); if (existing) assertNonTerminalTransition(existing.status, 'completed');
+    if (existing && (existing.requestId !== response.requestId || existing.conversationId !== response.conversationId)) throw validationError('Response request/conversation do not match the operation');
+    if (existing?.status === 'completed' && existing.responseId && existing.responseId !== response.id) throw conflict('Operation is already completed with a different response');
+    await this.checkFence(operationId, fence); await this.recordResponse(response);
+    const req = this.requests.get(response.requestId); if (req) req.sources = [...new Set(response.citations.map((c) => (c as { documentId?: unknown })?.documentId).filter((v): v is string => typeof v === 'string'))];
+    await this.updateOperation(operationId, { status: 'completed', responseId: response.id }, fence);
+    // Settle the locked job in the same unit of work as response + operation.
+    if (fence?.attemptToken && fence.jobStore) { const op = this.operations.get(operationId); const job = op?.operationKey ? await fence.jobStore.findByOperationKey(op.operationKey) : null; if (job) await fence.jobStore.complete(job.id, fence.attemptToken); } // propagate: a failed settle must not silently report completion
+  }
   async getRequestById(requestId: string) { return this.requests.get(requestId) ?? null; }
   async listOwned(ownerId: string) { return [...this.conversations.values()].filter((c) => c.ownerId === ownerId); }
   async recordResponse(r: ResponseRecord) { this.responses.set(r.id, r); }
@@ -63,7 +80,7 @@ export class InMemoryConversationStore implements ConversationStore {
   async getOperation(id: string, ownerId: string) { const o = this.operations.get(id); if (!o || o.ownerId !== ownerId) throw notFound('Operation not found'); return o; }
   async getOperationById(id: string) { return this.operations.get(id) ?? null; }
   async operationForRequest(requestId: string) { return [...this.operations.values()].find((o) => o.requestId === requestId) ?? null; }
-  async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) { await this.checkFence(id, fence); const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); Object.assign(o, patch); }
+  async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) { await this.checkFence(id, fence); const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); assertNonTerminalTransition(o.status, patch.status); Object.assign(o, patch); }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); return [...this.responses.values()].filter((r) => r.conversationId === conversationId); }
   async deleteConversation(id: string, ownerId: string) {
     await this.getOwned(id, ownerId);
@@ -108,6 +125,7 @@ export class PgConversationStore implements ConversationStore {
     return { request, replay: false };
   }
   async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+    requireUuid(args.conversationId, 'conversationId');
     const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
     if (typeof connect !== 'function') { const { request, replay } = await this.createRequest(args.conversationId, args.ownerId, args.idempotencyKey, args.text, args.sources); const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: request.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` }; await this.createOperation(op); return { request, replay, operation: op }; }
     const tx = await connect.call(this.pool);
@@ -137,28 +155,35 @@ export class PgConversationStore implements ConversationStore {
   private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken) return; const { rows } = await this.pool.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); }
   async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) {
     const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
-    if (typeof connect !== 'function') { await this.checkFence(operationId, fence); await this.recordResponse(response); const existing = await this.responseForRequest(response.requestId); await this.updateOperation(operationId, { status: 'completed', responseId: existing?.id ?? response.id }, fence); return; }
+    if (typeof connect !== 'function') { const op0 = await this.getOperationById(operationId); if (!op0) throw notFound('Operation not found'); if (op0.requestId !== response.requestId || op0.conversationId !== response.conversationId) throw validationError('Response request/conversation do not match the operation'); await this.checkFence(operationId, fence); await this.recordResponse(response); const existing = await this.responseForRequest(response.requestId); await this.updateOperation(operationId, { status: 'completed', responseId: existing?.id ?? response.id }, fence); if (fence?.attemptToken && fence.jobStore) { const job = op0.operationKey ? await fence.jobStore.findByOperationKey(op0.operationKey) : null; if (job) await fence.jobStore.complete(job.id, fence.attemptToken); } return; }
     const tx = await connect.call(this.pool);
     try {
       await tx.query('BEGIN');
+      requireUuid(operationId, 'operationId'); requireUuid(response.id, 'response id'); requireUuid(response.requestId, 'requestId'); requireUuid(response.conversationId, 'conversationId');
       const opRows = await tx.query('SELECT * FROM operations WHERE id=$1 FOR UPDATE', [operationId]);
       if (!opRows.rows[0]) throw notFound('Operation not found');
       const op = opRows.rows[0];
+      if (op.status === 'failed') throw conflict('Operation is already failed and cannot be completed');
+      if (op.status === 'completed' && op.response_id && op.response_id !== response.id) throw conflict('Operation is already completed with a different response');
+      if (op.request_id !== response.requestId || op.conversation_id !== response.conversationId) throw validationError('Response request/conversation do not match the operation');
       // Lock the active job row FIRST (before any insert), then fence on it.
       const jobRows = await tx.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 FOR UPDATE", [operationId]);
       if (fence?.attemptToken) {
         const job = jobRows.rows[0];
         if (!job || job.attempt_token !== fence.attemptToken || job.status !== 'claimed' || !job.lease_expires_at || new Date(job.lease_expires_at as string).getTime() <= Date.now()) throw conflict('Stale attempt token: job lease is no longer active');
       }
+      const settleJob = async () => { if (fence?.attemptToken) { const settled = await tx.query("UPDATE worker_jobs SET status='completed', lease_expires_at=NULL, attempt_token=NULL, updated_at=now() WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if ((settled.rowCount ?? 0) !== 1) throw conflict('Stale attempt token: job lease is no longer active'); } };
       const existing = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
-      if (existing.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, existing.rows[0].id]); await tx.query('COMMIT'); return; }
+      if (existing.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, existing.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
       const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), response.degraded]);
       if (!ins.rows[0]) {
         const winner = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
-        if (winner.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, winner.rows[0].id]); await tx.query('COMMIT'); return; }
+        if (winner.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, winner.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
       }
       await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [response.requestId, JSON.stringify(citationDocumentIds(response.citations))]);
-      await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, response.id]);
+      await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND status NOT IN ($5, $6)', [operationId, 'completed', null, response.id, 'failed', 'completed']);
+      // Settle the locked job atomically in the SAME transaction.
+      await settleJob();
       await tx.query('COMMIT');
     } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
   }
@@ -170,13 +195,18 @@ export class PgConversationStore implements ConversationStore {
   async getOperationById(id: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE id=$1', [id]); return rows[0] ? mapOperation(rows[0]) : null; }
   async operationForRequest(requestId: string): Promise<OperationRecord | null> { const { rows } = await this.pool.query('SELECT * FROM operations WHERE request_id=$1', [requestId]); return rows[0] ? mapOperation(rows[0]) : null; }
   async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) {
+    const next = patch.status ?? 'queued';
+    const nonTerminal = next !== 'completed' && next !== 'failed';
     if (fence?.attemptToken) {
-      const res = await this.pool.query("UPDATE operations o SET status=$2, error_category=$3, response_id=COALESCE($4, o.response_id), updated_at=now() FROM worker_jobs j WHERE o.id=$1 AND j.payload->>'operationId' = o.id AND j.attempt_token=$5 AND j.status='claimed' AND j.lease_expires_at > now()", [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null, fence.attemptToken]);
-      if (res.rowCount === 0) throw conflict('Stale attempt token: job lease is no longer active');
+      const sql = nonTerminal
+        ? "UPDATE operations o SET status=$2, error_category=$3, response_id=COALESCE($4, o.response_id), updated_at=now() FROM worker_jobs j WHERE o.id=$1 AND j.payload->>'operationId' = o.id AND j.attempt_token=$5 AND j.status='claimed' AND j.lease_expires_at > now() AND o.status NOT IN ('completed','failed')"
+        : "UPDATE operations o SET status=$2, error_category=$3, response_id=COALESCE($4, o.response_id), updated_at=now() FROM worker_jobs j WHERE o.id=$1 AND j.payload->>'operationId' = o.id AND j.attempt_token=$5 AND j.status='claimed' AND j.lease_expires_at > now() AND (o.status NOT IN ('completed','failed') OR o.status = $2)";
+      const res = await this.pool.query(sql, [id, next, patch.errorCategory ?? null, patch.responseId ?? null, fence.attemptToken]);
+      if (res.rowCount === 0) throw conflict('Stale attempt token, or operation already terminal');
       return;
     }
-    const res = await this.pool.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [id, patch.status ?? 'queued', patch.errorCategory ?? null, patch.responseId ?? null]);
-    if (res.rowCount === 0) throw notFound('Operation not found');
+    const res = await this.pool.query(nonTerminal ? 'UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND status NOT IN (\'completed\',\'failed\')' : 'UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND (status NOT IN (\'completed\',\'failed\') OR status = $2)', [id, next, patch.errorCategory ?? null, patch.responseId ?? null]);
+    if (res.rowCount === 0) { const { rows: ex } = await this.pool.query('SELECT id FROM operations WHERE id=$1', [id]); throw ex[0] ? conflict(`Operation is already terminal and cannot move to ${next}`) : notFound('Operation not found'); }
   }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
   async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }

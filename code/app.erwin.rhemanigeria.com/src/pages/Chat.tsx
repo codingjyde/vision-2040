@@ -259,7 +259,9 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   }, [conversationId, sseEnabled]);
 
   function schedulePoll(operationId: string, requestId: string, attempt: number): void {
-    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS || connectionStateRef.current === 'open') { pollingRef.current.delete(requestId); return; }
+    // Bounded fallback poll stays active while SSE appears open: an open
+    // stream can silently miss events. Stops on terminal status or deadline.
+    if (!mounted.current || attempt >= MAX_POLL_ATTEMPTS) { pollingRef.current.delete(requestId); return; }
     const delay = POLL_DELAYS[Math.min(attempt, POLL_DELAYS.length - 1)];
     timers.current.push(setTimeout(() => { if (mounted.current) void poll(operationId, requestId, attempt + 1); }, delay));
   }
@@ -312,8 +314,8 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       if (!mounted.current) return;
       if (accepted.operationId) {
         setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
-        // SSE-first: only poll when the stream is definitively closed, not CONNECTING.
-        if (connectionStateRef.current !== 'open' && !pollingRef.current.has(requestId)) {
+        // Bounded status poll runs regardless of SSE state; stops on terminal.
+        if (!pollingRef.current.has(requestId)) {
           pollingRef.current.add(requestId);
           void poll(accepted.operationId, requestId, 0);
         }

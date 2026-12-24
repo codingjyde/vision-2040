@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { HttpGateway, validateEgress, fixtureEgressPolicy } from '../../agents/gateway.js';
 import { AppError } from '../../common/errors.js';
@@ -124,7 +125,7 @@ test("H5: in-memory completeResponse persists citation documentIds as Request so
   assert.equal(fresh?.ownerId, "author");
   assert.deepEqual(fresh?.sources ?? [], []);
   const sub = await store.submitRequest({ conversationId: conv.id, ownerId: "author", idempotencyKey: "k2", text: "q2", correlationId: "c" });
-  await store.completeResponse(sub.operation.id, { id: "resp1", requestId: sub.request.id, conversationId: conv.id, text: "a", servingModel: "m", citations: [{ documentId: "d1" }, { documentId: "d1" }, { documentId: "d2" }], degraded: false, createdAt: "" });
+  await store.completeResponse(sub.operation.id, { id: randomUUID(), requestId: sub.request.id, conversationId: conv.id, text: "a", servingModel: "m", citations: [{ documentId: "d1" }, { documentId: "d1" }, { documentId: "d2" }], degraded: false, createdAt: "" });
   const after = await store.getRequestById(sub.request.id);
   assert.deepEqual(after?.sources, ["d1", "d2"]);
   // Draft against a request with no completed response (no sources) is rejected.

@@ -20,6 +20,7 @@ export interface ServerBinding {
   accountId: string; active: boolean; roles: RoleGrant[];
   workstreams: string[]; documentReadGrants: string[];
   roleVersion: number; currentRoleVersion: number;
+  emailVerified?: boolean; issuer?: string | null; subject?: string | null; approvalRecord?: string | null; suspendedAt?: string | null;
 }
 // Injected Task lookup: returns workstreams from Task records assigned to
 // the account. No store yet -> omit, and assigned-task rules deny.

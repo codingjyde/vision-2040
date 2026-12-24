@@ -110,6 +110,14 @@ export async function createStepTask(store: ApprovalStore, draft: DecisionDraft,
 export interface BindingLookup { listDecisionApprovers(workstream: string): Promise<ServerBinding[]>; listDecisionApproversTx?(client: unknown, workstream: string): Promise<ServerBinding[]>; }
 export interface DecideInput { taskId: string; actorId: string; decision: string; expectedRevision: number; comment: string; idempotencyKey: string; workstream?: string; documentType?: string; }
 export interface DecideResult { task: Task; draft: DecisionDraft; approval: Approval; nextTask: Task | null }
+export function isDecisionApproverEligible(b: ServerBinding): boolean {
+  return b.active && b.emailVerified === true && !!b.issuer && !!b.subject && !!b.approvalRecord && !b.suspendedAt;
+}
+export function appointedDecisionApprover(approvers: ServerBinding[], workstream: string, documentType: string): string | null {
+  const eligible = approvers.filter((b) => isDecisionApproverEligible(b) && b.roles.some((g) => g.role === 'decision_approver' && g.workstream === workstream && g.documentType === documentType));
+  const distinct = [...new Set(eligible.map((b) => b.accountId))];
+  return distinct.length === 1 ? distinct[0]! : null;
+}
 export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessPolicy; loadBinding: (id: string) => Promise<ServerBinding>; resolveApprover: (role: string, workstream: string) => Promise<string | null>; bindingLookup?: BindingLookup; onApprovedForPublication?: (draft: DecisionDraft) => Promise<void>; events?: EventBus | undefined }, input: DecideInput): Promise<DecideResult> {
   if (!input.idempotencyKey || !input.decision) throw validationError('Idempotency key and decision are required');
   const task = await deps.store.getTask(input.taskId); if (!task || !task.draftId) throw notFound('Task not found');
@@ -134,9 +142,9 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
     if (!authRec) throw unavailable('Decision authority record is missing; failing closed');
     if (!deps.bindingLookup) throw unavailable('Decision approver binding lookup is missing; failing closed');
     const approvers = await deps.bindingLookup.listDecisionApprovers(draft.workstream);
-    const eligible = approvers.filter((b) => b.active && hasRole(b, 'decision_approver', draft.workstream));
-    const distinct = [...new Set(eligible.map((b) => b.accountId))];
-    if (distinct.length !== 1 || distinct[0] !== input.actorId) throw forbidden('Final approval requires the sole active decision approver');
+    const appointed = appointedDecisionApprover(approvers, draft.workstream, draft.documentType);
+    if (!appointed || appointed !== input.actorId) throw forbidden('Final approval requires the sole active decision approver (appointed Decision 0004 account)');
+    if (!binding.roles.some((g) => g.role === 'decision_approver' && g.workstream === draft.workstream && g.documentType === draft.documentType)) throw forbidden('Decision approver grant document type does not match draft');
     authorityRecord = authRec;
   }
   const approval: Approval = { id: randomUUID(), draftId: draft.id, draftRevision: draft.revision, revisionHash: draft.revisionHash, step: step.step, actorId: input.actorId, decision: input.decision, authorityRecord, policyVersion: deps.policy.version, comment: input.comment ?? '', idempotencyKey: input.idempotencyKey, createdAt: new Date().toISOString() };
@@ -172,10 +180,10 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
       if (!authRec) throw unavailable('Decision authority record is missing; failing closed');
       if (!deps.bindingLookup && !(tx as { listDecisionApproversTx?: unknown }).listDecisionApproversTx) throw unavailable('Decision approver binding lookup is missing; failing closed');
       const approvers = await approversTx(curDraft.workstream);
-      const distinct = [...new Set(approvers.filter((b) => b.active && hasRole(b, 'decision_approver', curDraft.workstream)).map((b) => b.accountId))];
-      if (distinct.length !== 1 || distinct[0] !== input.actorId) throw forbidden('Final approval requires the sole active decision approver');
+      const appointed = appointedDecisionApprover(approvers, curDraft.workstream, curDraft.documentType);
+      if (!appointed || appointed !== input.actorId) throw forbidden('Final approval requires the sole active decision approver (appointed Decision 0004 account)');
       const actorGrants = curBinding.roles.filter((g) => g.role === 'decision_approver' && g.workstream === curDraft.workstream);
-      if (!actorGrants.some((g) => g.documentType === null || g.documentType === curDraft.documentType)) throw forbidden('Decision approver grant document type does not match draft');
+      if (!actorGrants.some((g) => g.documentType === curDraft.documentType)) throw forbidden('Decision approver grant document type does not match draft');
       txAuthority = authRec;
     }
     approval.draftRevision = curDraft.revision; approval.revisionHash = curDraft.revisionHash; approval.step = expectedStep.step; approval.authorityRecord = txAuthority;
@@ -203,7 +211,7 @@ export async function decideOnTask(deps: { store: ApprovalStore; policy: AccessP
   emitTask(deps.events, 'task.updated', result.task); if (result.nextTask) emitTask(deps.events, 'task.created', result.nextTask);
   return result;
 }
-export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined; verifyRevisionHash?: ((hash: string) => Promise<boolean>) | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
+export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover: (role: string, workstream: string) => Promise<string | null>; events?: EventBus | undefined; verifyRevisionHash?: ((hash: string) => Promise<boolean>) | undefined; verifyDraftRevision?: ((draft: DecisionDraft, hash: string) => Promise<boolean>) | undefined }, draftId: string, editorId: string, revisionHash: string): Promise<{ draft: DecisionDraft; nextTask: Task | null }> {
   if (deps.verifyRevisionHash && !(await deps.verifyRevisionHash(revisionHash))) throw validationError('revisionHash is not verifiable in Git');
   const doRevise = async (store: ApprovalStore): Promise<{ draft: DecisionDraft; nextTask: Task | null }> => {
     // Lock order: session (editor) -> draft. No approver/global lock relevant.
@@ -212,13 +220,19 @@ export async function reviseDraft(deps: { store: ApprovalStore; resolveApprover:
     const draft = await store.getDraft(draftId); if (!draft) throw notFound('Draft not found');
     if (draft.state === 'authoritative' || draft.state === 'rejected') throw conflict('Draft cannot be revised in state ' + draft.state);
     if (editorId !== draft.requesterId && editorId !== draft.editorId) throw forbidden('Only requester or editor may revise');
+    if (deps.verifyDraftRevision && !(await deps.verifyDraftRevision(draft, revisionHash))) throw validationError('Revision hash does not match the draft branch tip for the target path');
     const next = await (store.updateDraftIfRevision ? store.updateDraftIfRevision(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId }, draft.revision) : store.updateDraft(draftId, { revision: draft.revision + 1, revisionHash, state: 'pending_review', editorId }));
     const open = (await store.tasksForDraft(draftId)).filter((t) => t.status === 'open' || t.status === 'pending');
-    for (const t of open) { const closed = await (store.updateTaskIfStatus ? store.updateTaskIfStatus(t.id, { status: 'closed' }, ['open', 'pending']) : store.updateTask(t.id, { status: 'closed' })); emitTask(deps.events, 'task.updated', closed); }
+    const closedTasks: Task[] = [];
+    for (const t of open) { const closed = await (store.updateTaskIfStatus ? store.updateTaskIfStatus(t.id, { status: 'closed' }, ['open', 'pending']) : store.updateTask(t.id, { status: 'closed' })); closedTasks.push(closed); }
     const first = { step: 'workstream_review', role: 'workstream_lead', decision: 'recommend' };
     const assignee = await deps.resolveApprover(first.role, next.workstream);
-    const nextTask = await createStepTask(store, next, first, assignee, 'approval', deps.events);
+    const nextTask = await createStepTask(store, next, first, assignee, 'approval');
+    (doRevise as { pendingEvents?: Task[] }).pendingEvents = closedTasks;
     return { draft: next, nextTask };
   };
-  return deps.store.withTransaction ? deps.store.withTransaction(doRevise) : doRevise(deps.store);
+  const result = deps.store.withTransaction ? await deps.store.withTransaction(doRevise) : await doRevise(deps.store);
+  for (const t of ((doRevise as { pendingEvents?: Task[] }).pendingEvents ?? [])) emitTask(deps.events, 'task.updated', t);
+  if (result.nextTask) emitTask(deps.events, 'task.created', result.nextTask);
+  return result;
 }

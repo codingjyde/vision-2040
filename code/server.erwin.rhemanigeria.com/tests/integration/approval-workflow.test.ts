@@ -23,7 +23,7 @@ function policy(): AccessPolicy {
 const bindings: Record<string, ServerBinding> = {
   author: { accountId: 'author', active: true, roles: [{ role: 'workstream_contributor', workstream: 'WS07', documentType: null }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 },
   lead: { accountId: 'lead', active: true, roles: [{ role: 'workstream_lead', workstream: 'WS07', documentType: null }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 },
-  approver: { accountId: 'approver', active: true, roles: [{ role: 'decision_approver', workstream: 'WS07', documentType: 'decision_record' }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1 },
+  approver: { accountId: 'approver', active: true, roles: [{ role: 'decision_approver', workstream: 'WS07', documentType: 'decision_record' }], workstreams: ['WS07'], documentReadGrants: [], roleVersion: 1, currentRoleVersion: 1, emailVerified: true, issuer: 'iss', subject: 's-approver', approvalRecord: '0004', suspendedAt: null },
 };
 async function setup() {
   const store = new InMemoryApprovalStore(); const pol = policy();
