@@ -50,7 +50,8 @@ export async function recordHostErrorEvent(deps: HostAdminDeps, err: unknown, re
     const e = errorEnvelope(err, req);
     let accountId: string | null = null;
     try { accountId = (await deps.requireAccount(req)).id; } catch { accountId = null; }
-    await deps.store.recordErrorEvent({ accountId, correlationId: req.id, source: 'server', route: req.url ?? null, category: e.body.error.category, message: e.body.error.message, statusCode: e.statusCode });
+    const route = req.routeOptions?.url ?? (req.url ? req.url.split('?')[0] : null) ?? null;
+    await deps.store.recordErrorEvent({ accountId, correlationId: req.id, source: 'server', route, category: e.body.error.category, message: e.body.error.message, statusCode: e.statusCode });
   } catch { /* recording must not mask the error response */ }
 }
 export function hostNotFoundHandler(req: FastifyRequest, reply: FastifyReply): FastifyReply {

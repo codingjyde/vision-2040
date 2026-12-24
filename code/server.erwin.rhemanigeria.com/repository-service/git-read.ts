@@ -78,17 +78,17 @@ export class GitReadBoundary implements GitReadService {
     if (!/^[0-9a-f]{40}$/.test(commit)) throw unavailable('Invalid commit');
     const cached = this.listEntriesCache.get(commit);
     if (cached) return cached;
-    const promise = (async () => {
+    const promise: Promise<LsTreeEntry[]> = Promise.resolve().then(async () => {
       try {
         const raw = this.runner.runBuffer
           ? (await this.runner.runBuffer(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout
           : (await this.runner.run(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout;
         return parseLsTreeZ(raw);
-      } catch (err) {
-        this.listEntriesCache.delete(commit);
+      } catch {
+        if (this.listEntriesCache.get(commit) === promise) this.listEntriesCache.delete(commit);
         throw unavailable('File list could not be read');
       }
-    })();
+    });
     this.listEntriesCache.set(commit, promise);
     if (this.listEntriesCache.size > GitReadBoundary.MAX_LIST_CACHE) {
       const oldest = this.listEntriesCache.keys().next().value;
