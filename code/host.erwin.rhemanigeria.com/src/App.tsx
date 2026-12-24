@@ -34,24 +34,33 @@ export function AccessGate({ api, children }: { api: ApiClient; children: React.
     return () => { cancelled = true; };
   }, [api]);
 
-  if (gate === 'checking') return <main className="frame"><p role="status">Checking access…</p></main>;
+  const brandedFrame = (content: ReactNode) => (
+    <>
+      <header className="shell-header wordmark-band">
+        <span className="wordmark">Erwin Host</span>
+      </header>
+      <main className="frame">{content}</main>
+    </>
+  );
+
+  if (gate === 'checking') return brandedFrame(<p role="status">Checking access…</p>);
   if (gate === 'sign-in') return <SignIn />;
-  if (gate === 'forbidden') return (
-    <main className="frame"><section className="panel" role="alert">
+  if (gate === 'forbidden') return brandedFrame(
+    <section className="panel" role="alert">
       <h1>Host admin required</h1>
       <p>You are signed in, but your account does not have host admin access.</p>
-    </section></main>
+    </section>
   );
-  if (gate === 'disabled') return (
-    <main className="frame"><section className="panel">
+  if (gate === 'disabled') return brandedFrame(
+    <section className="panel">
       <h1>Host Admin is disabled</h1>
       <p>Host administration is not enabled on this server. Set HOST_ADMIN_ENABLED=true and restart the server.</p>
-    </section></main>
+    </section>
   );
-  if (gate === 'error') return (
-    <main className="frame"><section className="panel" role="alert">
+  if (gate === 'error') return brandedFrame(
+    <section className="panel" role="alert">
       <h1>Access check failed</h1><p>{error}</p>
-    </section></main>
+    </section>
   );
   return <>{children}</>;
 }

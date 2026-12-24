@@ -12,7 +12,7 @@ export default defineConfig({
   server: {
     port: 20403,
     proxy: Object.fromEntries(
-      proxyPaths.map((path) => [path, { target: 'http://127.0.0.1:20400', changeOrigin: true }]),
+      proxyPaths.map((path) => [path, { target: 'http://127.0.0.1:20400', changeOrigin: false }]),
     ),
   },
   test: {
