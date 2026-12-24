@@ -15,7 +15,7 @@ export async function up(pgm: MigrationBuilder): Promise<void> {
   ) DELETE FROM responses WHERE id IN (SELECT id FROM ranked WHERE rn > 1)`);
   pgm.sql(`UPDATE requests q SET citations = (
     SELECT COALESCE((
-      SELECT json_agg(DISTINCT to_jsonb(v)) FROM (
+      SELECT jsonb_agg(DISTINCT to_jsonb(v)) FROM (
         SELECT CASE WHEN jsonb_typeof(elem) = 'object' THEN elem ->> 'documentId'
                     ELSE trim(both '"' FROM elem::text) END AS v
         FROM jsonb_array_elements(r.citations) AS elem
