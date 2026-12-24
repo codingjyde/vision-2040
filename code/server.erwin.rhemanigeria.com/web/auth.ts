@@ -42,10 +42,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
   const pending = deps.pendingLogins ?? new InMemoryPendingLogins();
   app.get('/auth/google', async (req, reply) => {
     privateHeaders(req, reply);
-    const { url, state, nonce, codeVerifier } = await deps.provider.buildAuthorizationUrl({ redirectUri: deps.redirectUri });
-    const returnTo = validateReturnTo((req.query as Record<string, unknown>)?.returnTo);
+    // Select the exact registered callback URI for this request's origin.
+    // With an allowlist configured, an unlisted origin is rejected outright.
     const origin = requestOrigin(req, deps.allowedOrigins);
-    const p = pending.create(deps.redirectUri, state, nonce, codeVerifier, 600, returnTo === '/dashboard' ? undefined : returnTo, origin);
+    if (deps.allowedOrigins && !origin) return reply.redirect('/login?error=auth_failed');
+    const redirectUri = origin ? `${origin}/auth/google/callback` : deps.redirectUri;
+    const { url, state, nonce, codeVerifier } = await deps.provider.buildAuthorizationUrl({ redirectUri });
+    const returnTo = validateReturnTo((req.query as Record<string, unknown>)?.returnTo);
+    const p = pending.create(redirectUri, state, nonce, codeVerifier, 600, returnTo === '/dashboard' ? undefined : returnTo, origin);
     setCookie(reply, 'erwin_pending', p.id, 600, deps.cookieSecure);
     return reply.redirect(url.toString());
   });
@@ -58,15 +62,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     if (!pendingId || !q.state) throw unauthenticated('Login session missing');
     const peeked = pending.peek(pendingId);
     if (!peeked || peeked.state !== q.state) throw unauthenticated('State mismatch');
-    const p = pending.consume(pendingId); // burn only after state matches
-    // callbackUrl must ALWAYS use the single Google-registered
-    // deps.redirectUri. The stored pending origin is never used here: it is
-    // only retained for the post-login returnTo/redirect decision below
-    // (the redirect target is a validated relative path, never an origin).
-    // Re-validating p.origin against allowedOrigins would not make it a
-    // registered redirect URI, so it must not influence the token exchange.
+    // Verify the callback URI before consuming the pending login: re-derive
+    // it from the current request origin and require it to be an allowlisted
+    // origin whose callback URI matches the value stored at login start.
+    // A mismatched or unlisted callback URI is rejected without burning state.
+    if (deps.allowedOrigins) {
+      const origin = requestOrigin(req, deps.allowedOrigins);
+      if (!origin) throw unauthenticated('Callback origin not allowed');
+      if (peeked.redirectUri !== `${origin}/auth/google/callback`) throw unauthenticated('Callback URI mismatch');
+    }
+    const p = pending.consume(pendingId); // burn only after state + callback URI match
     const claims = await deps.provider.exchangeCallback({
-      callbackUrl: `${deps.redirectUri}?${new URLSearchParams(q).toString()}`,
+      callbackUrl: `${p.redirectUri}?${new URLSearchParams(q).toString()}`,
       state: p.state, nonce: p.nonce, codeVerifier: p.codeVerifier,
     });
     let account;

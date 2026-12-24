@@ -74,16 +74,16 @@ test('parseAllowedOrigins: custom origins normalised, invalid entries rejected',
 
 test('GitReadBoundary.listEntries uses ls-tree -z and returns blob ids', async () => {
   const blob = 'f'.repeat(40);
-  const runner = { run: async () => { throw new Error('run must not be used'); }, runBuffer: async (args: string[]) => { assert.deepEqual(args.slice(0, 2), ['ls-tree', '-z']); return { stdout: Buffer.from(`100644 blob ${blob}\tspecs/plan.md\0`) }; } };
+  const runner = { run: async () => { throw new Error('run must not be used'); }, runBuffer: async (args: string[]) => { assert.deepEqual(args.slice(0, 3), ['ls-tree', '-l', '-z']); return { stdout: Buffer.from(`100644 blob ${blob} 12\tspecs/plan.md\0`) }; } };
   const boundary = new GitReadBoundary(runner as never, '/repo', { record: async () => undefined } as never, false);
-  assert.deepEqual(await boundary.listEntries('e'.repeat(40)), [{ path: 'specs/plan.md', blobId: blob, mode: '100644' }]);
+  assert.deepEqual(await boundary.listEntries('e'.repeat(40)), [{ path: 'specs/plan.md', blobId: blob, mode: '100644', size: 12 }]);
   assert.deepEqual(await boundary.listFiles('e'.repeat(40)), ['specs/plan.md']);
 });
 
 test('OIDC callbackUrl always uses deps.redirectUri regardless of stored origin; returnTo still honoured', async () => {
   const seen: string[] = [];
   const pending = new InMemoryPendingLogins();
-  const app = Fastify();
+  const app = Fastify({ trustProxy: true });
   registerAuthRoutes(app, {
     identityStore: { findByIssuerSubject: async () => ({ id: "a1", issuer: "https://accounts.google.com", subject: "sub", googleEmail: "a@b.c", emailVerified: true, active: true, approvalRecord: "0001" }), findSession: async () => null, createSession: async () => ({ id: 's1', accountId: 'a1', csrfToken: 't' }), revokeSession: async () => undefined } as never,
     provider: { buildAuthorizationUrl: async () => ({ url: new URL('https://accounts.google.com/x'), state: 'st', nonce: 'n', codeVerifier: 'v' }), exchangeCallback: async (o: { callbackUrl: string }) => { seen.push(o.callbackUrl); return { issuer: 'https://accounts.google.com', subject: 'sub', email: 'a@b.c', emailVerified: true }; } },
@@ -97,7 +97,7 @@ test('OIDC callbackUrl always uses deps.redirectUri regardless of stored origin;
   const created = pending.create('https://erwin.rhemanigeria.com/auth/google/callback', 'st', 'n', 'v', 600, '/users', 'https://host.erwin.rhemanigeria.com');
   const id = created.id;
   assert.equal(requestOrigin({ protocol: 'https', headers: { host: 'evil.example' } } as never, ['https://erwin.rhemanigeria.com']), undefined);
-  const res = await app.inject({ method: 'GET', url: '/auth/google/callback?code=x&state=st', headers: { host: 'erwin.rhemanigeria.com', cookie: `erwin_pending=${id}` } });
+  const res = await app.inject({ method: 'GET', url: '/auth/google/callback?code=x&state=st', headers: { host: 'erwin.rhemanigeria.com', 'x-forwarded-proto': 'https', cookie: `erwin_pending=${id}` } });
   assert.equal(res.statusCode, 302);
   assert.equal(seen[0], 'https://erwin.rhemanigeria.com/auth/google/callback?code=x&state=st');
   assert.equal(res.headers.location, '/users');
@@ -107,7 +107,7 @@ test('OIDC callbackUrl always uses deps.redirectUri regardless of stored origin;
 test('OIDC callback re-validation: stored origin no longer allowed still falls back to redirectUri', async () => {
   const seen: string[] = [];
   const pending = new InMemoryPendingLogins();
-  const app = Fastify();
+  const app = Fastify({ trustProxy: true });
   registerAuthRoutes(app, {
     identityStore: { findByIssuerSubject: async () => ({ id: "a1", issuer: "https://accounts.google.com", subject: "sub", googleEmail: "a@b.c", emailVerified: true, active: true, approvalRecord: "0001" }), findSession: async () => null, createSession: async () => ({ id: 's1', accountId: 'a1', csrfToken: 't' }), revokeSession: async () => undefined } as never,
     provider: { buildAuthorizationUrl: async () => ({ url: new URL('https://accounts.google.com/x'), state: 'st', nonce: 'n', codeVerifier: 'v' }), exchangeCallback: async (o: { callbackUrl: string }) => { seen.push(o.callbackUrl); return { issuer: 'https://accounts.google.com', subject: 'sub', email: 'a@b.c', emailVerified: true }; } },
@@ -118,7 +118,7 @@ test('OIDC callback re-validation: stored origin no longer allowed still falls b
     allowedOrigins: ['https://erwin.rhemanigeria.com'],
   } as never);
   const created = pending.create('https://erwin.rhemanigeria.com/auth/google/callback', 'st', 'n', 'v', 600, undefined, 'https://host.erwin.rhemanigeria.com');
-  const res = await app.inject({ method: 'GET', url: '/auth/google/callback?code=x&state=st', headers: { host: 'erwin.rhemanigeria.com', cookie: `erwin_pending=${created.id}` } });
+  const res = await app.inject({ method: 'GET', url: '/auth/google/callback?code=x&state=st', headers: { host: 'erwin.rhemanigeria.com', 'x-forwarded-proto': 'https', cookie: `erwin_pending=${created.id}` } });
   assert.equal(res.statusCode, 302);
   assert.equal(seen[0], 'https://erwin.rhemanigeria.com/auth/google/callback?code=x&state=st');
   assert.equal(res.headers.location, '/dashboard');

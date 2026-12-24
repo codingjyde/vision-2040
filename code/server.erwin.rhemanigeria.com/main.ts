@@ -22,7 +22,7 @@ import { registerConversationRoutes, sessionAccountResolver, type ConversationDe
 import { InMemoryConversationStore, PgConversationStore } from './repository-service/conversations.js';
 import { canRead } from './retrieval/search.js';
 import { GenerationStore, PgGenerationStore } from './retrieval/generations.js';
-import { ReconcileState } from './worker/reconcile-index.js';
+import { ReconcileState, runInitialReconciliation } from './worker/reconcile-index.js';
 import { ErwinAgent } from './agents/agent.js';
 import { FixtureGateway, HttpGateway, QueuedGateway, RateGate, fixtureEgressPolicy, type EgressPolicy, type Gateway } from './agents/gateway.js';
 import { approvedFixturePolicy } from './tests/fixtures/local.js';
@@ -238,11 +238,14 @@ async function startWorker(config: Config) {
   const generationStore = new GenerationStore();
   const pgGenerations = pool ? new PgGenerationStore(pool as never) : null;
   if (!pool) console.error('erwin worker: no DATABASE_URL; PgGenerationStore/PgJobStore unavailable; reconcile jobs will fail closed');
+  // Event bus must exist before the gateway is built so model.status
+  // transitions from the worker path publish to the real bus.
+  const workerEventBus: EventBus = pool ? new PgEventBus(config.databaseUrl, pool) : new InMemoryEventBus();
+  eventBusRef = workerEventBus;
+  if (pool) void (workerEventBus as PgEventBus).start();
   let policy: AccessPolicy | undefined;
   let agent: ErwinAgent | undefined; let gateway: Gateway | undefined; let egress: EgressPolicy | undefined;
   try { policy = await loadPolicy(resolvePolicyPath()); assertApprovedPolicy(policy); const built = agentDeps(config); agent = built.agent; gateway = built.gateway; egress = built.egress; } catch (e) { policy = undefined; agent = undefined; gateway = undefined; egress = undefined; console.error('worker policy not approved; answer jobs will fail closed:', e instanceof Error ? e.message : e); }
-  const workerEventBus: EventBus = pool ? new PgEventBus(config.databaseUrl, pool) : new InMemoryEventBus();
-  if (pool) void (workerEventBus as PgEventBus).start();
   let cachedGeneration: ReturnType<GenerationStore['active']> = null;
   const loadBinding = pool
     ? (id: string) => new PgBindingStore(pool).loadBinding(id)
@@ -257,7 +260,8 @@ async function startWorker(config: Config) {
     loadBinding,
     requireAccount: async () => { throw new AppError('unauthenticated', 'Worker has no HTTP account context'); },
   }, config, agent, gateway, egress);
-  const reconcileState = pool && config.gitRemote && pgGenerations ? new ReconcileState(generationStore, { gitReader: new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore()), authoritativeRef: config.gitAuthoritativeRef, publisher: async (gen) => { await pgGenerations.publishGeneration(gen); },
+  const workerGitRead = pool && config.gitRemote && pgGenerations ? new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore()) : undefined;
+  const reconcileState = workerGitRead ? new ReconcileState(generationStore, { gitReader: workerGitRead, authoritativeRef: config.gitAuthoritativeRef, publisher: async (gen) => { if (!pgGenerations) throw new Error('PgGenerationStore unavailable'); await pgGenerations.publishGeneration(gen); },
     headResolver: async (commit) => {
       if (!config.gitRemote) return false;
       try {
@@ -266,6 +270,11 @@ async function startWorker(config: Config) {
       } catch { return false; }
     },
   }) : undefined;
+  if (reconcileState && workerGitRead) {
+    // Explicit initial reconciliation on startup (not job-only): best-effort,
+    // a failure must not stop the worker polling loop.
+    void runInitialReconciliation(reconcileState, workerGitRead, config.gitAuthoritativeRef).then((r) => { if (!r.applied) console.error('initial reconciliation not applied:', r.reason ?? 'unknown'); }).catch((e) => console.error('initial reconciliation failed:', e instanceof Error ? e.message : e));
+  }
   console.log('erwin worker started');
   const tick = async () => {
     if (pool) await relayOutbox(new PgOutboxStore(pool), store);

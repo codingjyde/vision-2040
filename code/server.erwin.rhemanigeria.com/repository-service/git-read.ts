@@ -21,7 +21,9 @@ export class LocalGitRunner implements GitRunner {
 }
 
 export const MANAGED_CORPUS_PREFIXES = ['corpus/', 'docs/', 'specs/'] as const;
-export interface LsTreeEntry { path: string; blobId: string; mode: string; }
+/** Blobs larger than this are never loaded into memory during reconciliation. */
+export const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+export interface LsTreeEntry { path: string; blobId: string; mode: string; size?: number; }
 export function isManagedCorpusPath(path: string): boolean {
   if (!path || /zone\.identifier/i.test(path)) return false;
   if (path.split('/').some((seg) => seg.startsWith('.'))) return false;
@@ -34,10 +36,11 @@ export function parseLsTreeZ(raw: string | Buffer): LsTreeEntry[] {
     if (!record) continue;
     const tab = record.indexOf('\t');
     if (tab <= 0) continue;
-    const [mode, type, blobId] = record.slice(0, tab).split(' ');
+    const [mode, type, blobId, sizeRaw] = record.slice(0, tab).split(' ');
     const path = record.slice(tab + 1);
     if (type !== 'blob' || !/^[0-9a-f]{40}$/.test(blobId ?? '') || !isManagedCorpusPath(path)) continue;
-    entries.push({ path, blobId: blobId!, mode: mode ?? '' });
+    const size = sizeRaw !== undefined && /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : undefined;
+    entries.push({ path, blobId: blobId!, mode: mode ?? '', ...(size !== undefined ? { size } : {}) });
   }
   return entries;
 }
@@ -67,10 +70,18 @@ export class GitReadBoundary implements GitReadService {
     if (!/^[0-9a-f]{40}$/.test(commit)) throw unavailable('Invalid commit');
     try {
       const raw = this.runner.runBuffer
-        ? (await this.runner.runBuffer(['ls-tree', '-z', '-r', commit], this.repoDir)).stdout
-        : (await this.runner.run(['ls-tree', '-z', '-r', commit], this.repoDir)).stdout;
+        ? (await this.runner.runBuffer(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout
+        : (await this.runner.run(['ls-tree', '-l', '-z', '-r', commit], this.repoDir)).stdout;
       return parseLsTreeZ(raw);
     } catch { throw unavailable('File list could not be read'); }
+  }
+  /** Size guard via `ls-tree -l -z` before any blob content is read. When the
+   * listing is unavailable the guard is skipped (the read itself is still bounded). */
+  private async assertBlobSize(commit: string, path: string): Promise<void> {
+    let entries: LsTreeEntry[];
+    try { entries = await this.listEntries(commit); } catch { return; } // listing unavailable: proceed, read is still bounded
+    const entry = entries.find((e) => e.path === path);
+    if (entry?.size !== undefined && entry.size > MAX_BLOB_BYTES) throw unavailable('Blob exceeds maximum size');
   }
   async listFiles(commit: string): Promise<string[]> {
     return (await this.listEntries(commit)).map((e) => e.path);
@@ -90,6 +101,7 @@ export class GitReadBoundary implements GitReadService {
   }
   async readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string> {
     if (!/^[0-9a-f]{40}$/.test(commit) || !isValidRepoPath(path)) throw unavailable('Invalid blob request');
+    await this.assertBlobSize(commit, path);
     let stdout: string;
     try {
       ({ stdout } = await this.runner.run(['show', `${commit}:${path}`], this.repoDir));
@@ -106,6 +118,7 @@ export class GitReadBoundary implements GitReadService {
   }
   async readBlobBuffer(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer> {
     if (!/^[0-9a-f]{40}$/.test(commit) || !isValidRepoPath(path)) throw unavailable('Invalid blob request');
+    await this.assertBlobSize(commit, path);
     let stdout: Buffer;
     if (this.runner.runBuffer) { try { ({ stdout } = await this.runner.runBuffer(['show', `${commit}:${path}`], this.repoDir)); } catch { throw unavailable('Blob could not be read'); } }
     else { // fallback: decode-free path unavailable; treat bytes as latin1-mapped Buffer (only when no buffer runner)

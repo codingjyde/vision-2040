@@ -12,9 +12,10 @@ import { validateRecord, isIndexEligible } from '../repository-service/document-
 import { extractMarkdown } from '../retrieval/extract-markdown.js';
 import { extractPdf } from '../retrieval/extract-pdf.js';
 import { extractOffice } from '../retrieval/extract-office.js';
-import type { GitReadService } from '../repository-service/git-read.js';
+import type { GitReadService, LsTreeEntry } from '../repository-service/git-read.js';
+import { MAX_BLOB_BYTES } from '../repository-service/git-read.js';
 
-export interface GitReconcileReader { resolveAuthoritativeCommit(ref: string): Promise<string>; listFiles(commit: string): Promise<string[]>; readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>; readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>; }
+export interface GitReconcileReader { resolveAuthoritativeCommit(ref: string): Promise<string>; listFiles(commit: string): Promise<string[]>; listEntries?(commit: string): Promise<LsTreeEntry[]>; readBlob(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<string>; readBlobBuffer?(commit: string, path: string, actorAccountId: string | null, correlationId: string): Promise<Buffer>; }
 export async function extractBlob(path: string, content: string): Promise<ExtractionResult> {
   const ext = path.toLowerCase().slice(path.lastIndexOf('.'));
   if (ext === '.md' || ext === '.markdown') return extractMarkdown(content);
@@ -67,25 +68,43 @@ export class ReconcileState {
     // Partial-generation policy: merge-if-possible, else always listFiles.
     // When `paths` is supplied and a loadActive source is available, retain
     // existing documents not in `paths` and replace only those in `paths`.
-    // Without loadActive, fall back to listing all files at the head.
-    let allPaths: string[]; let retained: { docs: IndexedDocument[]; chunks: Chunk[] } | undefined;
+    // Without loadActive, prefer listEntries (sizes from `ls-tree -l -z`) so
+    // oversized blobs can be skipped before any content is read.
+    let allPaths: string[]; let oversized = new Set<string>(); let retained: { docs: IndexedDocument[]; chunks: Chunk[] } | undefined;
     try {
       if (paths && this.loadActive) {
         allPaths = paths;
         const prev = await this.loadActive();
         if (prev) { const keep = new Set(paths); retained = { docs: [...prev.documents.values()].filter((d) => !keep.has(d.path)), chunks: prev.chunks.filter((c) => { const d = prev.documents.get(c.documentId); return d ? !keep.has(d.path) : false; }) }; }
+      } else if (this.gitReader.listEntries) {
+        const entries = await this.gitReader.listEntries(commit);
+        for (const e of entries) if (e.size !== undefined && e.size > MAX_BLOB_BYTES) oversized.add(e.path);
+        allPaths = entries.map((e) => e.path);
       } else {
         allPaths = await this.gitReader.listFiles(commit);
       }
     } catch { return { applied: false, reason: 'file list unavailable' }; }
     const files: SnapshotFile[] = [];
     for (const path of allPaths) {
+      if (oversized.has(path)) {
+        // Oversized blob: mark unavailable for this file only; the rest of
+        // the reconciliation still proceeds (record is empty, so the file
+        // is skipped by eligibility rather than aborting the run).
+        files.push({ path, blob: path, record: {}, extract: async () => ({ blocks: [], status: 'unavailable', warnings: [`blob exceeds ${MAX_BLOB_BYTES} bytes`] }) });
+        continue;
+      }
       const ext = path.toLowerCase().slice(path.lastIndexOf('.'));
       let extraction: ExtractionResult;
-      if (BINARY_EXTS.has(ext) && this.gitReader.readBlobBuffer) {
-        extraction = await extractBlobBuffer(path, await this.gitReader.readBlobBuffer(commit, path, null, `reconcile-${sequence}`));
-      } else {
-        extraction = await extractBlob(path, await this.gitReader.readBlob(commit, path, null, `reconcile-${sequence}`));
+      try {
+        if (BINARY_EXTS.has(ext) && this.gitReader.readBlobBuffer) {
+          extraction = await extractBlobBuffer(path, await this.gitReader.readBlobBuffer(commit, path, null, `reconcile-${sequence}`));
+        } else {
+          extraction = await extractBlob(path, await this.gitReader.readBlob(commit, path, null, `reconcile-${sequence}`));
+        }
+      } catch {
+        // A single unreadable/oversized blob must not abort reconciliation.
+        files.push({ path, blob: path, record: {}, extract: async () => ({ blocks: [], status: 'unavailable', warnings: ['blob could not be read'] }) });
+        continue;
       }
       files.push({ path, blob: path, record: (extraction.record ?? {}) as Record<string, unknown>, extract: async () => extraction });
     }
@@ -144,4 +163,13 @@ interface IndexGenerationSafe { sequence: number; manifest: Map<string, IndexedD
 // Idempotent worker job handler for reconcile events.
 export async function handleReconcileJob(state: ReconcileState, event: CommitEvent): Promise<{ applied: boolean; reason?: string }> {
   return state.apply(event);
+}
+/** Initial reconciliation on worker startup: resolve the authoritative head
+ * and run one full reconciliation (sequence 1, applied only when nothing has
+ * been published yet). Failures are reported, never thrown into startup. */
+export async function runInitialReconciliation(state: ReconcileState, gitReader: GitReconcileReader | undefined, authoritativeRef: string | undefined, sequence = 1): Promise<{ applied: boolean; reason?: string }> {
+  if (!gitReader || !authoritativeRef) return { applied: false, reason: 'git reader unavailable' };
+  let head: string;
+  try { head = await gitReader.resolveAuthoritativeCommit(authoritativeRef); } catch { return { applied: false, reason: 'head verification unavailable' }; }
+  return state.applyGit(head, sequence);
 }
