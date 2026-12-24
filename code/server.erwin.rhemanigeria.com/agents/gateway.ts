@@ -35,9 +35,25 @@ export class RateGate {
     }
   }
 }
-export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedModel?: string }
+export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedEndpoint?: string; embedModel?: string; /** Per-model cooldown after a retryable failure, default 90s. */ cooldownMs?: number; /** Injectable clock for cooldown tests. */ now?: () => number; onModelStatus?: (status: 'available' | 'degraded' | 'down' | 'fallback') => void }
 export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
 export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
+export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
+/** Attach the provider HTTP status so fallback decisions can distinguish retryable failures (404, 429, 5xx) from invalid requests (400). */
+export function providerError(status: number, message: string): AppError {
+  const err = new AppError('provider_unavailable', message);
+  (err as AppError & { providerStatus?: number }).providerStatus = status;
+  return err;
+}
+export function isRetryableProviderError(e: unknown): boolean {
+  if (e instanceof AppError) {
+    const status = (e as AppError & { providerStatus?: number }).providerStatus;
+    if (status !== undefined) return status === 404 || status === 429 || status >= 500;
+    if (e.category === 'validation') return false;
+    return true; // provider_unavailable timeouts, stream failures, malformed/truncated responses, network errors surfaced as AppError
+  }
+  return true; // network errors and other provider-side failures from test doubles
+}
 export class QueuedGateway implements Gateway {
   private chain: Promise<void> = Promise.resolve();
   private queuedCount = 0;
@@ -45,19 +61,35 @@ export class QueuedGateway implements Gateway {
   private readonly eventBus?: import('../common/events.js').EventBus | undefined;
   private readonly egressPolicy?: EgressPolicy | undefined;
   private readonly endpoint?: string | undefined;
+  private readonly embedEndpoint?: string | undefined;
   private readonly embedModel?: string | undefined;
+  private readonly cooldownMs: number;
+  private readonly now: () => number;
+  private readonly onModelStatus?: QueuedGatewayOptions['onModelStatus'];
+  private readonly cooldownUntil = new Map<string, number>();
   private modelStatus: string | null = null;
   constructor(private readonly inner: Gateway, private readonly gate = new RateGate(), private readonly maxQueue = 50, private readonly timeoutMs = 10000, opts: QueuedGatewayOptions = {}) {
     this.fallbackModels = opts.fallbackModels ?? [];
     this.eventBus = opts.eventBus;
     this.egressPolicy = opts.egressPolicy;
-    this.endpoint = opts.endpoint; this.embedModel = opts.embedModel;
+    this.endpoint = opts.endpoint; this.embedEndpoint = opts.embedEndpoint; this.embedModel = opts.embedModel;
+    this.cooldownMs = opts.cooldownMs ?? DEFAULT_MODEL_COOLDOWN_MS;
+    this.now = opts.now ?? Date.now;
+    this.onModelStatus = opts.onModelStatus;
   }
   // Emit model.status only on state transitions, never on every call.
   private setModelStatus(status: 'available' | 'degraded' | 'down' | 'fallback'): void {
     if (this.modelStatus === status) return; this.modelStatus = status;
     publishSafe(this.eventBus, makeEvent('model.status', { data: { status } }));
+    try { this.onModelStatus?.(status); } catch { /* status hook must not break chat */ }
   }
+  private isCooled(model: string): boolean {
+    const until = this.cooldownUntil.get(model);
+    if (until === undefined) return false;
+    if (this.now() < until) return true;
+    this.cooldownUntil.delete(model); return false;
+  }
+  private cool(model: string): void { if (this.cooldownMs > 0) this.cooldownUntil.set(model, this.now() + this.cooldownMs); }
   private async runWithTimeout<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
@@ -83,25 +115,39 @@ export class QueuedGateway implements Gateway {
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
       const model = models[i]!;
+      if (this.isCooled(model)) continue;
+      if (req.signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       // Re-validate egress per candidate model, including restricted
       // approval: a fallback model must independently pass validateEgress
-      // before any network call is made to it.
+      // before any network call is made to it. Egress/policy errors never
+      // trigger fallback: fail closed immediately.
       if (this.egressPolicy && this.endpoint) {
-        try { validateEgress(this.egressPolicy, { endpoint: this.endpoint, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) }); }
-        catch (e) { lastErr = e; continue; }
+        validateEgress(this.egressPolicy, { endpoint: this.endpoint, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
       }
+      // Buffer deltas per attempt: only a successful attempt flushes them
+      // to the caller, so partial deltas from a failed attempt never leak.
+      const buffered: DeltaMeta[] = [];
       try {
-        const result = await this.enqueue((signal) => this.inner.chat({ ...req, model, signal }));
+        const result = await this.enqueue((signal) => { const attemptReq: ChatRequest = { ...req, model, signal }; if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); }; return this.inner.chat(attemptReq); });
+        if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
+        this.cooldownUntil.delete(model);
         this.setModelStatus(i > 0 ? 'fallback' : 'available');
         return { ...result, servingModel: result.servingModel || model, fallbackUsed: i > 0 };
-      } catch (e) { lastErr = e; if (i === models.length - 1) { this.setModelStatus('down'); throw e; } }
+      } catch (e) {
+        lastErr = e;
+        if (req.signal?.aborted) throw e; // caller cancelled: never fall back
+        if (!isRetryableProviderError(e)) { this.setModelStatus('down'); throw e; }
+        this.cool(model);
+        if (i === models.length - 1) { this.setModelStatus('down'); throw e; }
+      }
     }
     this.setModelStatus('down');
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
-    if (this.egressPolicy && (!this.endpoint || !this.embedModel)) throw new AppError('provider_unavailable', 'Egress policy present but endpoint/embed model not configured');
-    if (this.egressPolicy) validateEgress(this.egressPolicy, { endpoint: this.endpoint!, model: this.embedModel!, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+    const embedEndpoint = this.embedEndpoint ?? this.endpoint;
+    if (this.egressPolicy && (!embedEndpoint || !this.embedModel)) throw new AppError('provider_unavailable', 'Egress policy present but endpoint/embed model not configured');
+    if (this.egressPolicy) validateEgress(this.egressPolicy, { endpoint: embedEndpoint!, model: this.embedModel!, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
     return this.enqueue((signal) => this.inner.embed({ ...req, signal }));
   }
 }
@@ -137,6 +183,8 @@ function parseNonStreamingChat(data: { choices?: { message?: { content?: string 
 // Production OpenAI-compatible gateway (chat + embeddings) over fetch.
 export interface HttpGatewayOptions {
   baseUrl: string; apiKey?: string; chatModel: string; embedModel: string;
+  /** Optional separate embedding endpoint; embeddings use embedBaseUrl ?? baseUrl. */
+  embedBaseUrl?: string; embedApiKey?: string; embedEndpoint?: string;
   fetchFn?: typeof fetch;
   /** Alias for fetchFn, following the naming used in the streaming tests. */
   fetchImpl?: typeof fetch;
@@ -162,20 +210,21 @@ export async function readBoundedJson<T>(res: Response, maxBytes = MAX_JSON_FALL
 export class HttpGateway implements Gateway {
   private readonly fetchFn: typeof fetch;
   constructor(private readonly opts: HttpGatewayOptions) { this.fetchFn = opts.fetchImpl ?? opts.fetchFn ?? fetch; }
-  private headers(): Record<string, string> {
+  private headers(apiKey?: string): Record<string, string> {
     const h: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.opts.apiKey) h.authorization = `Bearer ${this.opts.apiKey}`;
+    const key = apiKey ?? this.opts.apiKey;
+    if (key) h.authorization = `Bearer ${key}`;
     return h;
   }
-  private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  private async post<T>(path: string, body: unknown, signal?: AbortSignal, baseUrl?: string, apiKey?: string): Promise<T> {
     let res: Response;
     try {
-      res = await this.fetchFn(`${this.opts.baseUrl.replace(/\/$/, '')}${path}`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), ...(signal ? { signal } : {}) });
+      res = await this.fetchFn(`${(baseUrl ?? this.opts.baseUrl).replace(/\/$/, '')}${path}`, { method: 'POST', headers: this.headers(apiKey), body: JSON.stringify(body), ...(signal ? { signal } : {}) });
     } catch (e) {
       if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
-    if (!res.ok) throw new AppError('provider_unavailable', `Provider returned ${res.status}`);
+    if (!res.ok) throw providerError(res.status, `Provider returned ${res.status}`);
     return readBoundedJson<T>(res);
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
@@ -221,7 +270,7 @@ export class HttpGateway implements Gateway {
       if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
-    if (!res.ok) throw new AppError('provider_unavailable', `Provider returned ${res.status}`);
+    if (!res.ok) throw providerError(res.status, `Provider returned ${res.status}`);
     const contentType = res.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
       // Provider ignored stream:true and answered with plain JSON (byte-bounded).
@@ -333,8 +382,10 @@ export class HttpGateway implements Gateway {
     return { text: accumulated, servingModel: servingModel ?? model };
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
-    if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: this.opts.endpoint ?? this.opts.baseUrl, model: this.opts.embedModel, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
-    const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal);
+    const embedBaseUrl = this.opts.embedBaseUrl ?? this.opts.baseUrl;
+    const embedEndpoint = this.opts.embedEndpoint ?? this.opts.embedBaseUrl ?? this.opts.endpoint ?? this.opts.baseUrl;
+    if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: embedEndpoint, model: this.opts.embedModel, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+    const data = await this.post<{ data?: { index: number; embedding: number[] }[] }>('/embeddings', { model: this.opts.embedModel, input: req.inputs, input_type: req.inputType }, req.signal, embedBaseUrl, this.opts.embedApiKey);
     if (!Array.isArray(data.data)) throw new AppError('provider_unavailable', 'Provider returned no embeddings');
     return [...data.data].sort((a, b) => a.index - b.index).map((d) => d.embedding);
   }

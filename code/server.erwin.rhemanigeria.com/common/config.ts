@@ -16,6 +16,9 @@ export interface Config {
   decisionDraftsEnabled: boolean;
   demoMode: boolean; fixtureMode: boolean; syntheticOnly: boolean;
   providerBaseUrl: string | undefined; providerApiKey: string | undefined;
+  embedProviderBaseUrl: string | undefined; embedProviderApiKey: string | undefined;
+  /** Effective embedding base URL: EMBED_PROVIDER_BASE_URL ?? NVIDIA_PROVIDER_BASE_URL. */
+  embedBaseUrl: string | undefined;
   chatModel: string | undefined; embedModel: string | undefined;
   fallbackModels: string[]; egressContentClasses: string[]; providerApprovals: { provider: string; model: string; contentClass: string }[];
   githubToken: string | undefined; githubRepo: string | undefined;
@@ -133,12 +136,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitReadonlyUser: env.GIT_READONLY_USER || undefined,
     decisionDraftsEnabled: env.DECISION_DRAFTS_ENABLED === 'true', // T031 gate: default false
     demoMode, fixtureMode: env.FIXTURE_MODE === 'true', syntheticOnly: env.FIXTURE_MODE === 'true',
-    providerBaseUrl: env.PROVIDER_BASE_URL || undefined,
-    providerApiKey: env.PROVIDER_API_KEY || undefined,
-    chatModel: env.CHAT_MODEL || undefined,
-    embedModel: env.EMBED_MODEL || undefined,
-    fallbackModels: (env.PROVIDER_FALLBACK_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-    egressContentClasses: (env.EGRESS_CONTENT_CLASSES ?? 'team,workstream').split(',').map((s) => s.trim()).filter((s) => s !== 'restricted'),
+    providerBaseUrl: env.NVIDIA_PROVIDER_BASE_URL || undefined,
+    providerApiKey: env.NVIDIA_PROVIDER_API_KEY || undefined,
+    embedProviderBaseUrl: env.EMBED_PROVIDER_BASE_URL || undefined,
+    embedProviderApiKey: env.EMBED_PROVIDER_API_KEY || undefined,
+    embedBaseUrl: env.EMBED_PROVIDER_BASE_URL || env.NVIDIA_PROVIDER_BASE_URL || undefined,
+    chatModel: env.NVIDIA_CHAT_MODEL || undefined,
+    embedModel: env.NVIDIA_EMBED_MODEL || undefined,
+    fallbackModels: (env.NVIDIA_PROVIDER_FALLBACK_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    egressContentClasses: (env.NVIDIA_EGRESS_CONTENT_CLASSES ?? 'team,workstream').split(',').map((s) => s.trim()).filter((s) => s !== 'restricted'),
     providerApprovals: parseProviderApprovals(env.PROVIDER_APPROVALS),
     githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
     zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
