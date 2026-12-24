@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, deriveUserStatus, formatDateTime, type ApiClient, type HostRoleGrant, type HostUserDetail, type Reconstruction, type RoleGrantHistoryEntry } from '../api/client';
 import { navigate } from '../router';
+import { PageHead, Panel, StatStrip, StatusBadge } from '../components/ui';
 
 const msg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
-
-function statusClass(status: string): string {
-  return status === 'Active' ? 'approved' : status === 'Suspended' ? 'blocked' : 'proposed';
-}
 
 export function UserDetailPage({ api, id }: { api: ApiClient; id: string }) {
   const [user, setUser] = useState<HostUserDetail | null>(null);
@@ -71,31 +68,37 @@ export function UserDetailPage({ api, id }: { api: ApiClient; id: string }) {
   if (!user) return <section className="panel"><p role="status">Loading user detail…</p></section>;
 
   const activeRoles = user.roles.filter((r) => r.active);
+  const status = deriveUserStatus(user);
   return (
     <div className="stack">
-      <section className="panel">
-        <h1>{user.googleEmail}</h1>
-        <p><span className={`status ${statusClass(deriveUserStatus(user))}`}>{deriveUserStatus(user)}</span></p>
+      <PageHead title={user.googleEmail} note={<StatusBadge status={status} />}>
+        <button className="button secondary" type="button" onClick={() => navigate(`/users/${encodeURIComponent(id)}/preview`)}>Read-only preview</button>
+        <button className="button secondary" type="button" onClick={() => navigate('/users')}>Back to users</button>
+      </PageHead>
+
+      <StatStrip items={[
+        { label: 'Active sessions', value: user.sessionCount },
+        { label: 'Active roles', value: activeRoles.length },
+        { label: 'Memberships', value: user.memberships.length },
+        { label: 'Document read grants', value: user.documentReadGrants.length },
+      ]} />
+
+      <Panel id="account-heading" title="Account">
         <dl className="record">
-          <dt>Account ID</dt><dd>{user.id}</dd>
+          <dt>Account ID</dt><dd className="mono">{user.id}</dd>
           <dt>Sign-up date</dt><dd>{formatDateTime(user.createdAt)}</dd>
           <dt>Last login</dt><dd>{formatDateTime(user.lastLoginAt)}</dd>
           <dt>Last active</dt><dd>{formatDateTime(user.lastActiveAt)}</dd>
-          <dt>Active sessions</dt><dd>{user.sessionCount}</dd>
           <dt>Suspended at</dt><dd>{formatDateTime(user.suspendedAt)}</dd>
           <dt>Suspension reason</dt><dd>{user.suspensionReason ?? '—'}</dd>
         </dl>
-        <div className="controls">
-          <button className="button secondary" type="button" onClick={() => navigate(`/users/${encodeURIComponent(id)}/preview`)}>Read-only preview</button>
-          <button className="button secondary" type="button" onClick={() => navigate('/users')}>Back to users</button>
-        </div>
-      </section>
+      </Panel>
 
       <section className="panel" aria-labelledby="active-roles-heading">
         <h2 id="active-roles-heading">Active role grants</h2>
         {actionError ? <p role="alert" className="note">{actionError}</p> : null}
         {activeRoles.length ? (
-          <div className="table-scroll"><table className="goals users-table">
+          <div className="table-scroll"><table className="users-table">
             <thead><tr><th scope="col">Role</th><th scope="col">Workstream</th><th scope="col">Document type</th><th scope="col">Grant ID</th><th scope="col">Actions</th></tr></thead>
             <tbody>{activeRoles.map((r) => (
               <tr key={r.id}><td>{r.role}</td><td>{r.workstream ?? '—'}</td><td>{r.documentType ?? '—'}</td><td>{r.id}</td>
@@ -131,7 +134,7 @@ export function UserDetailPage({ api, id }: { api: ApiClient; id: string }) {
         {historyError ? <p role="alert">{historyError}</p> : null}
         {history.length ? (
           <>
-            <div className="table-scroll"><table className="goals users-table">
+            <div className="table-scroll"><table className="users-table">
               <thead><tr><th scope="col">Effective at</th><th scope="col">Action</th><th scope="col">Role</th><th scope="col">Workstream</th><th scope="col">Document type</th><th scope="col">Actor</th><th scope="col">Reason</th></tr></thead>
               <tbody>{[...history].sort((a, b) => a.effectiveAt.localeCompare(b.effectiveAt)).map((entry) => (
                 <tr key={entry.id}><td>{formatDateTime(entry.effectiveAt)}</td><td>{entry.action}</td><td>{entry.role}</td>

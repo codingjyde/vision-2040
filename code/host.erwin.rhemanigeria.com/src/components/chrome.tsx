@@ -1,18 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { navigate } from '../router';
 import { createApiClient, type ApiClient } from '../api/client';
 
-export function Wordmark({ reversed = false, size = '2rem' }: { reversed?: boolean; size?: string }) {
+export function Wordmark({ reversed = false, size }: { reversed?: boolean; size?: string }) {
   return (
-    <span className={`wordmark${reversed ? ' wordmark--reversed' : ''}`} style={{ fontSize: size }}>
+    <span className={`wordmark${reversed ? ' wordmark--reversed' : ''}`} style={size ? { fontSize: size } : undefined}>
       Erwin
     </span>
   );
 }
 
-// Ink bar labelled "Erwin Host", distinct from the main app. Identity
-// comes from GET /api/me (displayName || email, right-aligned); shows
-// "Signed in" only while loading.
+// Ink header. Identity comes from GET /api/me (displayName || email);
+// shows "Signed in" only while loading.
 export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
   const [label, setLabel] = useState('Signed in');
   const [signOutError, setSignOutError] = useState('');
@@ -31,12 +30,15 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
   }
   return (
     <header className="shell-header erwin-on-ink">
-      <span className="host-brand">
+      <span className="brand">
         <Wordmark reversed />
-        <span className="host-label">Host</span>
+        <span className="pill">Host</span>
       </span>
-      <span className="account">{label}</span>
-      <button className="button secondary" type="button" onClick={() => void signOut()}>Sign out</button>{signOutError ? <span role="alert">{signOutError}</span> : null}
+      <span className="header-account">
+        <span className="header-identity">{label}</span>
+        <button className="button secondary small" type="button" onClick={() => void signOut()}>Sign out</button>
+      </span>
+      {signOutError ? <span role="alert" className="header-error">{signOutError}</span> : null}
     </header>
   );
 }
@@ -52,23 +54,25 @@ export type HostTab = (typeof TABS)[number]['label'];
 
 export function Tabs({ current }: { current: HostTab }) {
   return (
-    <nav className="tabs" aria-label="Primary">
-      {TABS.map((tab) => (
-        <a
-          key={tab.label}
-          href={tab.href}
-          aria-current={tab.label === current ? 'page' : undefined}
-          onClick={(event) => { event.preventDefault(); navigate(tab.href); }}
-        >
-          {tab.label}
-        </a>
-      ))}
-    </nav>
+    <div className="tabs-bar">
+      <nav className="tabs" aria-label="Primary">
+        {TABS.map((tab) => (
+          <a
+            key={tab.label}
+            href={tab.href}
+            aria-current={tab.label === current ? 'page' : undefined}
+            onClick={(event) => { event.preventDefault(); navigate(tab.href); }}
+          >
+            {tab.label}
+          </a>
+        ))}
+      </nav>
+    </div>
   );
 }
 
 export function HostShell({ children, current, api }: {
-  children: React.ReactNode; current: HostTab; api?: Pick<ApiClient, 'getMe' | 'logout'>;
+  children: ReactNode; current: HostTab; api?: Pick<ApiClient, 'getMe' | 'logout'>;
 }) {
   return (
     <div>
@@ -77,5 +81,33 @@ export function HostShell({ children, current, api }: {
       <Tabs current={current} />
       <main id="main-content" className="frame" tabIndex={-1}>{children}</main>
     </div>
+  );
+}
+
+// Centred card used by sign-in and the access-gate states: Ink art panel
+// with the Erwin avatar, and the content on white.
+export function GateFrame({ children, showHeader = true }: { children: ReactNode; showHeader?: boolean }) {
+  return (
+    <>
+      {showHeader ? (
+        <header className="shell-header erwin-on-ink">
+          <span className="brand">
+            <Wordmark reversed />
+            <span className="pill">Host</span>
+          </span>
+        </header>
+      ) : null}
+      <main className="gate-main">
+        <div className="gate-card">
+          <div className="gate-art">
+            <img src="/erwin.webp" alt="Erwin" />
+            <p>Host administration for users, access, errors and the audit trail.</p>
+          </div>
+          <div className="gate-body">
+            <div className="gate-panel">{children}</div>
+          </div>
+        </div>
+      </main>
+    </>
   );
 }

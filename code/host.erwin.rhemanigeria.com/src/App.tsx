@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createApiClient, ApiError, type ApiClient } from './api/client';
 import { useRoute } from './router';
-import { HostShell, type HostTab } from './components/chrome';
+import { GateFrame, HostShell, type HostTab } from './components/chrome';
 import { SignIn } from './pages/SignIn';
 import { UsersPage } from './pages/Users';
 import { UserDetailPage } from './pages/UserDetail';
@@ -16,7 +16,7 @@ import { AuditLogPage } from './pages/AuditLog';
 // disabled (routes not registered when HOST_ADMIN_ENABLED=false).
 type GateState = 'checking' | 'ok' | 'sign-in' | 'forbidden' | 'disabled' | 'error';
 
-export function AccessGate({ api, children }: { api: ApiClient; children: React.ReactNode }) {
+export function AccessGate({ api, children }: { api: ApiClient; children: ReactNode }) {
   const [gate, setGate] = useState<GateState>('checking');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -34,33 +34,31 @@ export function AccessGate({ api, children }: { api: ApiClient; children: React.
     return () => { cancelled = true; };
   }, [api]);
 
-  const brandedFrame = (content: ReactNode) => (
-    <>
-      <header className="shell-header wordmark-band">
-        <span className="wordmark">Erwin Host</span>
-      </header>
-      <main className="frame">{content}</main>
-    </>
-  );
-
-  if (gate === 'checking') return brandedFrame(<p role="status">Checking access…</p>);
+  if (gate === 'checking') return <GateFrame><p role="status">Checking access…</p></GateFrame>;
   if (gate === 'sign-in') return <SignIn />;
-  if (gate === 'forbidden') return brandedFrame(
-    <section className="panel" role="alert">
-      <h1>Host admin required</h1>
-      <p>You are signed in, but your account does not have host admin access.</p>
-    </section>
+  if (gate === 'forbidden') return (
+    <GateFrame>
+      <div className="stack" role="alert">
+        <h1>Host admin required</h1>
+        <p className="note">You are signed in, but your account does not have host admin access.</p>
+      </div>
+    </GateFrame>
   );
-  if (gate === 'disabled') return brandedFrame(
-    <section className="panel">
-      <h1>Host Admin is disabled</h1>
-      <p>Host administration is not enabled on this server. Set HOST_ADMIN_ENABLED=true and restart the server.</p>
-    </section>
+  if (gate === 'disabled') return (
+    <GateFrame>
+      <div className="stack">
+        <h1>Host Admin is disabled</h1>
+        <p className="note">Host administration is not enabled on this server. Set HOST_ADMIN_ENABLED=true and restart the server.</p>
+      </div>
+    </GateFrame>
   );
-  if (gate === 'error') return brandedFrame(
-    <section className="panel" role="alert">
-      <h1>Access check failed</h1><p>{error}</p>
-    </section>
+  if (gate === 'error') return (
+    <GateFrame>
+      <div className="stack" role="alert">
+        <h1>Access check failed</h1>
+        <p className="note">{error}</p>
+      </div>
+    </GateFrame>
   );
   return <>{children}</>;
 }

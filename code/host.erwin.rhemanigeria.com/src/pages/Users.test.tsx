@@ -65,6 +65,7 @@ describe('UsersPage', () => {
     const api = stubApi({ inviteUser: vi.fn(async () => ({ id: 'n1', googleEmail: 'new@example.org', displayName: null, active: true, subject: null, emailVerified: false, roles: [], workstreams: [] })) });
     render(<UsersPage api={api} />);
     await screen.findByText('ada@example.org');
+    await userEvent.click(screen.getByRole('button', { name: '+ Invite user' }));
     await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
     expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Email'), 'new@example.org');
@@ -88,7 +89,7 @@ describe('UsersPage', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'Suspend' })[0]!);
     expect(await screen.findByText(/Suspend ada@example.org/)).toBeInTheDocument();
     expect(api.suspendUser).not.toHaveBeenCalled();
-    await userEvent.type(screen.getAllByLabelText(/Reason \(required\)/)[1]!, 'Testing');
+    await userEvent.type(screen.getByLabelText(/Reason \(required\)/), 'Testing');
     await userEvent.click(screen.getAllByRole('button', { name: 'Suspend' }).at(-1)!);
     expect(await screen.findByText('Cannot suspend your own account')).toBeInTheDocument();
   });

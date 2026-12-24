@@ -1,36 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, deriveUserStatus, formatDateTime, type ApiClient, type HostUser, type InviteRoleInput } from '../api/client';
 import { navigate } from '../router';
+import { Dialog, Panel, PageHead, StatStrip, StatusBadge } from '../components/ui';
 
 interface RoleRow { role: string; workstream: string; documentType: string; }
 const emptyRoleRow = (): RoleRow => ({ role: '', workstream: '', documentType: '' });
 
-function statusClass(status: string): string {
-  return status === 'Active' ? 'approved' : status === 'Suspended' ? 'blocked' : 'proposed';
-}
-
-function ConfirmPanel({ kind, user, onCancel, onConfirm, busy, error }: {
+function ConfirmDialog({ kind, user, onCancel, onConfirm, busy, error }: {
   kind: 'suspend' | 'reinstate'; user: HostUser;
   onCancel: () => void; onConfirm: (reason: string) => void; busy: boolean; error: string | null;
 }) {
   const [reason, setReason] = useState('');
   const verb = kind === 'suspend' ? 'Suspend' : 'Reinstate';
   return (
-    <section className="panel" aria-labelledby="confirm-heading">
-      <h2 id="confirm-heading">{verb} {user.googleEmail}?</h2>
+    <Dialog titleId="confirm-heading" title={`${verb} ${user.googleEmail}?`} onClose={onCancel} busy={busy}>
       <p className="note">{verb === 'Suspend'
         ? 'This revokes all active sessions for this user immediately.'
         : 'This restores access for this user.'}</p>
-      <form onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onConfirm(reason.trim()); }}>
-        <label htmlFor="action-reason">Reason (required)</label>
-        <textarea id="action-reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
-        {error ? <p role="alert" className="note">{error}</p> : null}
-        <div className="controls">
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onConfirm(reason.trim()); }}>
+        <div>
+          <label htmlFor="action-reason">Reason (required)</label>
+          <textarea id="action-reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
+        </div>
+        {error ? <p role="alert" className="form-error">{error}</p> : null}
+        <div className="form-actions">
           <button className="button" type="submit" disabled={busy || !reason.trim()}>{verb}</button>
           <button className="button secondary" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
         </div>
       </form>
-    </section>
+    </Dialog>
   );
 }
 
@@ -47,6 +45,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [confirm, setConfirm] = useState<{ kind: 'suspend' | 'reinstate'; user: HostUser } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
 
   // Fetch only on explicit actions (initial load, Search, Next, and
@@ -88,26 +87,33 @@ export function UsersPage({ api }: { api: ApiClient }) {
     } finally { setActionBusy(false); }
   }
 
+  const derived = users.map((u) => deriveUserStatus(u));
+  const countOf = (s: string) => derived.filter((d) => d === s).length;
+
   return (
     <div className="stack">
-      <div className="page-heading">
-        <h1>Users</h1>
-        <p className="note">Every user account. Select a user to see their detail.</p>
-      </div>
+      <PageHead title="Users" note="Every user account. Select an email to see their detail.">
+        <button className="button" type="button" onClick={() => setInviteOpen(true)}>+ Invite user</button>
+      </PageHead>
 
-      <InviteForm api={api} onInvited={(email) => { setInvitedEmail(email); void load(currentFilters(), cursor); }} />
+      <StatStrip items={[
+        { label: 'Users on this page', value: users.length },
+        { label: 'Active on this page', value: countOf('Active') },
+        { label: 'Suspended on this page', value: countOf('Suspended') },
+        { label: 'Pending on this page', value: countOf('Invited / Pending') },
+      ]} />
 
-      <section className="panel" aria-labelledby="users-heading">
-        <h2 id="users-heading">All users</h2>
-        {invitedEmail ? (
-          <p role="status" aria-live="polite" className="note">Invited {invitedEmail}.</p>
-        ) : null}
-        <form className="controls" onSubmit={(e) => { e.preventDefault(); applyFilters(); }}>
-          <div>
+      {invitedEmail ? (
+        <p role="status" aria-live="polite" className="banner banner--status">Invited {invitedEmail}.</p>
+      ) : null}
+
+      <Panel id="users-heading" title="All users">
+        <form className="filter-bar" onSubmit={(e) => { e.preventDefault(); applyFilters(); }}>
+          <div className="field field--grow">
             <label htmlFor="user-search">Search by email or id</label>
             <input id="user-search" type="search" value={search} onChange={(e) => { setSearch(e.target.value); setCursor(undefined); setCursorUsed(false); }} />
           </div>
-          <div>
+          <div className="field field--narrow">
             <label htmlFor="user-status">Status</label>
             <select id="user-status" value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setCursor(undefined); setCursorUsed(false); }}>
               <option value="">All</option>
@@ -115,7 +121,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               <option value="suspended">Suspended</option>
             </select>
           </div>
-          <div>
+          <div className="field field--narrow">
             <label htmlFor="user-role">Role</label>
             <input id="user-role" value={role} onChange={(e) => { setRole(e.target.value); setCursor(undefined); setCursorUsed(false); }} placeholder="Role name" />
           </div>
@@ -123,59 +129,67 @@ export function UsersPage({ api }: { api: ApiClient }) {
         </form>
 
         {loading ? <p role="status">Loading users…</p> : null}
-        {error ? <p role="alert">{error}</p> : null}
-        {!loading && !error && users.length === 0 ? <p role="status">No users match these filters.</p> : null}
+        {error ? <p role="alert" className="form-error">{error}</p> : null}
+        {!loading && !error && users.length === 0 ? <p role="status" className="note">No users match these filters.</p> : null}
         {!loading && !error && users.length > 0 ? (
           <>
             <div className="table-scroll">
-            <table className="goals users-table">
-              <thead>
-                <tr>
-                  <th scope="col">Email</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Sign-up date</th>
-                  <th scope="col">Last login</th>
-                  <th scope="col">Last active</th>
-                  <th scope="col">Active roles</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((user) => {
-                  const derived = deriveUserStatus(user);
-                  return (
-                    <tr key={user.id}>
-                      <th scope="row">
-                        <button type="button" className="link-button" onClick={() => navigate(`/users/${encodeURIComponent(user.id)}`)}>{user.googleEmail}</button>
-                      </th>
-                      <td><span className={`status ${statusClass(derived)}`}>{derived}</span></td>
-                      <td>{formatDateTime(user.createdAt)}</td>
-                      <td>{formatDateTime(user.lastLoginAt)}</td>
-                      <td>{formatDateTime(user.lastActiveAt)}</td>
-                      <td>{user.roles.filter((r) => r.active).length
-                        ? user.roles.filter((r) => r.active).map((r) => <span key={r.id} className="chip">{r.role}</span>)
-                        : '—'}</td>
-                      <td>
-                        <div className="controls">
-                          {user.active
-                            ? <button className="button secondary" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'suspend', user }); }}>Suspend</button>
-                            : <button className="button secondary" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'reinstate', user }); }}>Reinstate</button>}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+              <table className="users-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Email</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Sign-up date</th>
+                    <th scope="col">Last login</th>
+                    <th scope="col">Last active</th>
+                    <th scope="col">Active roles</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((user) => {
+                    const status = deriveUserStatus(user);
+                    return (
+                      <tr key={user.id}>
+                        <th scope="row">
+                          <button type="button" className="link-button" onClick={() => navigate(`/users/${encodeURIComponent(user.id)}`)}>{user.googleEmail}</button>
+                        </th>
+                        <td><StatusBadge status={status} /></td>
+                        <td>{formatDateTime(user.createdAt)}</td>
+                        <td>{formatDateTime(user.lastLoginAt)}</td>
+                        <td>{formatDateTime(user.lastActiveAt)}</td>
+                        <td>{user.roles.filter((r) => r.active).length
+                          ? user.roles.filter((r) => r.active).map((r) => <span key={r.id} className="chip">{r.role}</span>)
+                          : '—'}</td>
+                        <td>
+                          <div className="controls">
+                            {user.active
+                              ? <button className="button secondary small" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'suspend', user }); }}>Suspend</button>
+                              : <button className="button secondary small" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'reinstate', user }); }}>Reinstate</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
             {cursorUsed ? <p className="note">Showing a later page. Search again to return to the first page.</p> : null}
-            {nextCursor ? <button className="button" type="button" onClick={goNext}>Next</button> : null}
+            {nextCursor ? <div><button className="button secondary" type="button" onClick={goNext}>Next</button></div> : null}
           </>
         ) : null}
-      </section>
+      </Panel>
+
+      {inviteOpen ? (
+        <Dialog titleId="invite-heading" title="Invite user" drawer onClose={() => setInviteOpen(false)}>
+          <InviteForm api={api} onInvited={(email) => {
+            setInviteOpen(false); setInvitedEmail(email); void load(currentFilters(), cursor);
+          }} />
+        </Dialog>
+      ) : null}
 
       {confirm ? (
-        <ConfirmPanel kind={confirm.kind} user={confirm.user} busy={actionBusy} error={actionError}
+        <ConfirmDialog kind={confirm.kind} user={confirm.user} busy={actionBusy} error={actionError}
           onCancel={() => setConfirm(null)} onConfirm={(reason) => void doConfirm(reason)} />
       ) : null}
     </div>
@@ -225,58 +239,55 @@ export function InviteForm({ api, onInvited }: { api: ApiClient; onInvited: (ema
   }
 
   return (
-    <section className="panel" aria-labelledby="invite-heading">
-      <h2 id="invite-heading">Invite User</h2>
-      <form onSubmit={(e) => void submit(e)} noValidate>
-        <div className="stack">
-          <div>
-            <label htmlFor="invite-email">Email</label>
-            <input id="invite-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+    <form onSubmit={(e) => void submit(e)} noValidate className="stack">
+      <div>
+        <label htmlFor="invite-email">Email</label>
+        <input id="invite-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+      </div>
+      <div>
+        <label htmlFor="invite-display-name">Display name (optional)</label>
+        <input id="invite-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+      </div>
+      <div>
+        <label htmlFor="invite-workstreams">Workstreams (comma-separated)</label>
+        <input id="invite-workstreams" value={workstreams} onChange={(e) => setWorkstreams(e.target.value)} placeholder="e.g. Training, Governance" />
+      </div>
+      <fieldset>
+        <legend>Roles</legend>
+        {roles.map((row, i) => (
+          <div className="role-row" key={i}>
+            <div>
+              <label htmlFor={`role-${i}`}>Role name</label>
+              <input id={`role-${i}`} value={row.role} onChange={(e) => updateRole(i, { role: e.target.value })} required />
+            </div>
+            <div>
+              <label htmlFor={`role-workstream-${i}`}>Workstream (optional)</label>
+              <input id={`role-workstream-${i}`} value={row.workstream} onChange={(e) => updateRole(i, { workstream: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor={`role-document-type-${i}`}>Document type (optional)</label>
+              <input id={`role-document-type-${i}`} value={row.documentType} onChange={(e) => updateRole(i, { documentType: e.target.value })} />
+            </div>
+            {roles.length > 1 ? (
+              <button className="button secondary small" type="button" onClick={() => setRoles((prev) => prev.filter((_, j) => j !== i))}>Remove role</button>
+            ) : null}
           </div>
-          <div>
-            <label htmlFor="invite-display-name">Display name (optional)</label>
-            <input id="invite-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="invite-workstreams">Workstreams (comma-separated)</label>
-            <input id="invite-workstreams" value={workstreams} onChange={(e) => setWorkstreams(e.target.value)} placeholder="e.g. Training, Governance" />
-          </div>
-          <fieldset>
-            <legend>Roles</legend>
-            {roles.map((row, i) => (
-              <div className="role-row" key={i}>
-                <div>
-                  <label htmlFor={`role-${i}`}>Role name</label>
-                  <input id={`role-${i}`} value={row.role} onChange={(e) => updateRole(i, { role: e.target.value })} required />
-                </div>
-                <div>
-                  <label htmlFor={`role-workstream-${i}`}>Workstream (optional)</label>
-                  <input id={`role-workstream-${i}`} value={row.workstream} onChange={(e) => updateRole(i, { workstream: e.target.value })} />
-                </div>
-                <div>
-                  <label htmlFor={`role-document-type-${i}`}>Document type (optional)</label>
-                  <input id={`role-document-type-${i}`} value={row.documentType} onChange={(e) => updateRole(i, { documentType: e.target.value })} />
-                </div>
-                {roles.length > 1 ? (
-                  <button className="button secondary" type="button" onClick={() => setRoles((prev) => prev.filter((_, j) => j !== i))}>Remove role</button>
-                ) : null}
-              </div>
-            ))}
-            <button className="button secondary" type="button" onClick={() => setRoles((prev) => [...prev, emptyRoleRow()])}>Add role</button>
-          </fieldset>
-          <div>
-            <label htmlFor="invite-reason">Reason (required)</label>
-            <textarea id="invite-reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
-          </div>
-          {errors.length ? (
-            <ul role="alert" aria-live="assertive">
-              {errors.map((p) => <li key={p}>{p}</li>)}
-            </ul>
-          ) : null}
-          {formError ? <p role="alert" aria-live="assertive">{formError}</p> : null}
-          <button className="button" type="submit" disabled={busy}>Invite user</button>
-        </div>
-      </form>
-    </section>
+        ))}
+        <div><button className="button secondary small" type="button" onClick={() => setRoles((prev) => [...prev, emptyRoleRow()])}>Add role</button></div>
+      </fieldset>
+      <div>
+        <label htmlFor="invite-reason">Reason (required)</label>
+        <textarea id="invite-reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
+      </div>
+      {errors.length ? (
+        <ul role="alert" aria-live="assertive" className="form-error">
+          {errors.map((p) => <li key={p}>{p}</li>)}
+        </ul>
+      ) : null}
+      {formError ? <p role="alert" aria-live="assertive" className="form-error">{formError}</p> : null}
+      <div className="form-actions">
+        <button className="button" type="submit" disabled={busy}>Invite user</button>
+      </div>
+    </form>
   );
 }

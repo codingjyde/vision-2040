@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, formatDateTime, type ApiClient, type ErrorEvent, type ErrorEventDetail, type ErrorsQuery } from '../api/client';
+import { Dialog, PageHead, Panel, StatStrip } from '../components/ui';
 
 const msg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -47,16 +48,21 @@ export function ErrorsPage({ api }: { api: ApiClient }) {
 
   return (
     <div className="stack">
-      <div className="page-heading"><h1>Errors</h1><p className="note">Recorded error events. Messages are shown as returned by the server, already redacted.</p></div>
-      <section className="panel">
-        <form className="controls" onSubmit={(e) => { e.preventDefault(); applyFilters(); }}>
-          <div><label htmlFor="errors-account">Account ID</label><input id="errors-account" value={accountId} onChange={(e) => { setAccountId(e.target.value); resetCursor(); }} /></div>
-          <div><label htmlFor="errors-category">Category</label><input id="errors-category" value={category} onChange={(e) => { setCategory(e.target.value); resetCursor(); }} /></div>
-          <div><label htmlFor="errors-source">Source</label><select id="errors-source" value={source} onChange={(e) => { setSource(e.target.value as typeof source); resetCursor(); }}>
+      <PageHead title="Errors" note="Recorded error events. Messages are shown as returned by the server, already redacted." />
+      <StatStrip items={[
+        { label: 'Events on this page', value: events.length },
+        { label: 'Server events on this page', value: events.filter((ev) => ev.source === 'server').length },
+        { label: 'Web events on this page', value: events.filter((ev) => ev.source === 'web').length },
+      ]} />
+      <Panel id="errors-heading" title="Recorded errors">
+        <form className="filter-bar" onSubmit={(e) => { e.preventDefault(); applyFilters(); }}>
+          <div className="field field--grow"><label htmlFor="errors-account">Account ID</label><input id="errors-account" value={accountId} onChange={(e) => { setAccountId(e.target.value); resetCursor(); }} /></div>
+          <div className="field field--narrow"><label htmlFor="errors-category">Category</label><input id="errors-category" value={category} onChange={(e) => { setCategory(e.target.value); resetCursor(); }} /></div>
+          <div className="field field--narrow"><label htmlFor="errors-source">Source</label><select id="errors-source" value={source} onChange={(e) => { setSource(e.target.value as typeof source); resetCursor(); }}>
             <option value="">All</option><option value="server">server</option><option value="web">web</option></select></div>
-          <div><label htmlFor="errors-from">From</label><input id="errors-from" type="datetime-local" value={from} onChange={(e) => { setFrom(e.target.value); resetCursor(); }} /></div>
-          <div><label htmlFor="errors-to">To</label><input id="errors-to" type="datetime-local" value={to} onChange={(e) => { setTo(e.target.value); resetCursor(); }} /></div>
-          <div><label htmlFor="errors-limit">Limit</label><select id="errors-limit" value={limit} onChange={(e) => { setLimit(e.target.value); resetCursor(); }}>
+          <div className="field field--narrow"><label htmlFor="errors-from">From</label><input id="errors-from" type="datetime-local" value={from} onChange={(e) => { setFrom(e.target.value); resetCursor(); }} /></div>
+          <div className="field field--narrow"><label htmlFor="errors-to">To</label><input id="errors-to" type="datetime-local" value={to} onChange={(e) => { setTo(e.target.value); resetCursor(); }} /></div>
+          <div className="field field--narrow"><label htmlFor="errors-limit">Limit</label><select id="errors-limit" value={limit} onChange={(e) => { setLimit(e.target.value); resetCursor(); }}>
             <option value="50">50</option><option value="100">100</option><option value="200">200</option></select></div>
           <button className="button" type="submit">Search</button>
         </form>
@@ -65,20 +71,20 @@ export function ErrorsPage({ api }: { api: ApiClient }) {
         {!loading && !error && events.length === 0 ? <p role="status">No errors match these filters.</p> : null}
         {!loading && !error && events.length > 0 ? (
           <>
-            <div className="table-scroll"><table className="goals users-table">
+            <div className="table-scroll"><table className="users-table">
               <thead><tr><th scope="col">Occurred</th><th scope="col">Source</th><th scope="col">Category</th><th scope="col">Route</th><th scope="col">Status</th><th scope="col">Correlation ID</th><th scope="col">Account ID</th><th scope="col">Actions</th></tr></thead>
               <tbody>{events.map((ev) => (
                 <tr key={ev.id}><td>{formatDateTime(ev.occurredAt)}</td><td>{ev.source}</td><td>{ev.category ?? '—'}</td><td>{ev.route ?? '—'}</td><td>{ev.statusCode ?? '—'}</td><td>{ev.correlationId}</td><td>{ev.accountId ?? '—'}</td>
-                  <td><button className="button secondary" type="button" onClick={() => void showDetail(ev.id)}>View details</button></td></tr>
+                  <td><button className="button secondary small" type="button" onClick={() => void showDetail(ev.id)}>View details</button></td></tr>
               ))}</tbody>
             </table></div>
             {nextCursor ? <button className="button" type="button" onClick={goNext}>Next</button> : null}
           </>
         ) : null}
-        {detailError ? <p role="alert">{detailError}</p> : null}
-        {selected ? (
-          <section className="panel" aria-labelledby="error-detail-heading">
-            <h2 id="error-detail-heading">Error detail</h2>
+        {detailError ? <p role="alert" className="form-error">{detailError}</p> : null}
+      </Panel>
+      {selected ? (
+        <Dialog titleId="error-detail-heading" title="Error detail" drawer onClose={() => setSelected(null)}>
             <dl className="record">
               <dt>Error ID</dt><dd>{selected.id}</dd>
               <dt>Correlation ID</dt><dd>{selected.correlationId}</dd>
@@ -91,9 +97,8 @@ export function ErrorsPage({ api }: { api: ApiClient }) {
               <dt>Occurred</dt><dd>{formatDateTime(selected.occurredAt)}</dd>
               <dt>Message</dt><dd>{selected.message}</dd>
             </dl>
-          </section>
-        ) : null}
-      </section>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

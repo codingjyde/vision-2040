@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ApiError, formatDateTime, type ApiClient, type PreviewBase } from '../api/client';
 import { navigate } from '../router';
+import { PageHead } from '../components/ui';
 
 type Tab = 'dashboard' | 'tasks' | 'conversations';
 const TABS: { key: Tab; label: string }[] = [
@@ -24,7 +25,7 @@ function KeyedList({ title, items }: { title: string; items: unknown[] }) {
   if (recordItems.length === items.length) {
     const keys = [...new Set(recordItems.flatMap((r) => Object.keys(r)))];
     return (
-      <div className="table-scroll"><table className="goals users-table">
+      <div className="table-scroll"><table className="users-table">
         <thead><tr>{keys.map((k) => <th scope="col" key={k}>{k}</th>)}</tr></thead>
         <tbody>{recordItems.map((r, i) => <tr key={String(r.id ?? i)}>{keys.map((k) => <td key={k}>{cellValue(r[k])}</td>)}</tr>)}</tbody>
       </table></div>
@@ -56,13 +57,14 @@ export function PreviewPage({ api, id }: { api: ApiClient; id: string }) {
   const base = data as (PreviewBase & Record<string, unknown>) | null;
   return (
     <div className="stack">
-      <section className="panel" role="note" aria-label="Read-only preview notice">
-        <h1>Read-only preview</h1>
-        <p>Read-only preview as {email ?? id} — no actions can be taken.</p>
+      <PageHead title="User preview">
         <button className="button secondary" type="button" onClick={() => navigate(`/users/${encodeURIComponent(id)}`)}>Back to user detail</button>
-      </section>
+      </PageHead>
+      <div className="banner banner--preview" role="note" aria-label="Read-only preview notice">
+        <p>Read-only preview as {email ?? id} — no actions can be taken.</p>
+      </div>
       <section className="panel">
-        <div className="controls" role="tablist" aria-label="Preview sections"
+        <div className="segmented" role="tablist" aria-label="Preview sections"
           onKeyDown={(e) => {
             const index = TABS.findIndex((t) => t.key === tab);
             let next: number | null = null;
@@ -79,7 +81,7 @@ export function PreviewPage({ api, id }: { api: ApiClient; id: string }) {
           {TABS.map((t) => (
             <button key={t.key} id={`preview-tab-${t.key}`} type="button" role="tab" aria-selected={tab === t.key}
               aria-controls="preview-panel" tabIndex={tab === t.key ? 0 : -1}
-              className={tab === t.key ? 'button' : 'button secondary'} onClick={() => setTab(t.key)}>{t.label}</button>
+              onClick={() => setTab(t.key)}>{t.label}</button>
           ))}
         </div>
         {loading ? <p role="status">Loading preview…</p> : null}
