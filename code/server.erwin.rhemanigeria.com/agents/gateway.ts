@@ -51,7 +51,7 @@ export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
 export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
 export const DEFAULT_TOTAL_BUDGET_MS = 50_000;
 class CooledAfterQueueError extends Error {}
-class QueueTimeoutError extends AppError { constructor() { super('provider_unavailable', 'Provider timeout'); } }
+class QueueTimeoutError extends AppError { constructor(message = 'Provider timeout') { super('provider_unavailable', message); } }
 class QueueFullError extends AppError { constructor() { super('rate_limited', 'Gateway queue full'); } }
 /** Attach the provider HTTP status so fallback decisions can distinguish retryable failures (404, 429, 5xx) from invalid requests (400). */
 export function providerError(status: number, message: string): AppError {
@@ -110,7 +110,7 @@ export class QueuedGateway implements Gateway {
   private cool(model: string): void { if (this.cooldownMs > 0) this.cooldownUntil.set(model, this.now() + this.cooldownMs); }
   private async runWithTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, callerSignal?: AbortSignal, deadline?: number): Promise<T> {
     const remaining = deadline === undefined ? this.timeoutMs : Math.max(0, deadline - this.now());
-    if (remaining <= 0) throw new AppError('provider_unavailable', 'Provider budget exhausted');
+    if (remaining <= 0) throw new QueueTimeoutError('Provider budget exhausted');
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), Math.min(this.timeoutMs, remaining));
     const combined = callerSignal ? AbortSignal.any([ctl.signal, callerSignal]) : ctl.signal;
@@ -156,7 +156,16 @@ export class QueuedGateway implements Gateway {
       // Re-check cooldown after leaving the queue: a model may have been
       // cooled while this request waited for the gate.
       if (model !== undefined && this.isCooled(model)) throw new CooledAfterQueueError();
-      return this.runWithTimeout(fn, callerSignal, effectiveDeadline);
+      try {
+        return await this.runWithTimeout(fn, callerSignal, effectiveDeadline);
+      } catch (e) {
+        // Record cooldown synchronously before this.chain advances so the next
+        // queued waiter sees it immediately upon dequeue.
+        if (model !== undefined && !callerSignal?.aborted && !(e instanceof QueueTimeoutError) && !(e instanceof QueueFullError) && isRetryableProviderError(e)) {
+          this.cool(model);
+        }
+        throw e;
+      }
     };
     const runPromise = this.chain.then(run, run);
     this.chain = runPromise.then(() => undefined, () => undefined);

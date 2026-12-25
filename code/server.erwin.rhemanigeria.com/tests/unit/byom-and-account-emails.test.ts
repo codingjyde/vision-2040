@@ -249,6 +249,37 @@ test('QueuedGateway routes to separate externalFallback (OpenRouter) on retryabl
   assert.equal(res.fallbackUsed, true);
 });
 
+test('QueuedGateway records OpenRouter cooldown before releasing concurrent waiter', async () => {
+  let openrouterCalls = 0;
+  const primary = {
+    chat: async () => { throw providerError(429, 'rate limited'); },
+    embed: async () => [[0]],
+  };
+  const openrouter = {
+    chat: async () => {
+      openrouterCalls++;
+      await new Promise((r) => setTimeout(r, 15));
+      throw providerError(429, 'openrouter rate limited');
+    },
+    embed: async () => [[0]],
+  };
+  const gw = new QueuedGateway(primary, new RateGate(10, 10), 10, 5000, {
+    endpoint: 'https://integrate.api.nvidia.com/v1',
+    egressPolicy: {
+      approvedEndpoints: ['https://integrate.api.nvidia.com/v1', 'https://openrouter.ai/api/v1'],
+      approvedContentClasses: ['team'],
+      approvedModels: ['nvidia/primary', 'openai/gpt-6-luna'],
+      fallbackModels: [],
+    },
+    externalFallback: { gateway: openrouter, endpoint: 'https://openrouter.ai/api/v1', model: 'openai/gpt-6-luna' },
+  });
+  await Promise.allSettled([
+    gw.chat({ messages: [{ role: 'user', content: '1' }], model: 'nvidia/primary', contentClass: 'team' }),
+    gw.chat({ messages: [{ role: 'user', content: '2' }], model: 'nvidia/primary', contentClass: 'team' }),
+  ]);
+  assert.equal(openrouterCalls, 1, 'second concurrent request must see cooldown recorded before queue advanced');
+});
+
 test('Account email senders render and mask IPs cleanly via EmailSender', async () => {
   assert.equal(maskIpForEmail('197.210.45.67'), '197.210.xxx.xxx');
   assert.equal(maskIpForEmail(undefined), '—');
