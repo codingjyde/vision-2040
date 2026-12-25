@@ -1,5 +1,32 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 // Email-client-safe HTML templates for Erwin notifications (table-based layout
 // with inline styles matching DESIGN.md). All dynamic fields are HTML-escaped.
+
+export const ERWIN_AVATAR_CID = 'erwin-avatar';
+
+export interface InlineImage {
+  cid: string;
+  name: string;
+  mimeType: string;
+  content: string;
+}
+
+let cachedAvatarBase64: string | null = null;
+export function getErwinAvatarInlineImage(): InlineImage {
+  if (cachedAvatarBase64 === null) {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    cachedAvatarBase64 = readFileSync(join(dir, 'assets', 'erwin-avatar.png')).toString('base64');
+  }
+  return {
+    cid: ERWIN_AVATAR_CID,
+    name: 'erwin-avatar.png',
+    mimeType: 'image/png',
+    content: cachedAvatarBase64,
+  };
+}
 
 export function escapeHtml(value: string): string {
   return value
@@ -22,7 +49,7 @@ export interface UrgentTaskEmailInput {
 export function renderUrgentTaskEmail(input: UrgentTaskEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const taskUrl = `${baseUrl}/tasks/${encodeURIComponent(input.taskId)}`;
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const workstream = input.workstream?.trim() || '—';
   const due = input.dueDate?.trim() || '—';
@@ -148,7 +175,7 @@ export interface DailyDigestEmailInput {
 export function renderDailyDigestEmail(input: DailyDigestEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const tasksUrl = `${baseUrl}/tasks`;
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const maxItems = input.maxItems ?? 10;
 
@@ -305,7 +332,7 @@ export interface OverdueEscalationEmailInput {
 export function renderOverdueEscalationEmail(input: OverdueEscalationEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const taskUrl = `${baseUrl}/tasks/${encodeURIComponent(input.taskId)}`;
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const workstream = input.workstream?.trim() || '—';
   const assignee = input.assigneeName?.trim() || '—';
@@ -425,7 +452,7 @@ export interface UserInvitedEmailInput {
 export function renderUserInvitedEmail(input: UserInvitedEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const loginUrl = `${baseUrl}/login`;
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
 
   const subject = "You've been invited to Erwin";
@@ -541,7 +568,7 @@ export function renderHostAdminLoginEmail(input: HostAdminLoginEmailInput): { su
   const hostBaseUrl = (input.hostBaseUrl ?? 'https://host.erwin.rhemanigeria.com').replace(/\/$/, '');
   const avatarBaseUrl = (input.avatarBaseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const auditUrl = `${hostBaseUrl}/audit`;
-  const avatarUrl = `${avatarBaseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const location = input.ipOrLocation?.trim() || '—';
 
@@ -661,7 +688,7 @@ export interface AccountSuspendedEmailInput {
 
 export function renderAccountSuspendedEmail(input: AccountSuspendedEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const reason = input.reason?.trim() || '—';
 
@@ -762,7 +789,7 @@ export interface AccountReinstatedEmailInput {
 export function renderAccountReinstatedEmail(input: AccountReinstatedEmailInput): { subject: string; text: string; html: string } {
   const baseUrl = (input.baseUrl ?? 'https://erwin.rhemanigeria.com').replace(/\/$/, '');
   const loginUrl = `${baseUrl}/login`;
-  const avatarUrl = `${baseUrl}/erwin.webp`;
+  const avatarUrl = `cid:${ERWIN_AVATAR_CID}`;
   const greeting = input.recipientName?.trim() ? `Hello ${input.recipientName.trim()},` : 'Hello,';
   const note = input.note?.trim() || '—';
 

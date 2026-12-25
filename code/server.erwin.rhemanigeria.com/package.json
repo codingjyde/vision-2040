@@ -6,7 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && mkdir -p dist/web/assets && cp web/assets/erwin.css dist/web/assets/erwin.css",
+    "build": "tsc -p tsconfig.json && mkdir -p dist/web/assets dist/worker/assets && cp web/assets/erwin.css dist/web/assets/erwin.css && cp worker/assets/erwin-avatar.png dist/worker/assets/erwin-avatar.png",
     "start": "node dist/main.js",
     "dev": "npm run build && node --watch dist/main.js",
     "test": "npm run build && node --test \"dist/tests/**/*.test.js\"",

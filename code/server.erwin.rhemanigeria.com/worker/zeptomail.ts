@@ -1,7 +1,8 @@
 import type { AppError } from '../common/errors.js';
+import { ERWIN_AVATAR_CID, getErwinAvatarInlineImage, type InlineImage } from './email-templates.js';
 export interface SendResult { status: 'sent' | 'ambiguous'; receipt?: string; }
 export interface EmailSender {
-  send(args: { to: string; subject: string; body: string; html?: string; idempotencyKey: string }): Promise<SendResult>;
+  send(args: { to: string; subject: string; body: string; html?: string; inlineImages?: InlineImage[]; idempotencyKey: string }): Promise<SendResult>;
   lookup?(idempotencyKey: string): Promise<{ status: 'sent' | 'failed' | 'unknown'; receipt?: string }>;
 }
 export class ZeptoMailAdapter implements EmailSender {
@@ -9,10 +10,26 @@ export class ZeptoMailAdapter implements EmailSender {
   private authHeader(): string {
     return `Zoho-enczapikey ${this.opts.token.replace(/^Zoho-enczapikey\s+/i, '')}`;
   }
-  async send(args: { to: string; subject: string; body: string; html?: string; idempotencyKey: string }): Promise<SendResult> {
+  async send(args: { to: string; subject: string; body: string; html?: string; inlineImages?: InlineImage[]; idempotencyKey: string }): Promise<SendResult> {
     const fetchFn = this.opts.fetchFn ?? fetch;
+    const inlineImages = args.inlineImages ?? (args.html?.includes(`cid:${ERWIN_AVATAR_CID}`) ? [getErwinAvatarInlineImage()] : undefined);
+    const payload: Record<string, unknown> = {
+      from: { name: this.opts.from.name, address: this.opts.from.address },
+      to: [{ email_address: { address: args.to } }],
+      subject: args.subject,
+      textbody: args.body,
+      htmlbody: args.html ?? `<p>${args.body}</p>`,
+    };
+    if (inlineImages && inlineImages.length > 0) {
+      payload.inline_images = inlineImages.map((img) => ({
+        cid: img.cid,
+        name: img.name,
+        mime_type: img.mimeType,
+        content: img.content,
+      }));
+    }
     let res: Response;
-    try { res = await fetchFn(this.opts.endpoint, { method: 'POST', headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json', 'Idempotency-Key': args.idempotencyKey }, body: JSON.stringify({ from: { name: this.opts.from.name, address: this.opts.from.address }, to: [{ email_address: { address: args.to } }], subject: args.subject, textbody: args.body, htmlbody: args.html ?? `<p>${args.body}</p>` }) }); }
+    try { res = await fetchFn(this.opts.endpoint, { method: 'POST', headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json', 'Idempotency-Key': args.idempotencyKey }, body: JSON.stringify(payload) }); }
     catch { return { status: 'ambiguous' }; }
     if (res.status >= 500 || !res.ok) return { status: 'ambiguous' }; // non-5xx also ambiguous: never assume delivery
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
