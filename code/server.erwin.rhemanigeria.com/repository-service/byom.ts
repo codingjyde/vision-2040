@@ -288,9 +288,10 @@ export function createPinnedFetch(pinned: { hostname: string; address: string; f
           const isNullBody = status === 101 || status === 204 || status === 205 || status === 304;
           if (isNullBody) res.resume();
           const webBody = isNullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+          const built = new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders });
           if (!settled) {
             settled = true;
-            resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
+            resolve(built);
           } else {
             res.destroy();
           }

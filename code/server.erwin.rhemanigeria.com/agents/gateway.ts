@@ -52,6 +52,7 @@ export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
 export const DEFAULT_TOTAL_BUDGET_MS = 50_000;
 class CooledAfterQueueError extends Error {}
 class QueueTimeoutError extends AppError { constructor() { super('provider_unavailable', 'Provider timeout'); } }
+class QueueFullError extends AppError { constructor() { super('rate_limited', 'Gateway queue full'); } }
 /** Attach the provider HTTP status so fallback decisions can distinguish retryable failures (404, 429, 5xx) from invalid requests (400). */
 export function providerError(status: number, message: string): AppError {
   const err = new AppError('provider_unavailable', message);
@@ -133,7 +134,7 @@ export class QueuedGateway implements Gateway {
   }
   private enqueue<T>(fn: (signal: AbortSignal) => Promise<T>, callerSignal?: AbortSignal, model?: string, deadline?: number): Promise<T> {
     // Queue bound checked BEFORE incrementing / accepting the request.
-    if (this.queuedCount >= this.maxQueue) throw new AppError('rate_limited', 'Gateway queue full');
+    if (this.queuedCount >= this.maxQueue) throw new QueueFullError();
     if (callerSignal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
     this.queuedCount++;
     const effectiveDeadline = deadline ?? this.now() + this.totalBudgetMs;
@@ -215,8 +216,8 @@ export class QueuedGateway implements Gateway {
         if (e instanceof CooledAfterQueueError) continue; // cooled while queued: try next model, not an error
         lastErr = e;
         if (req.signal?.aborted) throw e; // caller cancelled: never fall back
-        if (e instanceof QueueTimeoutError) {
-          // Local queue expiry is not a provider outage: skip cooldown & down status.
+        if (e instanceof QueueTimeoutError || e instanceof QueueFullError) {
+          // Local scheduling error is not a provider outage: skip cooldown & down status.
           if (i === models.length - 1 && !hasExternal) throw e;
           continue;
         }
@@ -239,19 +240,20 @@ export class QueuedGateway implements Gateway {
         }
         const buffered: DeltaMeta[] = [];
         try {
-          const result = await this.runWithTimeout((signal) => {
+          const result = await this.enqueue((signal) => {
             const attemptReq: ChatRequest = { ...req, model: fb.model, signal };
             if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); };
             return fb.gateway.chat(attemptReq);
-          }, req.signal, deadline);
+          }, req.signal, fbKey, deadline);
           if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
           this.cooldownUntil.delete(fbKey);
           this.setModelStatus('fallback');
           const redact = (s: string) => fb.apiKey && fb.apiKey.length >= 6 && s.includes(fb.apiKey) ? s.split(fb.apiKey).join('[redacted]') : s;
           return { ...result, text: redact(result.text), servingModel: redact(result.servingModel || fb.model), fallbackUsed: true };
         } catch (e) {
+          if (e instanceof CooledAfterQueueError) throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
           lastErr = e;
-          if (!req.signal?.aborted && isRetryableProviderError(e)) {
+          if (!req.signal?.aborted && !(e instanceof QueueTimeoutError) && !(e instanceof QueueFullError) && isRetryableProviderError(e)) {
             this.cool(fbKey);
             this.setModelStatus('down');
           }
@@ -259,7 +261,7 @@ export class QueuedGateway implements Gateway {
         }
       }
     }
-    const isBudgetErr = lastErr instanceof QueueTimeoutError || (lastErr instanceof AppError && /budget exhausted/i.test(lastErr.message));
+    const isBudgetErr = lastErr instanceof QueueTimeoutError || lastErr instanceof QueueFullError || (lastErr instanceof AppError && /budget exhausted/i.test(lastErr.message));
     if (lastErr && !isBudgetErr && isRetryableProviderError(lastErr)) this.setModelStatus('down');
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }
@@ -347,7 +349,7 @@ export class HttpGateway implements Gateway {
       if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
-    if (!res.ok) throw providerError(res.status, `Provider returned ${res.status}`);
+    if (!res.ok) { await res.body?.cancel().catch(() => undefined); throw providerError(res.status, `Provider returned ${res.status}`); }
     return readBoundedJson<T>(res);
   }
   async chat(req: ChatRequest): Promise<ChatResult> {
@@ -393,7 +395,7 @@ export class HttpGateway implements Gateway {
       if (signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
       throw new AppError('provider_unavailable', `Provider request failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
-    if (!res.ok) throw providerError(res.status, `Provider returned ${res.status}`);
+    if (!res.ok) { await res.body?.cancel().catch(() => undefined); throw providerError(res.status, `Provider returned ${res.status}`); }
     const contentType = res.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
       // Provider ignored stream:true and answered with plain JSON (byte-bounded).
