@@ -44,7 +44,8 @@ export class RateGate {
     }
   }
 }
-export interface QueuedGatewayOptions { fallbackModels?: string[]; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedEndpoint?: string; embedModel?: string; /** Per-model cooldown after a retryable failure, default 90s. */ cooldownMs?: number; /** Injectable clock for cooldown tests. */ now?: () => number; /** End-to-end budget across all fallback attempts, default 50s (inside the 60s worker lease). */ totalBudgetMs?: number; onModelStatus?: (status: 'available' | 'degraded' | 'down' | 'fallback') => void }
+export interface ExternalFallback { gateway: Gateway; endpoint: string; model: string }
+export interface QueuedGatewayOptions { fallbackModels?: string[]; externalFallback?: ExternalFallback; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedEndpoint?: string; embedModel?: string; /** Per-model cooldown after a retryable failure, default 90s. */ cooldownMs?: number; /** Injectable clock for cooldown tests. */ now?: () => number; /** End-to-end budget across all fallback attempts, default 50s (inside the 60s worker lease). */ totalBudgetMs?: number; onModelStatus?: (status: 'available' | 'degraded' | 'down' | 'fallback') => void }
 export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
 export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
 export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
@@ -69,6 +70,7 @@ export class QueuedGateway implements Gateway {
   private chain: Promise<void> = Promise.resolve();
   private queuedCount = 0;
   private readonly fallbackModels: string[];
+  private readonly externalFallback?: ExternalFallback | undefined;
   private readonly eventBus?: import('../common/events.js').EventBus | undefined;
   private readonly egressPolicy?: EgressPolicy | undefined;
   private readonly endpoint?: string | undefined;
@@ -82,6 +84,7 @@ export class QueuedGateway implements Gateway {
   private modelStatus: string | null = null;
   constructor(private readonly inner: Gateway, private readonly gate = new RateGate(), private readonly maxQueue = 50, private readonly timeoutMs = 10000, opts: QueuedGatewayOptions = {}) {
     this.fallbackModels = opts.fallbackModels ?? [];
+    this.externalFallback = opts.externalFallback;
     this.eventBus = opts.eventBus;
     this.egressPolicy = opts.egressPolicy;
     this.endpoint = opts.endpoint; this.embedEndpoint = opts.embedEndpoint; this.embedModel = opts.embedModel;
@@ -198,7 +201,28 @@ export class QueuedGateway implements Gateway {
         if (req.signal?.aborted) throw e; // caller cancelled: never fall back
         if (!isRetryableProviderError(e)) throw e; // request-specific (e.g. 400): global model status unchanged
         this.cool(model);
-        if (i === models.length - 1) { this.setModelStatus('down'); throw e; }
+        if (i === models.length - 1 && !this.externalFallback) { this.setModelStatus('down'); throw e; }
+      }
+    }
+    if (this.externalFallback && !req.signal?.aborted) {
+      const fb = this.externalFallback;
+      if (this.egressPolicy) {
+        validateEgress(this.egressPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+      }
+      const buffered: DeltaMeta[] = [];
+      try {
+        const result = await this.runWithTimeout((signal) => {
+          const attemptReq: ChatRequest = { ...req, model: fb.model, signal };
+          if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); };
+          return fb.gateway.chat(attemptReq);
+        }, req.signal, deadline);
+        if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
+        this.setModelStatus('fallback');
+        return { ...result, servingModel: result.servingModel || fb.model, fallbackUsed: true };
+      } catch (e) {
+        lastErr = e;
+        if (!req.signal?.aborted && isRetryableProviderError(e)) this.setModelStatus('down');
+        throw e;
       }
     }
     if (lastErr && isRetryableProviderError(lastErr)) this.setModelStatus('down');

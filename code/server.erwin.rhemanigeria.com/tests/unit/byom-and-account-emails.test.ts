@@ -220,6 +220,35 @@ test('BYOM API: approval flow, vault storage without key leakage, selection, rev
   await app.close();
 });
 
+import { QueuedGateway, RateGate, providerError } from '../../agents/gateway.js';
+
+test('QueuedGateway routes to separate externalFallback (OpenRouter) on retryable primary failure', async () => {
+  const calls: string[] = [];
+  const primary = {
+    chat: async () => { calls.push('primary'); throw providerError(429, 'rate limited'); },
+    embed: async () => [[0]],
+  };
+  const openrouter = {
+    chat: async () => { calls.push('openrouter'); return { text: 'fallback ok', servingModel: 'openai/gpt-6-luna' }; },
+    embed: async () => [[0]],
+  };
+  const gw = new QueuedGateway(primary, new RateGate(10, 10), 10, 5000, {
+    endpoint: 'https://integrate.api.nvidia.com/v1',
+    egressPolicy: {
+      approvedEndpoints: ['https://integrate.api.nvidia.com/v1', 'https://openrouter.ai/api/v1'],
+      approvedContentClasses: ['team'],
+      approvedModels: ['nvidia/primary', 'openai/gpt-6-luna'],
+      fallbackModels: [],
+    },
+    externalFallback: { gateway: openrouter, endpoint: 'https://openrouter.ai/api/v1', model: 'openai/gpt-6-luna' },
+  });
+  const res = await gw.chat({ messages: [{ role: 'user', content: 'hi' }], model: 'nvidia/primary', contentClass: 'team' });
+  assert.deepEqual(calls, ['primary', 'openrouter']);
+  assert.equal(res.text, 'fallback ok');
+  assert.equal(res.servingModel, 'openai/gpt-6-luna');
+  assert.equal(res.fallbackUsed, true);
+});
+
 test('Account email senders render and mask IPs cleanly via EmailSender', async () => {
   assert.equal(maskIpForEmail('197.210.45.67'), '197.210.xxx.xxx');
   assert.equal(maskIpForEmail(undefined), '—');
