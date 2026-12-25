@@ -3,6 +3,7 @@
 // sketch over migration 005; InMemoryConversationStore serves fixtures/tests.
 import { randomUUID } from 'node:crypto';
 import { notFound, conflict, validationError } from '../common/errors.js';
+import { hashDetail } from '../common/audit.js';
 import type { JobStore } from '../worker/jobs.js';
 import { enqueueJob } from '../worker/jobs.js';
 
@@ -12,6 +13,7 @@ export interface RequestRecord { id: string; conversationId: string; ownerId?: s
 export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
 export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string; operationKey?: string }
 export interface WriteFence { attemptToken?: string; jobStore?: JobStore }
+export interface SettlementAudit { actorAccountId: string; action: string; subjectType: string; correlationId: string; detail: unknown }
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 export function isUuid(v: unknown): v is string { return typeof v === 'string' && UUID_RE.test(v); }
 export function requireUuid(v: unknown, field: string): string { if (!isUuid(v)) throw validationError(`${field} must be a valid UUID`); return v; }
@@ -23,7 +25,7 @@ export interface ConversationStore {
   getOwned(id: string, ownerId: string): Promise<Conversation>;
   createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]): Promise<{ request: RequestRecord; replay: boolean }>;
   submitRequest?(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }): Promise<{ request: RequestRecord; replay: boolean; operation: OperationRecord }>;
-  completeResponse?(operationId: string, response: ResponseRecord, fence?: WriteFence): Promise<void>;
+  completeResponse?(operationId: string, response: ResponseRecord, fence?: WriteFence, audit?: SettlementAudit): Promise<void>;
   getRequestById(requestId: string): Promise<RequestRecord | null>;
   listOwned(ownerId: string): Promise<Conversation[]>;
   recordResponse(r: ResponseRecord, fence?: WriteFence): Promise<void>;
@@ -153,7 +155,7 @@ export class PgConversationStore implements ConversationStore {
   async getRequestById(requestId: string) { const { rows } = await this.pool.query('SELECT r.*, c.owner_id, resp.citations AS response_citations FROM requests r JOIN conversations c ON c.id = r.conversation_id LEFT JOIN responses resp ON resp.request_id = r.id AND resp.id = (SELECT id FROM responses WHERE request_id = r.id ORDER BY created_at DESC LIMIT 1) WHERE r.id=$1', [requestId]); if (!rows[0]) return null; const rec = mapRequest(rows[0]); if (!rec.sources?.length && Array.isArray(rows[0].response_citations)) rec.sources = citationDocumentIds(rows[0].response_citations); return rec; }
   async listOwned(ownerId: string) { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE owner_id=$1 ORDER BY created_at', [ownerId]); return rows.map(mapConversation); }
   private async checkFence(operationId: string, fence?: WriteFence) { if (!fence?.attemptToken) return; const { rows } = await this.pool.query("SELECT * FROM worker_jobs WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if (!rows[0]) throw conflict('Stale attempt token: job lease is no longer active'); }
-  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence) {
+  async completeResponse(operationId: string, response: ResponseRecord, fence?: WriteFence, audit?: SettlementAudit) {
     const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
     if (typeof connect !== 'function') { const op0 = await this.getOperationById(operationId); if (!op0) throw notFound('Operation not found'); if (op0.requestId !== response.requestId || op0.conversationId !== response.conversationId) throw validationError('Response request/conversation do not match the operation'); await this.checkFence(operationId, fence); await this.recordResponse(response); const existing = await this.responseForRequest(response.requestId); await this.updateOperation(operationId, { status: 'completed', responseId: existing?.id ?? response.id }, fence); if (fence?.attemptToken && fence.jobStore) { const job = op0.operationKey ? await fence.jobStore.findByOperationKey(op0.operationKey) : null; if (job) await fence.jobStore.complete(job.id, fence.attemptToken); } return; }
     const tx = await connect.call(this.pool);
@@ -182,8 +184,15 @@ export class PgConversationStore implements ConversationStore {
       }
       await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [response.requestId, JSON.stringify(citationDocumentIds(response.citations))]);
       await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND status NOT IN ($5, $6)', [operationId, 'completed', null, response.id, 'failed', 'completed']);
-      // Settle the locked job atomically in the SAME transaction.
+      // Settle the locked job and optional routing audit atomically in the SAME transaction.
       await settleJob();
+      if (audit) {
+        await tx.query(
+          `INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash)
+           VALUES ($1, $2, 'system', $3, $4, $5, NULL, $6, $7)`,
+          [randomUUID(), audit.actorAccountId, audit.action, audit.subjectType, response.id, audit.correlationId, hashDetail(audit.detail)],
+        );
+      }
       await tx.query('COMMIT');
     } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
   }

@@ -69,10 +69,22 @@ import { assertApprovedPolicy, loadPolicy, type AccessPolicy } from './repositor
 export { dispatchJob, type DispatchDeps, type DispatchResult } from './worker/dispatch.js';
 
 let eventBusRef: EventBus | undefined;
+function buildOpenRouterEgressPolicy(config: Config): EgressPolicy {
+  if (!config.openrouterBaseUrl || !config.openrouterFallbackModel) {
+    return { approvedEndpoints: [], approvedContentClasses: [], approvedModels: [], fallbackModels: [], providerApprovals: [] };
+  }
+  return {
+    approvedEndpoints: [config.openrouterBaseUrl],
+    approvedContentClasses: config.openrouterEgressContentClasses.filter((c) => c !== 'restricted'),
+    approvedModels: [config.openrouterFallbackModel],
+    fallbackModels: [],
+    providerApprovals: config.providerApprovals.filter((a) => a.provider.toLowerCase() === 'openrouter'),
+  };
+}
 function buildEgressPolicy(config: Config): EgressPolicy {
   if (config.fixtureMode) return fixtureEgressPolicy();
-  const endpoints = [...new Set([config.providerBaseUrl, config.embedBaseUrl, config.openrouterBaseUrl].filter((e): e is string => !!e))];
-  const models = [...new Set([config.chatModel, config.embedModel, ...config.fallbackModels, config.openrouterFallbackModel].filter((m): m is string => !!m))];
+  const endpoints = [...new Set([config.providerBaseUrl, config.embedBaseUrl].filter((e): e is string => !!e))];
+  const models = [...new Set([config.chatModel, config.embedModel, ...config.fallbackModels].filter((m): m is string => !!m))];
   return { approvedEndpoints: endpoints, approvedContentClasses: config.egressContentClasses.filter((c) => c !== 'restricted'), approvedModels: models, fallbackModels: config.fallbackModels, providerApprovals: config.providerApprovals };
 }
 let featureFlagService: FeatureFlagService | undefined;
@@ -88,6 +100,7 @@ function buildGateway(config: Config): Gateway | null {
     // passed through as if explicit.
     const egressPolicy = buildEgressPolicy(config);
     const http = new HttpGateway({ baseUrl: config.providerBaseUrl, ...(config.providerApiKey ? { apiKey: config.providerApiKey } : {}), ...(config.embedProviderBaseUrl ? { embedBaseUrl: config.embedProviderBaseUrl } : {}), ...(config.embedProviderApiKey ? { embedApiKey: config.embedProviderApiKey } : {}), chatModel: config.chatModel, embedModel: config.embedModel, streamingEnabled: async () => (featureFlagService ? featureFlagService.isEnabled('streaming_responses') : false), egressPolicy, endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}) });
+    const openrouterPolicy = buildOpenRouterEgressPolicy(config);
     const externalFallback = config.openrouterBaseUrl && config.openrouterApiKey && config.openrouterFallbackModel
       ? {
           gateway: new HttpGateway({
@@ -96,11 +109,12 @@ function buildGateway(config: Config): Gateway | null {
             chatModel: config.openrouterFallbackModel,
             embedModel: config.embedModel,
             streamingEnabled: async () => (featureFlagService ? featureFlagService.isEnabled('streaming_responses') : false),
-            egressPolicy,
+            egressPolicy: openrouterPolicy,
             endpoint: config.openrouterBaseUrl,
           }),
           endpoint: config.openrouterBaseUrl,
           model: config.openrouterFallbackModel,
+          egressPolicy: openrouterPolicy,
         }
       : undefined;
     return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, ...(externalFallback ? { externalFallback } : {}), egressPolicy, endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });

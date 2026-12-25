@@ -7,7 +7,10 @@
 // - Server-local inference endpoints are blocked unless explicitly allowed.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
 import type { Pool } from 'pg';
 import { AppError, conflict, forbidden, notFound, unavailable, validationError } from '../common/errors.js';
 import { hashDetail } from '../common/audit.js';
@@ -206,15 +209,78 @@ export function validateByomEndpoint(raw: string, opts: { allowPrivateEndpoints?
   return normalized;
 }
 
-export async function assertByomHostAllowed(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean } = {}): Promise<void> {
+export async function assertByomHostAllowed(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean } = {}): Promise<{ hostname: string; address: string; family: 4 | 6 }> {
   const normalized = validateByomEndpoint(raw, opts);
-  if (opts.allowPrivateEndpoints) return;
   const host = new URL(normalized).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isIP(host)) return; // already validated by validateByomEndpoint
+  const fam = isIP(host);
+  if (fam === 4 || fam === 6) return { hostname: host, address: host, family: fam };
   const addrs = await lookup(host, { all: true });
-  if (addrs.length === 0 || addrs.some((a) => isDisallowedIp(a.address))) {
+  if (addrs.length === 0 || (!opts.allowPrivateEndpoints && addrs.some((a) => isDisallowedIp(a.address)))) {
     throw validationError('BYOM endpoint resolved to a disallowed private or local address');
   }
+  const chosen = addrs[0]!;
+  return { hostname: host, address: chosen.address, family: chosen.family === 6 ? 6 : 4 };
+}
+
+/**
+ * Returns a fetch-compatible function pinned to a single pre-validated IP
+ * address while preserving TLS SNI and certificate verification for the
+ * original hostname. Eliminates DNS-rebinding TOCTOU between validation and connect.
+ */
+export function createPinnedFetch(pinned: { hostname: string; address: string; family: 4 | 6 }): typeof fetch {
+  return async (input, init = {}) => {
+    const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
+    const isHttps = url.protocol === 'https:';
+    if (url.hostname.toLowerCase().replace(/^\[|\]$/g, '') !== pinned.hostname) {
+      throw validationError('Pinned fetch refused unexpected hostname');
+    }
+    const headers: Record<string, string> = {};
+    if (init.headers) {
+      new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+    }
+    headers['host'] = url.host;
+    const reqFn = isHttps ? httpsRequest : httpRequest;
+    const bodyBuf = init.body === undefined || init.body === null
+      ? undefined
+      : typeof init.body === 'string'
+        ? Buffer.from(init.body, 'utf8')
+        : Buffer.isBuffer(init.body)
+          ? init.body
+          : Buffer.from(init.body as ArrayBuffer);
+    if (bodyBuf && !headers['content-length']) headers['content-length'] = String(bodyBuf.byteLength);
+
+    return new Promise<Response>((resolve, reject) => {
+      const req = reqFn({
+        protocol: url.protocol,
+        hostname: pinned.address,
+        port: url.port ? Number(url.port) : (isHttps ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method: init.method ?? 'GET',
+        headers,
+        family: pinned.family,
+        ...(isHttps ? { servername: pinned.hostname } : {}),
+        ...(init.signal ? { signal: init.signal } : {}),
+      }, (res) => {
+        const status = res.statusCode ?? 500;
+        if (init.redirect === 'error' && status >= 300 && status < 400) {
+          res.resume();
+          reject(new Error('Provider redirect rejected'));
+          return;
+        }
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          if (Array.isArray(v)) for (const item of v) respHeaders.append(k, item);
+          else respHeaders.set(k, v);
+        }
+        const webBody = status === 204 || status === 304 ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+        resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
+      });
+      req.on('error', reject);
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  };
 }
 
 export function canDraftWithByomTier(tier: ByomTier): boolean {

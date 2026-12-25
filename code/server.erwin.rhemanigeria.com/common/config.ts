@@ -35,6 +35,7 @@ export interface Config {
   openrouterBaseUrl: string | undefined;
   openrouterApiKey: string | undefined;
   openrouterFallbackModel: string | undefined;
+  openrouterEgressContentClasses: string[];
 }
 
 export const DEFAULT_OAUTH_ALLOWED_ORIGINS = [
@@ -172,5 +173,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     openrouterBaseUrl: env.OPENROUTER_BASE_URL || undefined,
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
     openrouterFallbackModel: env.OPENROUTER_FALLBACK_MODEL || undefined,
+    openrouterEgressContentClasses: (env.OPENROUTER_EGRESS_CONTENT_CLASSES ?? '').split(',').map((s) => s.trim()).filter((s) => s && s !== 'restricted'),
   };
 }

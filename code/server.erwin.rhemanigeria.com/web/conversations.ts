@@ -24,7 +24,7 @@ import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import { HttpGateway, type EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible, DEFAULT_TOTAL_BUDGET_MS } from '../agents/gateway.js';
-import { assertByomHostAllowed, decryptApiKey, type ByomStore } from '../repository-service/byom.js';
+import { assertByomHostAllowed, createPinnedFetch, decryptApiKey, type ByomStore } from '../repository-service/byom.js';
 import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
@@ -140,7 +140,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
               const byomTimer = setTimeout(() => byomCtl.abort(), byomAttemptMs);
               const byomSignal = AbortSignal.any([leaseCtl.signal, byomCtl.signal]);
               try {
-                await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
+                const pinned = await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
                 // Recheck flag, key active status, and whitelist immediately before dispatch.
                 const stillEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : false;
                 const stillActive = stillEnabled ? await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null) : null;
@@ -167,6 +167,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
                   embedModel: deps.byom.embedModel ?? currentWl.model,
                   egressPolicy: byomPolicy,
                   endpoint: currentWl.endpoint,
+                  fetchFn: createPinnedFetch(pinned),
                 });
                 const byomAgent = new ErwinAgent(byomGateway, byomPolicy, currentWl.endpoint, currentWl.model);
                 const byomAnswer = await byomAgent.answer(text, hits, { ...answerOpts, synthetic, signal: byomSignal, deadline: byomDeadline });
@@ -204,17 +205,22 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       servingTier = hits.length === 0 ? 'none' : 'default';
     }
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
-    if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
-    if (deps.byom?.audit && (servingTier === 'trusted' || servingTier === 'unverified')) {
-      void recordAudit(deps.byom.audit, {
-        actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.used',
-        subjectType: 'response', subjectId: resp.id, workstream: null, correlationId: requestId,
-      }, { servingModel: resp.servingModel, tier: servingTier, whitelistRevision }).catch(() => undefined);
-    } else if (deps.byom?.audit && answer.fallbackUsed) {
-      void recordAudit(deps.byom.audit, {
-        actorAccountId: op.ownerId, actorKind: 'system', action: 'fallback.used',
-        subjectType: 'response', subjectId: resp.id, workstream: null, correlationId: requestId,
-      }, { servingModel: resp.servingModel }).catch(() => undefined);
+    const settlementAudit = (servingTier === 'trusted' || servingTier === 'unverified')
+      ? { actorAccountId: op.ownerId, action: 'byom.used', subjectType: 'response', correlationId: requestId, detail: { servingModel: resp.servingModel, tier: servingTier, whitelistRevision } }
+      : answer.fallbackUsed
+        ? { actorAccountId: op.ownerId, action: 'fallback.used', subjectType: 'response', correlationId: requestId, detail: { servingModel: resp.servingModel } }
+        : undefined;
+    if (deps.store.completeResponse) {
+      await deps.store.completeResponse(operationId, resp, fence, settlementAudit);
+    } else {
+      await deps.store.recordResponse(resp);
+      await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence);
+      if (deps.byom?.audit && settlementAudit) {
+        void recordAudit(deps.byom.audit, {
+          actorAccountId: settlementAudit.actorAccountId, actorKind: 'system', action: settlementAudit.action,
+          subjectType: settlementAudit.subjectType, subjectId: resp.id, workstream: null, correlationId: settlementAudit.correlationId,
+        }, settlementAudit.detail).catch(() => undefined);
+      }
     }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
   } catch (e) {

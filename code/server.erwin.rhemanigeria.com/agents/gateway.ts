@@ -44,7 +44,7 @@ export class RateGate {
     }
   }
 }
-export interface ExternalFallback { gateway: Gateway; endpoint: string; model: string }
+export interface ExternalFallback { gateway: Gateway; endpoint: string; model: string; egressPolicy?: EgressPolicy }
 export interface QueuedGatewayOptions { fallbackModels?: string[]; externalFallback?: ExternalFallback; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedEndpoint?: string; embedModel?: string; /** Per-model cooldown after a retryable failure, default 90s. */ cooldownMs?: number; /** Injectable clock for cooldown tests. */ now?: () => number; /** End-to-end budget across all fallback attempts, default 50s (inside the 60s worker lease). */ totalBudgetMs?: number; onModelStatus?: (status: 'available' | 'degraded' | 'down' | 'fallback') => void }
 export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
 export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
@@ -216,8 +216,9 @@ export class QueuedGateway implements Gateway {
         if (this.now() >= deadline) {
           throw lastErr ?? new AppError('provider_unavailable', 'Provider budget exhausted');
         }
-        if (this.egressPolicy) {
-          validateEgress(this.egressPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+        const fbPolicy = fb.egressPolicy ?? this.egressPolicy;
+        if (fbPolicy) {
+          validateEgress(fbPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
         }
         const buffered: DeltaMeta[] = [];
         try {
