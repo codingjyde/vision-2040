@@ -310,8 +310,8 @@ export class InMemoryByomStore implements ByomStore {
     if (!task) throw notFound('BYOM approval task not found');
     if (task.status !== 'pending') throw conflict('BYOM approval task is already decided');
     const existingWl = await this.getWhitelistEntry(task.provider, task.model, task.endpoint);
-    if (input.decision === 'approve' && existingWl?.tier === 'blocked' && existingWl.updatedAt > task.createdAt) {
-      throw conflict('Model was blocked after this approval request was created; update the whitelist explicitly instead');
+    if (input.decision === 'approve' && existingWl?.tier === 'blocked') {
+      throw conflict('Model is currently blocked; update the whitelist explicitly to unblock it');
     }
     const now = new Date().toISOString();
     const tier: ByomTier = input.decision === 'approve' ? (input.tier ?? 'unverified') : 'blocked';
@@ -551,8 +551,8 @@ export class PgByomStore implements ByomStore {
         'SELECT tier, updated_at FROM byom_model_whitelist WHERE lower(provider) = lower($1) AND model = $2 AND endpoint = $3 FOR UPDATE',
         [row.provider, row.model, row.endpoint],
       );
-      if (input.decision === 'approve' && existingWl.rows[0]?.tier === 'blocked' && new Date(existingWl.rows[0].updated_at as string | Date).getTime() > new Date(row.created_at as string | Date).getTime()) {
-        throw conflict('Model was blocked after this approval request was created; update the whitelist explicitly instead');
+      if (input.decision === 'approve' && existingWl.rows[0]?.tier === 'blocked') {
+        throw conflict('Model is currently blocked; update the whitelist explicitly to unblock it');
       }
       const tier: ByomTier = input.decision === 'approve' ? (input.tier ?? 'unverified') : 'blocked';
       const classes = tier === 'blocked' ? [] : [...new Set((input.approvedContentClasses ?? []).map((c) => c.trim()).filter(Boolean))];

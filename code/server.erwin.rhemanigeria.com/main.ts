@@ -306,6 +306,7 @@ async function startWorker(config: Config) {
   const conversationDeps = attachAgent({
     store: pool ? new PgConversationStore(pool as never) : new InMemoryConversationStore(),
     jobs: store,
+    production: config.nodeEnv === 'production',
     eventBus: workerEventBus,
     featureFlags: featureFlagService,
     ...(pool && byomVaultKey ? { byom: { store: new PgByomStore(pool), vaultKey: byomVaultKey, audit: new PgAuditStore(pool), embedModel: config.embedModel, allowPrivateEndpoints: config.byomAllowPrivateEndpoints } } : {}),

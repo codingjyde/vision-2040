@@ -129,8 +129,9 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
         if (activeByom) {
           const wl = await deps.byom.store.getWhitelistEntry(activeByom.key.provider, activeByom.key.model, activeByom.key.endpoint).catch(() => null);
           const questionClass = deps.questionClass ?? 'team';
-          const classApproved = wl ? wl.approvedContentClasses.includes(questionClass) : false;
-          if (wl && (wl.tier === 'trusted' || wl.tier === 'unverified') && classApproved) {
+          const allClasses = [...new Set([questionClass, ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0)])];
+          const allClassesApproved = wl ? allClasses.every((c) => wl.approvedContentClasses.includes(c)) : false;
+          if (wl && (wl.tier === 'trusted' || wl.tier === 'unverified') && allClassesApproved) {
             const remainingMs = Math.max(0, deadline - Date.now());
             const byomAttemptMs = Math.min(15_000, Math.floor(remainingMs * 0.5));
             if (byomAttemptMs >= 500) {
@@ -140,42 +141,53 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
               const byomSignal = AbortSignal.any([leaseCtl.signal, byomCtl.signal]);
               try {
                 await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
-                const apiKey = decryptApiKey(activeByom.envelope, deps.byom.vaultKey, { accountId: op.ownerId, endpoint: activeByom.key.endpoint });
+                // Recheck flag, key active status, and whitelist immediately before dispatch.
+                const stillEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : false;
+                const stillActive = stillEnabled ? await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null) : null;
+                const currentWl = stillActive && stillActive.key.id === activeByom.key.id
+                  ? await deps.byom.store.getWhitelistEntry(stillActive.key.provider, stillActive.key.model, stillActive.key.endpoint).catch(() => null)
+                  : null;
+                if (!stillEnabled || !currentWl || (currentWl.tier !== 'trusted' && currentWl.tier !== 'unverified') || !allClasses.every((c) => currentWl.approvedContentClasses.includes(c))) {
+                  throw new Error('byom_state_changed');
+                }
+                const apiKey = decryptApiKey(stillActive!.envelope, deps.byom.vaultKey, { accountId: op.ownerId, endpoint: stillActive!.key.endpoint });
                 const byomPolicy: EgressPolicy = {
-                  approvedEndpoints: [wl.endpoint],
+                  approvedEndpoints: [currentWl.endpoint],
                   // Strict per-destination approval: never inherit default gateway classes.
-                  approvedContentClasses: wl.approvedContentClasses.filter((c) => c !== 'restricted'),
-                  approvedModels: [wl.model],
+                  approvedContentClasses: currentWl.approvedContentClasses.filter((c) => c !== 'restricted'),
+                  approvedModels: [currentWl.model],
                   fallbackModels: [],
                   ...(deps.syntheticOnly ? { syntheticOnly: true } : {}),
                   ...(deps.egressPolicy?.providerApprovals ? { providerApprovals: deps.egressPolicy.providerApprovals } : {}),
                 };
                 const byomGateway = new HttpGateway({
-                  baseUrl: wl.endpoint,
+                  baseUrl: currentWl.endpoint,
                   apiKey,
-                  chatModel: wl.model,
-                  embedModel: deps.byom.embedModel ?? wl.model,
+                  chatModel: currentWl.model,
+                  embedModel: deps.byom.embedModel ?? currentWl.model,
                   egressPolicy: byomPolicy,
-                  endpoint: wl.endpoint,
+                  endpoint: currentWl.endpoint,
                 });
-                const byomAgent = new ErwinAgent(byomGateway, byomPolicy, wl.endpoint, wl.model);
+                const byomAgent = new ErwinAgent(byomGateway, byomPolicy, currentWl.endpoint, currentWl.model);
                 const byomAnswer = await byomAgent.answer(text, hits, { ...answerOpts, synthetic, signal: byomSignal, deadline: byomDeadline });
-                const actualModel = byomAnswer.servingModel || wl.model;
+                const redactKey = (s: string) => apiKey.length >= 6 && s.includes(apiKey) ? s.split(apiKey).join('[redacted]') : s;
+                const actualModel = redactKey(byomAnswer.servingModel || currentWl.model);
                 answer = {
                   ...byomAnswer,
-                  servingModel: wl.tier === 'unverified' ? `${wl.provider}/${actualModel} (unverified)` : `${wl.provider}/${actualModel}`,
+                  text: redactKey(byomAnswer.text),
+                  servingModel: currentWl.tier === 'unverified' ? `${currentWl.provider}/${actualModel} (unverified)` : `${currentWl.provider}/${actualModel}`,
                 };
-                servingTier = wl.tier;
-                whitelistRevision = String(wl.revision);
+                servingTier = currentWl.tier;
+                whitelistRevision = String(currentWl.revision);
                 if (deps.byom.audit) {
-                  await recordAudit(deps.byom.audit, {
+                  void recordAudit(deps.byom.audit, {
                     actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.used',
                     subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
-                  }, { provider: wl.provider, model: actualModel, tier: wl.tier, whitelistRevision }).catch(() => undefined);
+                  }, { provider: currentWl.provider, model: actualModel, tier: currentWl.tier, whitelistRevision }).catch(() => undefined);
                 }
               } catch {
                 if (deps.byom.audit) {
-                  await recordAudit(deps.byom.audit, {
+                  void recordAudit(deps.byom.audit, {
                     actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
                     subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
                   }, { provider: wl.provider, model: wl.model, reason: 'byom_call_failed' }).catch(() => undefined);
@@ -185,7 +197,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
               }
             }
           } else if (deps.byom.audit) {
-            await recordAudit(deps.byom.audit, {
+            void recordAudit(deps.byom.audit, {
               actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
               subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
             }, { reason: !wl ? 'model_not_whitelisted' : wl.tier === 'blocked' ? 'model_blocked' : 'content_class_not_approved' }).catch(() => undefined);
