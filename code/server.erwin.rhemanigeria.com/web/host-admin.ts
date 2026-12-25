@@ -20,6 +20,8 @@ import { inviteByEmail, type ProvisionStore } from '../repository-service/provis
 import { PgIdentityStore } from '../repository-service/pg-stores.js';
 import { requireCsrf, errorEnvelope } from './http.js';
 import { redactHostPayload, isPublicFeatureKey } from './host-redact.js';
+import type { EmailSender } from '../worker/zeptomail.js';
+import { sendUserInvitedEmail, sendAccountSuspendedEmail, sendAccountReinstatedEmail } from '../worker/account-emails.js';
 
 export interface HostAccount { id: string; session?: { csrfToken: string; createdAt?: string } }
 export interface HostAdminDeps {
@@ -31,6 +33,8 @@ export interface HostAdminDeps {
   enabled?: boolean | undefined;
   hostAdminSessionTtlSeconds?: number;
   onFeatureToggled?: (key: string, enabled: boolean) => void;
+  emailSender?: EmailSender;
+  baseUrl?: string;
 }
 
 export function hostHeaders(req: FastifyRequest, reply: FastifyReply): void {
@@ -181,6 +185,16 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
       ...(inviteAudit ? { audit: inviteAudit } : {}),
     });
     if (!inviteAudit) await doAudit(req, account, 'user.invited', 'user', invited.id, { googleEmail: invited.googleEmail, reason });
+    if (deps.emailSender) {
+      void store.getUser(account.id).then((actor) => sendUserInvitedEmail(deps.emailSender, {
+        to: invited.googleEmail,
+        recipientName: invited.displayName ?? null,
+        roles,
+        invitedBy: actor?.googleEmail || account.id,
+        ...(deps.baseUrl ? { baseUrl: deps.baseUrl } : {}),
+        idempotencyKey: `user-invited:${invited.id}`,
+      })).catch(() => undefined);
+    }
     return send(reply, {
       id: invited.id, googleEmail: invited.googleEmail, displayName: invited.displayName ?? null,
       active: invited.active, subject: null, emailVerified: false, roles, workstreams: b.workstreams,
@@ -200,6 +214,15 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     const user = await (store as PgHostAdminStore).suspendUser(id, reason, account.id, ev);
     if (!ev) await doAudit(req, account, 'user.suspended', 'user', id, { reason });
     publishSafe(deps.eventBus, makeEvent('session.revoked', { accountId: id }));
+    if (deps.emailSender && user.googleEmail) {
+      void sendAccountSuspendedEmail(deps.emailSender, {
+        to: user.googleEmail,
+        recipientName: null,
+        reason,
+        ...(deps.baseUrl ? { baseUrl: deps.baseUrl } : {}),
+        idempotencyKey: `account-suspended:${id}:${req.id}`,
+      });
+    }
     return send(reply, user);
   });
   app.post('/api/host/users/:id/reinstate', async (req, reply) => {
@@ -208,6 +231,15 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     const ev = txAudit(req, account, 'user.reinstated', 'user', id, { reason });
     const user = await (store as PgHostAdminStore).reinstateUser(id, reason, account.id, ev);
     if (!ev) await doAudit(req, account, 'user.reinstated', 'user', id, { reason });
+    if (deps.emailSender && user.googleEmail) {
+      void sendAccountReinstatedEmail(deps.emailSender, {
+        to: user.googleEmail,
+        recipientName: null,
+        note: reason,
+        ...(deps.baseUrl ? { baseUrl: deps.baseUrl } : {}),
+        idempotencyKey: `account-reinstated:${id}:${req.id}`,
+      });
+    }
     return send(reply, user);
   });
   app.get('/api/host/users/:id/permissions/history', async (req, reply) => {

@@ -30,6 +30,8 @@ export interface Config {
   oauthAllowedOrigins: string[];
   gitRepoRoot: string;
   gitDraftWorktree: string;
+  byomVaultKey: string | undefined;
+  byomAllowPrivateEndpoints: boolean;
 }
 
 export const DEFAULT_OAUTH_ALLOWED_ORIGINS = [
@@ -156,5 +158,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oauthAllowedOrigins: parseAllowedOrigins(env.OAUTH_ALLOWED_ORIGINS),
     gitRepoRoot: env.GIT_REPO_ROOT || process.cwd(),
     gitDraftWorktree: env.GIT_DRAFT_WORKTREE || `${env.GIT_REPO_ROOT || process.cwd()}/.erwin-drafts`,
+    byomVaultKey: env.BYOM_VAULT_KEY || undefined,
+    byomAllowPrivateEndpoints: env.BYOM_ALLOW_PRIVATE_ENDPOINTS === 'true',
   };
 }

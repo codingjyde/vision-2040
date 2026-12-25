@@ -19,11 +19,13 @@ async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import(
 import type { JobStore } from '../worker/jobs.js';
 import { searchIndex, canRead } from '../retrieval/search.js';
 import type { IndexGeneration } from '../retrieval/generations.js';
-import type { ErwinAgent } from '../agents/agent.js';
+import { ErwinAgent } from '../agents/agent.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
-import type { EgressPolicy } from '../agents/gateway.js';
+import { HttpGateway, type EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible, DEFAULT_TOTAL_BUDGET_MS } from '../agents/gateway.js';
+import { decryptApiKey, type ByomStore } from '../repository-service/byom.js';
+import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
 import { filterResponsesForAccount, responseToView } from './response-filter.js';
@@ -51,6 +53,7 @@ export interface ConversationDeps {
   eventBus?: EventBus;
   featureFlags?: FeatureFlagService | undefined;
   production?: boolean;
+  byom?: { store: ByomStore; vaultKey?: Buffer | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined };
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -115,7 +118,58 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answer = await deps.agent.answer(text, hits, { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) });
+    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta: { sequence: number; chars: number }) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) };
+    let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
+    if (deps.byom && deps.byom.vaultKey && hits.length > 0) {
+      const byomEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : true;
+      if (byomEnabled) {
+        const activeByom = await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null);
+        if (activeByom) {
+          const wl = await deps.byom.store.getWhitelistEntry(activeByom.key.provider, activeByom.key.model, activeByom.key.endpoint).catch(() => null);
+          if (wl && (wl.tier === 'trusted' || wl.tier === 'unverified')) {
+            try {
+              const apiKey = decryptApiKey(activeByom.envelope, deps.byom.vaultKey);
+              const byomPolicy: EgressPolicy = {
+                approvedEndpoints: [wl.endpoint],
+                approvedContentClasses: deps.egressPolicy?.approvedContentClasses ?? ['team', 'workstream'],
+                approvedModels: [wl.model],
+                fallbackModels: [],
+                ...(deps.egressPolicy?.providerApprovals ? { providerApprovals: deps.egressPolicy.providerApprovals } : {}),
+              };
+              const byomGateway = new HttpGateway({
+                baseUrl: wl.endpoint,
+                apiKey,
+                chatModel: wl.model,
+                embedModel: deps.byom.embedModel ?? wl.model,
+                egressPolicy: byomPolicy,
+                endpoint: wl.endpoint,
+              });
+              const byomAgent = new ErwinAgent(byomGateway, byomPolicy, wl.endpoint, wl.model);
+              const byomAnswer = await byomAgent.answer(text, hits, answerOpts);
+              answer = {
+                ...byomAnswer,
+                servingModel: wl.tier === 'unverified' ? `${wl.provider}/${wl.model} (unverified)` : `${wl.provider}/${wl.model}`,
+              };
+            } catch {
+              if (deps.byom.audit) {
+                await recordAudit(deps.byom.audit, {
+                  actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
+                  subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
+                }, { provider: wl.provider, model: wl.model, reason: 'byom_call_failed' }).catch(() => undefined);
+              }
+            }
+          } else if (deps.byom.audit) {
+            await recordAudit(deps.byom.audit, {
+              actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
+              subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
+            }, { reason: wl ? 'model_blocked' : 'model_not_whitelisted' }).catch(() => undefined);
+          }
+        }
+      }
+    }
+    if (!answer) {
+      answer = await deps.agent.answer(text, hits, answerOpts);
+    }
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
     if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));

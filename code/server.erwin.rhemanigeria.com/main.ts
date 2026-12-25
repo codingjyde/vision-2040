@@ -39,7 +39,9 @@ import { PgApprovalStore } from './repository-service/approval.js';
 import { LocalGitWrite } from './repository-service/decision-draft.js';
 import { PgDashboardStore, FixtureGoalsSource, GitGoalsSource } from './repository-service/dashboard.js';
 import { PgNotificationStore } from './worker/task-notifications.js';
-import { ZeptoMailAdapter } from './worker/zeptomail.js';
+import { ZeptoMailAdapter, type EmailSender } from './worker/zeptomail.js';
+import { PgByomStore, parseVaultKey } from './repository-service/byom.js';
+import { registerByomRoutes, registerHostByomRoutes } from './web/byom.js';
 import { HttpGitHubBoundary } from './repository-service/git-publish.js';
 import { enqueuePublication } from './repository-service/git-publish.js';
 import { existsSync } from 'node:fs';
@@ -111,6 +113,20 @@ function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egr
   return { agent: new ErwinAgent(gateway, egress, endpoint, model), gateway, egress };
 }
 
+function buildEmailSender(config: Config): EmailSender | undefined {
+  if (!config.zeptomailEndpoint || !config.zeptomailToken || !config.zeptomailFromAddress) return undefined;
+  return new ZeptoMailAdapter({
+    endpoint: config.zeptomailEndpoint,
+    token: config.zeptomailToken,
+    from: { name: config.zeptomailFromName ?? 'Erwin', address: config.zeptomailFromAddress },
+  });
+}
+
+function buildByomVaultKey(config: Config): Buffer | undefined {
+  try { return parseVaultKey(config.byomVaultKey); }
+  catch (e) { console.error('BYOM vault key invalid; BYOM key storage/routing disabled:', e instanceof Error ? e.message : e); return undefined; }
+}
+
 async function startWeb(config: Config) {
   const app = Fastify({ logger: false, trustProxy: config.trustedProxies });
   let installError = false;
@@ -124,7 +140,13 @@ async function startWeb(config: Config) {
   let demoEventDeps: { store: import('./repository-service/conversations.js').ConversationStore; approvalStore?: import('./repository-service/approval.js').ApprovalStore; requireAccount: (req: import('fastify').FastifyRequest) => Promise<{ id: string }> } | undefined;
   registerHealthRoutes(app, pool, { nodeEnv: config.nodeEnv, policyPath: resolvePolicyPath(), migrationsDir: join(process.cwd(), 'dist', 'migrations'), installError: () => installError });
   try {
+  const emailSender = buildEmailSender(config);
+  const byomVaultKey = buildByomVaultKey(config);
+  const byomStore = pool ? new PgByomStore(pool) : undefined;
+  const hostAdminBaseUrl = config.oauthAllowedOrigins.find((o) => o.includes('host.')) ?? undefined;
+  const appBaseUrl = config.oauthAllowedOrigins.find((o) => !o.includes('host.') && o.startsWith('https://')) ?? config.publicBaseUrl;
   if (pool && config.googleClientId && config.googleClientSecret) {
+    const authHostStore = new PgHostAdminStore(pool);
     registerAuthRoutes(app, {
       identityStore: new PgIdentityStore(pool),
       audit: new PgAuditStore(pool),
@@ -132,6 +154,7 @@ async function startWeb(config: Config) {
       sessionTtlSeconds: config.sessionTtlSeconds,
       redirectUri: config.googleRedirectUri, allowedOrigins: config.oauthAllowedOrigins,
       cookieSecure: config.nodeEnv === 'production', eventBus,
+      ...(emailSender ? { emailSender, isHostAdmin: (id: string) => authHostStore.hasActiveHostAdmin(id), baseUrl: appBaseUrl, ...(hostAdminBaseUrl ? { hostBaseUrl: hostAdminBaseUrl } : {}) } : {}),
     });
   }
   if (pool) (app as unknown as { bindingStore: PgBindingStore }).bindingStore = new PgBindingStore(pool);
@@ -214,7 +237,29 @@ async function startWeb(config: Config) {
   // demoEventDeps when set, otherwise conversation recheck fails closed.
   registerEventRoutes(app, { bus: eventBus, store: demoEventDeps?.store, approvalStore: demoEventDeps?.approvalStore, featureFlags: featureFlagService, requireAccount: demoEventDeps ? demoEventDeps.requireAccount : sessionAccountResolver(new PgIdentityStore(pool as never)) });
   if (pool && config.hostAdminEnabled === true) {
-    registerHostAdminRoutes(app, { store: new PgHostAdminStore(pool), inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, onFeatureToggled: (key) => featureFlagService?.invalidate(key), requireAccount: sessionAccountResolver(new PgIdentityStore(pool)) });
+    const hostAdminStore = new PgHostAdminStore(pool);
+    registerHostAdminRoutes(app, { store: hostAdminStore, inviteStore: new PgIdentityStore(pool), audit: new PgAuditStore(pool), enabled: config.hostAdminEnabled === true, hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds, eventBus, onFeatureToggled: (key) => featureFlagService?.invalidate(key), requireAccount: sessionAccountResolver(new PgIdentityStore(pool)), ...(emailSender ? { emailSender, baseUrl: appBaseUrl } : {}) });
+    if (byomStore) {
+      registerHostByomRoutes(app, {
+        store: byomStore,
+        audit: new PgAuditStore(pool),
+        hasActiveHostAdmin: (id) => hostAdminStore.hasActiveHostAdmin(id),
+        requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+        hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds,
+        allowPrivateEndpoints: config.byomAllowPrivateEndpoints,
+        enabled: true,
+      });
+    }
+  }
+  if (pool && byomStore) {
+    registerByomRoutes(app, {
+      store: byomStore,
+      vaultKey: byomVaultKey,
+      featureFlags: featureFlagService,
+      audit: new PgAuditStore(pool),
+      allowPrivateEndpoints: config.byomAllowPrivateEndpoints,
+      requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
+    });
   }
   if (pool) registerPublicFeatureRoutes(app, { store: new PgHostAdminStore(pool) });
   } catch (e) {
@@ -255,10 +300,13 @@ async function startWorker(config: Config) {
   const loadBinding = pool
     ? (id: string) => new PgBindingStore(pool).loadBinding(id)
     : async () => { throw new AppError('unavailable', 'No binding store configured for worker'); };
+  const byomVaultKey = buildByomVaultKey(config);
   const conversationDeps = attachAgent({
     store: pool ? new PgConversationStore(pool as never) : new InMemoryConversationStore(),
     jobs: store,
     eventBus: workerEventBus,
+    featureFlags: featureFlagService,
+    ...(pool && byomVaultKey ? { byom: { store: new PgByomStore(pool), vaultKey: byomVaultKey, audit: new PgAuditStore(pool), embedModel: config.embedModel } } : {}),
     policy: policy ?? { version: '', status: '', approval_record: null, default_effect: 'deny', workstreams: [], roles: {}, decision_authorities: {}, access_classes: {}, write_rules: [], workflow: {} },
     canRead,
     getGeneration: () => cachedGeneration,

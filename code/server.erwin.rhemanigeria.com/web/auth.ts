@@ -10,6 +10,8 @@ import { InMemoryPendingLogins } from '../repository-service/identity.js';
 import { privateHeaders, setCookie, clearCookie, readCookies, safeEqual } from './http.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { isAllowedOrigin } from '../common/config.js';
+import type { EmailSender } from '../worker/zeptomail.js';
+import { sendHostAdminLoginEmail } from '../worker/account-emails.js';
 
 export interface AuthDeps {
   identityStore: IdentityStore;
@@ -19,6 +21,10 @@ export interface AuthDeps {
   sessionTtlSeconds: number;
   redirectUri: string; cookieSecure: boolean; eventBus?: EventBus;
   allowedOrigins?: string[];
+  emailSender?: EmailSender;
+  isHostAdmin?: (accountId: string) => Promise<boolean>;
+  baseUrl?: string;
+  hostBaseUrl?: string;
 }
 
 export function requestOrigin(req: FastifyRequest, allowedOrigins: readonly string[] | undefined): string | undefined {
@@ -87,6 +93,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     }
     const session = await deps.identityStore.createSession(account.id, deps.sessionTtlSeconds);
     try { await deps.identityStore.touchLastLogin?.(account.id); } catch { /* best-effort: never fail login */ }
+    if (deps.emailSender && deps.isHostAdmin && account.googleEmail) {
+      void deps.isHostAdmin(account.id).then((isAdmin) => {
+        if (!isAdmin) return;
+        return sendHostAdminLoginEmail(deps.emailSender, {
+          to: account.googleEmail,
+          recipientName: account.displayName ?? null,
+          ip: req.ip,
+          correlationId: req.id,
+          ...(deps.hostBaseUrl ? { hostBaseUrl: deps.hostBaseUrl } : {}),
+          ...(deps.baseUrl ? { avatarBaseUrl: deps.baseUrl } : {}),
+          idempotencyKey: `host-login:${session.id}`,
+        });
+      }).catch(() => undefined);
+    }
     setCookie(reply, 'erwin_session', session.id, deps.sessionTtlSeconds, deps.cookieSecure);
     setCookie(reply, 'erwin-csrf', session.csrfToken, deps.sessionTtlSeconds, deps.cookieSecure, false);
     clearCookie(reply, 'erwin_pending', deps.cookieSecure);
