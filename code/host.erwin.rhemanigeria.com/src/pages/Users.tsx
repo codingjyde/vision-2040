@@ -32,6 +32,8 @@ function ConfirmDialog({ kind, user, onCancel, onConfirm, busy, error }: {
   );
 }
 
+const PAGE_SIZE = 10;
+
 const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' | 'suspended' | undefined =>
   s === 'active' || s === 'suspended' ? s : undefined;
 
@@ -42,7 +44,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'suspended'>('all');
   const [cursor, setCursor] = useState<string | undefined>();
-  const [cursorUsed, setCursorUsed] = useState(false);
+  const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'suspend' | 'reinstate'; user: HostUser } | null>(null);
@@ -54,8 +56,8 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended' }, cur?: string) => {
     setLoading(true); setError(null);
     try {
-      const res = await api.listUsers({ ...filters, cursor: cur });
-      setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur); setCursorUsed(cur !== undefined);
+      const res = await api.listUsers({ ...filters, limit: PAGE_SIZE, cursor: cur });
+      setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur);
       if (!filters.search && !filters.status && !cur) {
         const d = res.items.map((u) => deriveUserStatus(u));
         setCounts({
@@ -80,9 +82,20 @@ export function UsersPage({ api }: { api: ApiClient }) {
 
   function applyFilters(nextStatus: typeof statusFilter = statusFilter) {
     setStatusFilter(nextStatus);
+    setCursorStack([]);
     void load({ search: search.trim() || undefined, status: apiStatusFor(nextStatus) }, undefined);
   }
-  function goNext() { if (nextCursor) void load(currentFilters(), nextCursor); }
+  function goNext() {
+    if (!nextCursor) return;
+    setCursorStack((prev) => [...prev, cursor]);
+    void load(currentFilters(), nextCursor);
+  }
+  function goPrev() {
+    if (cursorStack.length === 0) return;
+    const prevCursor = cursorStack[cursorStack.length - 1];
+    setCursorStack((prev) => prev.slice(0, -1));
+    void load(currentFilters(), prevCursor);
+  }
 
   async function doConfirm(reason: string) {
     if (!confirm) return;
@@ -160,7 +173,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               aria-label="Search users"
               placeholder="Search name, email, or role..."
               value={search}
-              onChange={(e) => { setSearch(e.target.value); setCursor(undefined); setCursorUsed(false); }}
+              onChange={(e) => { setSearch(e.target.value); setCursor(undefined); setCursorStack([]); }}
             />
           </div>
           <div className="seg-tabs" role="tablist" aria-label="Filter users by status">
@@ -196,7 +209,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
                   <tr>
                     <th scope="col">User</th>
                     <th scope="col" className="col-tight">Status</th>
-                    <th scope="col">Roles &amp; workstreams</th>
                     <th scope="col" className="col-tight">Last active</th>
                     <th scope="col" className="col-tight numeric">Actions</th>
                   </tr>
@@ -204,7 +216,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
                 <tbody>
                   {visibleUsers.map((user) => {
                     const st = deriveUserStatus(user);
-                    const activeRoles = user.roles.filter((r) => r.active);
                     const lastCol = st === 'Invited / Pending'
                       ? `Invited ${formatDateTime(user.createdAt).slice(0, 11)}`
                       : formatDateTime(user.lastActiveAt ?? user.lastLoginAt);
@@ -220,19 +231,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
                           </button>
                         </th>
                         <td className="col-tight"><StatusBadge status={st} /></td>
-                        <td>
-                          {activeRoles.length ? (
-                            <div className="users-role-list">
-                              {activeRoles.map((r) => (
-                                <span key={r.id} className="chip">
-                                  {r.workstream ? `${r.role} · ${r.workstream}` : r.role}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="note">No active grants</span>
-                          )}
-                        </td>
                         <td className="col-tight mono-cell">{lastCol}</td>
                         <td className="col-tight numeric">
                           <div className="controls users-actions">
@@ -268,12 +266,13 @@ export function UsersPage({ api }: { api: ApiClient }) {
                 </tbody>
               </table>
             </div>
-            {cursorUsed || nextCursor ? (
-              <div className="table-pagination">
-                <span className="note">{cursorUsed ? 'Showing a later page.' : `Showing ${visibleUsers.length} users`}</span>
-                {nextCursor ? <button className="button secondary small" type="button" onClick={goNext}>Next</button> : null}
+            <div className="table-pagination">
+              <span className="note">Page {cursorStack.length + 1}</span>
+              <div className="controls">
+                <button className="button secondary small" type="button" onClick={goPrev} disabled={cursorStack.length === 0}>Previous</button>
+                <button className="button secondary small" type="button" onClick={goNext} disabled={!nextCursor}>Next</button>
               </div>
-            ) : null}
+            </div>
           </>
         ) : null}
       </div>

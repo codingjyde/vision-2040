@@ -26,10 +26,8 @@ describe('UsersPage', () => {
     expect(await screen.findByText('ada@example.org')).toBeInTheDocument();
     expect(screen.getAllByText('Invited / Pending').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Suspended').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('editor')).toBeInTheDocument();
-    expect(screen.getAllByText('No active grants').length).toBeGreaterThanOrEqual(1);
     const headers = screen.getAllByRole('columnheader');
-    expect(headers.map((h) => h.textContent)).toEqual(['User', 'Status', 'Roles & workstreams', 'Last active', 'Actions']);
+    expect(headers.map((h) => h.textContent)).toEqual(['User', 'Status', 'Last active', 'Actions']);
   });
 
   it('applies search and status tab filters and shows the Next button', async () => {
@@ -38,7 +36,7 @@ describe('UsersPage', () => {
     await screen.findByText('ada@example.org');
     await userEvent.type(screen.getByLabelText('Search users'), 'ada');
     await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: undefined });
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: undefined });
     expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
   });
 
@@ -50,9 +48,9 @@ describe('UsersPage', () => {
     await userEvent.type(screen.getByLabelText('Search users'), 'ada');
     expect(api.listUsers).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: undefined });
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: undefined });
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: '2' });
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: '2' });
   });
 
   it('shows an empty state', async () => {
