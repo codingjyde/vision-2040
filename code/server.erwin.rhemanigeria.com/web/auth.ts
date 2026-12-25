@@ -93,6 +93,9 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {
     }
     const session = await deps.identityStore.createSession(account.id, deps.sessionTtlSeconds);
     try { await deps.identityStore.touchLastLogin?.(account.id); } catch { /* best-effort: never fail login */ }
+    if (claims.picture && deps.identityStore.updateAvatarUrl) {
+      try { await deps.identityStore.updateAvatarUrl(account.id, claims.picture); } catch { /* best-effort */ }
+    }
     if (deps.emailSender && deps.isHostAdmin && account.googleEmail) {
       void deps.isHostAdmin(account.id).then((isAdmin) => {
         if (!isAdmin) return;

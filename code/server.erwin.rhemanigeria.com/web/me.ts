@@ -30,6 +30,6 @@ export function registerMeRoutes(app: FastifyInstance, deps: MeDeps): void {
         throw unavailable('Binding lookup unavailable');
       }
     }
-    return reply.send({ id: account.id, email: account.googleEmail, displayName: account.displayName ?? null, roles, workstreams, active: true });
+    return reply.send({ id: account.id, email: account.googleEmail, displayName: account.displayName ?? null, avatarUrl: account.avatarUrl ?? null, roles, workstreams, active: true });
   });
 }

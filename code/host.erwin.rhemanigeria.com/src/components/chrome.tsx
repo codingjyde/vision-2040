@@ -21,12 +21,20 @@ function initialsOf(label: string): string {
 
 export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
   const [label, setLabel] = useState('Signed in');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const client = useMemo(() => api ?? createApiClient(), [api]);
   useEffect(() => {
     let cancelled = false;
     void client.getMe().then(
-      (me) => { if (!cancelled) setLabel(me.displayName || me.email); },
+      (me) => {
+        if (!cancelled) {
+          setLabel(me.displayName || me.email);
+          setAvatarUrl(me.avatarUrl ?? null);
+          setAvatarFailed(false);
+        }
+      },
       () => { /* keep fallback; access gate handles auth state */ },
     );
     return () => { cancelled = true; };
@@ -44,7 +52,17 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
         <span className="brand-host">host.erwin.rhemanigeria.com</span>
       </span>
       <span className="header-account">
-        <span className="account-avatar" aria-hidden="true">{initialsOf(label)}</span>
+        {avatarUrl && !avatarFailed ? (
+          <img
+            className="account-avatar account-avatar--img"
+            src={avatarUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() => setAvatarFailed(true)}
+          />
+        ) : (
+          <span className="account-avatar" aria-hidden="true">{initialsOf(label)}</span>
+        )}
         <span className="account-meta">
           <span className="header-identity">{label}</span>
           <span className="account-role">Host Admin</span>

@@ -13,7 +13,7 @@ export interface IdentityProvider {
   buildAuthorizationUrl(opts: { redirectUri: string }): Promise<{ url: URL; state: string; nonce: string; codeVerifier: string }>;
   exchangeCallback(opts: { callbackUrl: string; state: string; nonce: string; codeVerifier: string }): Promise<VerifiedClaims>;
 }
-export interface VerifiedClaims { issuer: string; subject: string; email: string; emailVerified: boolean; }
+export interface VerifiedClaims { issuer: string; subject: string; email: string; emailVerified: boolean; picture?: string | null; }
 
 export function generatePkce(): { codeVerifier: string; codeChallenge: string } {
   const codeVerifier = randomBytes(32).toString('base64url');
@@ -50,7 +50,8 @@ export class GoogleOidcProvider implements IdentityProvider {
     if (!c?.sub || c.iss !== 'https://accounts.google.com' || c.email_verified !== true || typeof c.email !== "string") {
       throw unauthenticated('Unverified identity claims');
     }
-    return { issuer: String(c.iss), subject: String(c.sub), email: c.email as string, emailVerified: true };
+    const picture = typeof c.picture === 'string' && c.picture.startsWith('https://') ? c.picture : null;
+    return { issuer: String(c.iss), subject: String(c.sub), email: c.email as string, emailVerified: true, picture };
   }
 }
 
@@ -78,7 +79,7 @@ export class InMemoryPendingLogins {
   }
 }
 
-export interface AccountRecord { id: string; issuer: string | null; subject: string | null; googleEmail: string; emailVerified: boolean; active: boolean; approvalRecord: string | null; displayName?: string | null; }
+export interface AccountRecord { id: string; issuer: string | null; subject: string | null; googleEmail: string; emailVerified: boolean; active: boolean; approvalRecord: string | null; displayName?: string | null; avatarUrl?: string | null; }
 export interface SessionRecord { id: string; accountId: string; csrfToken: string; createdAt: string; expiresAt: string; revokedAt: string | null; }
 
 export interface IdentityStore {
@@ -94,6 +95,7 @@ export interface IdentityStore {
   findSession(id: string): Promise<SessionRecord | null>;
   revokeSession(id: string): Promise<void>;
   touchLastLogin?(accountId: string): Promise<void>;
+  updateAvatarUrl?(accountId: string, avatarUrl: string): Promise<void>;
   touchLastActive?(accountId: string): Promise<void>;
   revokeAllSessions?(accountId: string): Promise<void>;
 }

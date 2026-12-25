@@ -43,7 +43,7 @@ export interface HostUserDetail extends HostUser {
   documentReadGrants: { id: string; documentPath: string; active: boolean }[];
   sessionCount: number;
 }
-export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
+export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; }
 export interface ListUsersQuery { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
 export interface PagedResponse<T> { items: T[]; nextCursor?: string; total?: number; }
 export type ListUsersResponse = PagedResponse<HostUser>;

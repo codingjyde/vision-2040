@@ -19,7 +19,7 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   constructor(private readonly pool: pg.Pool) {}
 
   private toAccount(r: Row): AccountRecord {
-    return { id: s(r, 'id'), issuer: n(r, 'issuer'), subject: n(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record'), displayName: 'display_name' in r ? n(r, 'display_name') : null };
+    return { id: s(r, 'id'), issuer: n(r, 'issuer'), subject: n(r, 'subject'), googleEmail: s(r, 'google_email'), emailVerified: b(r, 'email_verified'), active: b(r, 'active'), approvalRecord: n(r, 'approval_record'), displayName: 'display_name' in r ? n(r, 'display_name') : null, avatarUrl: 'avatar_url' in r ? n(r, 'avatar_url') : null };
   }
   private toSession(r: Row): SessionRecord {
     return { id: s(r, 'id'), accountId: s(r, 'account_id'), csrfToken: s(r, 'csrf_token'), createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : s(r, 'created_at'), expiresAt: r.expires_at instanceof Date ? r.expires_at.toISOString() : s(r, 'expires_at'), revokedAt: r.revoked_at instanceof Date ? r.revoked_at.toISOString() : n(r, 'revoked_at') };
@@ -128,6 +128,9 @@ export class PgIdentityStore implements IdentityStore, ProvisionStore {
   }
   async revokeSession(id: string): Promise<void> {
     await this.pool.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [id]);
+  }
+  async updateAvatarUrl(accountId: string, avatarUrl: string): Promise<void> {
+    await this.pool.query('UPDATE accounts SET avatar_url = $2 WHERE id = $1', [accountId, avatarUrl]);
   }
   async touchLastLogin(accountId: string): Promise<void> {
     await this.pool.query('UPDATE accounts SET last_login_at = now() WHERE id = $1', [accountId]);

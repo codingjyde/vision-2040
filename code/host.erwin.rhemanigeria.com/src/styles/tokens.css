@@ -482,6 +482,7 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   background: rgba(255, 255, 255, 0.14); color: #FFFFFF;
   font-size: 0.75rem; font-weight: 700; flex-shrink: 0;
 }
+.account-avatar--img { object-fit: cover; display: block; }
 .account-meta { display: grid; line-height: 1.2; text-align: left; }
 .account-role { font-size: 0.7rem; color: rgba(255, 255, 255, 0.72); font-weight: 500; }
 .button.ghost-light {
