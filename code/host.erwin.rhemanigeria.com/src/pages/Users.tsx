@@ -32,7 +32,8 @@ function ConfirmDialog({ kind, user, onCancel, onConfirm, busy, error }: {
   );
 }
 
-const PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [5, 10, 25, 50] as const;
 
 const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' | 'suspended' | undefined =>
   s === 'active' || s === 'suspended' ? s : undefined;
@@ -40,6 +41,7 @@ const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' |
 export function UsersPage({ api }: { api: ApiClient }) {
   const [users, setUsers] = useState<HostUser[]>([]);
   const [counts, setCounts] = useState<{ total: number; active: number; invited: number; suspended: number } | null>(null);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'suspended'>('all');
@@ -53,10 +55,10 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
 
-  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended' }, cur?: string) => {
+  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended' }, cur?: string, limit: number = pageSize) => {
     setLoading(true); setError(null);
     try {
-      const res = await api.listUsers({ ...filters, limit: PAGE_SIZE, cursor: cur });
+      const res = await api.listUsers({ ...filters, limit, cursor: cur });
       setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur);
       if (!filters.search && !filters.status && !cur) {
         const d = res.items.map((u) => deriveUserStatus(u));
@@ -71,30 +73,46 @@ export function UsersPage({ api }: { api: ApiClient }) {
       if (e instanceof ApiError && e.status === 401) { redirectToLogin(); return; }
       setError(e instanceof ApiError ? e.message : 'Could not load users.');
     } finally { setLoading(false); }
-  }, [api]);
+  }, [api, pageSize]);
 
   const currentFilters = useCallback(() => ({
     search: search.trim() || undefined,
     status: apiStatusFor(statusFilter),
   }), [search, statusFilter]);
 
-  useEffect(() => { void load({}, undefined); }, [load]);
+  useEffect(() => { void load({}, undefined, DEFAULT_PAGE_SIZE); }, [load]);
 
   function applyFilters(nextStatus: typeof statusFilter = statusFilter) {
     setStatusFilter(nextStatus);
     setCursorStack([]);
-    void load({ search: search.trim() || undefined, status: apiStatusFor(nextStatus) }, undefined);
+    void load({ search: search.trim() || undefined, status: apiStatusFor(nextStatus) }, undefined, pageSize);
+  }
+  function changePageSize(nextSize: number) {
+    setPageSize(nextSize);
+    setCursorStack([]);
+    void load(currentFilters(), undefined, nextSize);
   }
   function goNext() {
     if (!nextCursor) return;
     setCursorStack((prev) => [...prev, cursor]);
-    void load(currentFilters(), nextCursor);
+    void load(currentFilters(), nextCursor, pageSize);
   }
   function goPrev() {
     if (cursorStack.length === 0) return;
     const prevCursor = cursorStack[cursorStack.length - 1];
     setCursorStack((prev) => prev.slice(0, -1));
-    void load(currentFilters(), prevCursor);
+    void load(currentFilters(), prevCursor, pageSize);
+  }
+  function goToPage(targetPage: number) {
+    const currentPage = cursorStack.length + 1;
+    if (targetPage === currentPage) return;
+    if (targetPage === currentPage + 1 && nextCursor) { goNext(); return; }
+    if (targetPage < currentPage) {
+      const targetIdx = targetPage - 1;
+      const targetCursor = cursorStack[targetIdx];
+      setCursorStack((prev) => prev.slice(0, targetIdx));
+      void load(currentFilters(), targetCursor, pageSize);
+    }
   }
 
   async function doConfirm(reason: string) {
@@ -266,13 +284,70 @@ export function UsersPage({ api }: { api: ApiClient }) {
                 </tbody>
               </table>
             </div>
-            <div className="table-pagination">
-              <span className="note">Page {cursorStack.length + 1}</span>
-              <div className="controls">
-                <button className="button secondary small" type="button" onClick={goPrev} disabled={cursorStack.length === 0}>Previous</button>
-                <button className="button secondary small" type="button" onClick={goNext} disabled={!nextCursor}>Next</button>
-              </div>
-            </div>
+            {(() => {
+              const currentPage = cursorStack.length + 1;
+              const startIdx = visibleUsers.length === 0 ? 0 : cursorStack.length * pageSize + 1;
+              const endIdx = visibleUsers.length === 0 ? 0 : startIdx + visibleUsers.length - 1;
+              const total = displayCounts.total;
+              const totalPages = Math.max(currentPage + (nextCursor ? 1 : 0), Math.ceil(total / pageSize) || 1);
+              const pages: number[] = [];
+              for (let p = 1; p <= Math.min(totalPages, 5); p++) pages.push(p);
+              return (
+                <div className="pager-bar">
+                  <div className="pager-meta">
+                    <span className="note">
+                      Showing <strong>{startIdx}&ndash;{endIdx}</strong> of <strong>{total}</strong> users
+                    </span>
+                    <label className="pager-size-label" htmlFor="users-page-size">
+                      <span className="note">Rows per page</span>
+                      <select
+                        id="users-page-size"
+                        className="pager-size-select"
+                        value={pageSize}
+                        onChange={(e) => changePageSize(Number(e.target.value))}
+                      >
+                        {PAGE_SIZE_OPTIONS.map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <nav className="pager-controls" aria-label="Pagination">
+                    <button
+                      className="pager-btn"
+                      type="button"
+                      onClick={goPrev}
+                      disabled={cursorStack.length === 0}
+                    >
+                      &#x2039; Previous
+                    </button>
+                    {pages.map((p) => {
+                      const reachable = p <= currentPage || (p === currentPage + 1 && Boolean(nextCursor));
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          className={`pager-page${p === currentPage ? ' is-current' : ''}`}
+                          aria-current={p === currentPage ? 'page' : undefined}
+                          disabled={!reachable}
+                          onClick={() => goToPage(p)}
+                        >
+                          {p}
+                        </button>
+                      );
+                    })}
+                    <button
+                      className="pager-btn"
+                      type="button"
+                      onClick={goNext}
+                      disabled={!nextCursor}
+                    >
+                      Next &#x203A;
+                    </button>
+                  </nav>
+                </div>
+              );
+            })()}
           </>
         ) : null}
       </div>

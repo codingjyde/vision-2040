@@ -669,3 +669,88 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   border-color: #B8CBE8;
   color: var(--erwin-navy);
 }
+
+/* Stitch pagination bar */
+.pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--erwin-line);
+  background: var(--erwin-white);
+  flex-wrap: wrap;
+}
+.pager-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.pager-size-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 400;
+}
+.pager-size-select {
+  width: auto;
+  min-width: 58px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--erwin-line);
+  border-radius: 6px;
+  background: var(--erwin-white);
+  font-size: 0.8rem;
+  color: var(--erwin-ink);
+}
+.pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--erwin-line);
+  border-radius: 6px;
+  background: var(--erwin-white);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--erwin-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pager-btn:disabled {
+  color: var(--erwin-muted);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.pager-page {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--erwin-line);
+  border-radius: 6px;
+  background: var(--erwin-white);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--erwin-ink);
+  cursor: pointer;
+}
+.pager-page.is-current {
+  background: var(--erwin-navy);
+  border-color: var(--erwin-navy);
+  color: #FFFFFF;
+}
+.pager-page:disabled:not(.is-current) {
+  color: var(--erwin-muted);
+  opacity: 0.65;
+  cursor: not-allowed;
+}

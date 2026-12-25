@@ -37,7 +37,7 @@ describe('UsersPage', () => {
     await userEvent.type(screen.getByLabelText('Search users'), 'ada');
     await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
     expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: undefined });
-    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Next/ })).toBeInTheDocument();
   });
 
   it('typing does not fetch; Next uses nextCursor; tab click returns to page 1', async () => {
@@ -49,7 +49,7 @@ describe('UsersPage', () => {
     expect(api.listUsers).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
     expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: undefined });
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.click(screen.getByRole('button', { name: /Next/ }));
     expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', limit: 10, cursor: '2' });
   });
 
