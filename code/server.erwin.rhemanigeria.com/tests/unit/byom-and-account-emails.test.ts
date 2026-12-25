@@ -122,7 +122,7 @@ test('BYOM API: approval flow, vault storage without key leakage, selection, rev
     method: 'POST',
     url: '/api/byom/keys',
     headers: { ...csrfHeaders, 'x-account-id': 'user-2' },
-    payload: { provider: 'openrouter', model: 'openai/gpt-test', endpoint: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-other' },
+    payload: { provider: 'openrouter', model: 'openai/gpt-test', endpoint: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-other-9999' },
   });
   assert.equal(req2.statusCode, 202);
   assert.equal(req2.json().created, false);
@@ -213,7 +213,7 @@ test('BYOM API: approval flow, vault storage without key leakage, selection, rev
     method: 'POST',
     url: '/api/byom/keys',
     headers: { ...csrfHeaders, 'x-account-id': 'user-1' },
-    payload: { provider: 'bad', model: 'bad-model', endpoint: 'https://bad.example/v1', apiKey: 'sk-bad-9999' },
+    payload: { provider: 'bad', model: 'bad-model', endpoint: 'https://bad.example/v1', apiKey: 'sk-bad-999999' },
   });
   assert.equal(blocked.statusCode, 403);
 

@@ -121,6 +121,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const googleRedirectUri = env.GOOGLE_REDIRECT_URI ?? 'http://127.0.0.1:3000/auth/google/callback';
   requireHttpUrl(publicBaseUrl, 'PUBLIC_BASE_URL');
   requireHttpUrl(googleRedirectUri, 'GOOGLE_REDIRECT_URI');
+  if (env.OPENROUTER_BASE_URL) {
+    requireHttpUrl(env.OPENROUTER_BASE_URL, 'OPENROUTER_BASE_URL');
+    if (production && new URL(env.OPENROUTER_BASE_URL).protocol !== 'https:') {
+      throw validationError('OPENROUTER_BASE_URL must use HTTPS in production');
+    }
+  }
   const demoMode = env.ERWIN_DEMO_MODE === '1';
   if (demoMode && production) throw validationError('ERWIN_DEMO_MODE is forbidden in production');
   if (env.FIXTURE_MODE === 'true' && production) throw validationError('FIXTURE_MODE is forbidden in production');

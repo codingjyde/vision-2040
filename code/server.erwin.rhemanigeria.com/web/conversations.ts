@@ -179,12 +179,6 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
                 };
                 servingTier = currentWl.tier;
                 whitelistRevision = String(currentWl.revision);
-                if (deps.byom.audit) {
-                  void recordAudit(deps.byom.audit, {
-                    actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.used',
-                    subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
-                  }, { provider: currentWl.provider, model: actualModel, tier: currentWl.tier, whitelistRevision }).catch(() => undefined);
-                }
               } catch {
                 if (deps.byom.audit) {
                   void recordAudit(deps.byom.audit, {
@@ -211,6 +205,17 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     }
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
     if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
+    if (deps.byom?.audit && (servingTier === 'trusted' || servingTier === 'unverified')) {
+      void recordAudit(deps.byom.audit, {
+        actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.used',
+        subjectType: 'response', subjectId: resp.id, workstream: null, correlationId: requestId,
+      }, { servingModel: resp.servingModel, tier: servingTier, whitelistRevision }).catch(() => undefined);
+    } else if (deps.byom?.audit && answer.fallbackUsed) {
+      void recordAudit(deps.byom.audit, {
+        actorAccountId: op.ownerId, actorKind: 'system', action: 'fallback.used',
+        subjectType: 'response', subjectId: resp.id, workstream: null, correlationId: requestId,
+      }, { servingModel: resp.servingModel }).catch(() => undefined);
+    }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
   } catch (e) {
     await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' }, job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined);

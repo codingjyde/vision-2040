@@ -13,7 +13,7 @@ export function routePersona(query: string): Persona {
   if (/\b(governance|decision|approv\w*|policy|authority)\b/.test(q)) return 'governance';
   return 'general';
 }
-export interface AgentAnswer { text: string; persona: Persona; servingModel: string; citations: SearchHit['citation'][]; degraded: boolean }
+export interface AgentAnswer { text: string; persona: Persona; servingModel: string; citations: SearchHit['citation'][]; degraded: boolean; fallbackUsed?: boolean }
 // Restrictiveness order: restricted is most restrictive, then workstream, then team.
 const CLASS_RANK = ['team', 'workstream', 'restricted'];
 export function mostRestrictiveClass(hits: SearchHit[]): string | undefined {
@@ -46,6 +46,6 @@ export class ErwinAgent {
         { role: 'user', content: `${query}\n\nPassages:\n${passages || '(none)'}` },
       ], model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}), ...(opts.onDelta ? { onDelta: opts.onDelta } : {}), ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.deadline !== undefined ? { deadline: opts.deadline } : {}), ...(opts.leaseExpiresAt !== undefined ? { leaseExpiresAt: opts.leaseExpiresAt } : {}),
     });
-    return { text: result.text, persona: routePersona(query), servingModel: result.servingModel, citations: hits.map((h) => h.citation), degraded: Boolean(opts.degraded) };
+    return { text: result.text, persona: routePersona(query), servingModel: result.servingModel, citations: hits.map((h) => h.citation), degraded: Boolean(opts.degraded), ...(result.fallbackUsed ? { fallbackUsed: true } : {}) };
   }
 }

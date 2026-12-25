@@ -109,6 +109,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     const model = reqString(b, 'model');
     const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: !deps.production && deps.allowPrivateEndpoints === true, requireHttps: deps.production === true });
     const apiKey = reqString(b, 'apiKey');
+    if (apiKey.length < 12) throw validationError('apiKey must be at least 12 characters');
     const label = typeof b.label === 'string' && b.label.trim() ? b.label.trim() : null;
     const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim() : null;
 

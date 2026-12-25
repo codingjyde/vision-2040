@@ -173,12 +173,17 @@ export class QueuedGateway implements Gateway {
     // supply a lease-derived deadline, e.g. from processRequestJob, so embed,
     // queue wait and every fallback attempt share one budget).
     const deadline = this.effectiveDeadline(req.deadline, req.leaseExpiresAt);
+    const hasExternal = Boolean(this.externalFallback);
+    const primaryDeadline = hasExternal
+      ? Math.max(this.now() + 500, deadline - Math.min(10_000, Math.floor(Math.max(0, deadline - this.now()) * 0.35)))
+      : deadline;
     const models = [...new Set([req.model, ...this.fallbackModels].filter((m): m is string => !!m))];
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
       const model = models[i]!;
       if (this.isCooled(model)) continue;
       if (req.signal?.aborted) throw new AppError('provider_unavailable', 'Provider timeout');
+      if (this.now() >= primaryDeadline && hasExternal) break;
       // Re-validate egress per candidate model, including restricted
       // approval: a fallback model must independently pass validateEgress
       // before any network call is made to it. Egress/policy errors never
@@ -190,7 +195,7 @@ export class QueuedGateway implements Gateway {
       // to the caller, so partial deltas from a failed attempt never leak.
       const buffered: DeltaMeta[] = [];
       try {
-        const result = await this.enqueue((signal) => { const attemptReq: ChatRequest = { ...req, model, signal }; if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); }; return this.inner.chat(attemptReq); }, req.signal, model, deadline);
+        const result = await this.enqueue((signal) => { const attemptReq: ChatRequest = { ...req, model, signal }; if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); }; return this.inner.chat(attemptReq); }, req.signal, model, primaryDeadline);
         if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
         this.cooldownUntil.delete(model);
         this.setModelStatus(i > 0 ? 'fallback' : 'available');
@@ -201,31 +206,42 @@ export class QueuedGateway implements Gateway {
         if (req.signal?.aborted) throw e; // caller cancelled: never fall back
         if (!isRetryableProviderError(e)) throw e; // request-specific (e.g. 400): global model status unchanged
         this.cool(model);
-        if (i === models.length - 1 && !this.externalFallback) { this.setModelStatus('down'); throw e; }
+        if (i === models.length - 1 && !hasExternal) { this.setModelStatus('down'); throw e; }
       }
     }
     if (this.externalFallback && !req.signal?.aborted) {
       const fb = this.externalFallback;
-      if (this.egressPolicy) {
-        validateEgress(this.egressPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
-      }
-      const buffered: DeltaMeta[] = [];
-      try {
-        const result = await this.runWithTimeout((signal) => {
-          const attemptReq: ChatRequest = { ...req, model: fb.model, signal };
-          if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); };
-          return fb.gateway.chat(attemptReq);
-        }, req.signal, deadline);
-        if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
-        this.setModelStatus('fallback');
-        return { ...result, servingModel: result.servingModel || fb.model, fallbackUsed: true };
-      } catch (e) {
-        lastErr = e;
-        if (!req.signal?.aborted && isRetryableProviderError(e)) this.setModelStatus('down');
-        throw e;
+      const fbKey = `external:${fb.endpoint}:${fb.model}`;
+      if (!this.isCooled(fbKey)) {
+        if (this.now() >= deadline) {
+          throw lastErr ?? new AppError('provider_unavailable', 'Provider budget exhausted');
+        }
+        if (this.egressPolicy) {
+          validateEgress(this.egressPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+        }
+        const buffered: DeltaMeta[] = [];
+        try {
+          const result = await this.runWithTimeout((signal) => {
+            const attemptReq: ChatRequest = { ...req, model: fb.model, signal };
+            if (req.onDelta) attemptReq.onDelta = (meta) => { buffered.push(meta); };
+            return fb.gateway.chat(attemptReq);
+          }, req.signal, deadline);
+          if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
+          this.cooldownUntil.delete(fbKey);
+          this.setModelStatus('fallback');
+          return { ...result, servingModel: result.servingModel || fb.model, fallbackUsed: true };
+        } catch (e) {
+          lastErr = e;
+          if (!req.signal?.aborted && isRetryableProviderError(e)) {
+            this.cool(fbKey);
+            this.setModelStatus('down');
+          }
+          throw e;
+        }
       }
     }
-    if (lastErr && isRetryableProviderError(lastErr)) this.setModelStatus('down');
+    const isBudgetErr = lastErr instanceof AppError && /budget exhausted/i.test(lastErr.message);
+    if (lastErr && !isBudgetErr && isRetryableProviderError(lastErr)) this.setModelStatus('down');
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }
   async embed(req: EmbedRequest): Promise<number[][]> {
