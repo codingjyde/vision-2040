@@ -20,40 +20,38 @@ function stubApi(overrides: Partial<ApiClient> = {}): ApiClient {
 }
 
 describe('UsersPage', () => {
-  it('renders rows with derived status, dashes for null dates and role chips', async () => {
+  it('renders rows with derived status, role chips, and screenshot column headers', async () => {
     render(<UsersPage api={stubApi()} />);
     expect(await screen.findByText('ada@example.org')).toBeInTheDocument();
-    expect(screen.getByText('Invited / Pending')).toBeInTheDocument();
-    expect(screen.getAllByText('Suspended').length).toBeGreaterThanOrEqual(2); // badge + filter option
+    expect(screen.getAllByText('Invited / Pending').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Suspended').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('editor')).toBeInTheDocument();
-    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getByText('No active grants')).toBeInTheDocument();
     const headers = screen.getAllByRole('columnheader');
-    expect(headers.map((h) => h.textContent)).toEqual(['Email', 'Status', 'Sign-up date', 'Last login', 'Last active', 'Active roles', 'Actions']);
+    expect(headers.map((h) => h.textContent)).toEqual(['User', 'Status', 'Roles & workstreams', 'Last active', 'Actions']);
   });
 
-  it('applies search and status filters and shows the Next button', async () => {
+  it('applies search and status tab filters and shows the Next button', async () => {
     const api = stubApi({ listUsers: vi.fn(async () => ({ items: [user], nextCursor: '2' })) });
     render(<UsersPage api={api} />);
     await screen.findByText('ada@example.org');
-    await userEvent.type(screen.getByLabelText(/Search by email/), 'ada');
-    await userEvent.selectOptions(screen.getByLabelText('Status'), 'active');
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', role: undefined, cursor: undefined });
+    await userEvent.type(screen.getByLabelText('Search users'), 'ada');
+    await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: undefined });
     expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
   });
 
-  it('typing does not fetch; Next uses nextCursor; Search returns to page 1', async () => {
+  it('typing does not fetch; Next uses nextCursor; tab click returns to page 1', async () => {
     const api = stubApi({ listUsers: vi.fn(async () => ({ items: [user], nextCursor: '2' })) });
     render(<UsersPage api={api} />);
     await screen.findByText('ada@example.org');
     expect(api.listUsers).toHaveBeenCalledTimes(1);
-    await userEvent.type(screen.getByLabelText(/Search by email/), 'ada');
-    await userEvent.selectOptions(screen.getByLabelText('Status'), 'active');
+    await userEvent.type(screen.getByLabelText('Search users'), 'ada');
     expect(api.listUsers).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Active' }));
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: undefined });
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', role: undefined, cursor: '2' });
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', role: undefined, cursor: undefined });
+    expect(api.listUsers).toHaveBeenLastCalledWith({ search: 'ada', status: 'active', cursor: '2' });
   });
 
   it('shows an empty state', async () => {

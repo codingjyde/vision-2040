@@ -632,3 +632,37 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   line-height: 1.45;
 }
 @media (max-width: 960px) { .audit-split { grid-template-columns: minmax(0, 1fr); } }
+
+/* Users & Access Control toolbar */
+.users-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+.users-search-wrap { flex: 0 1 280px; min-width: 200px; }
+.users-showing { margin-left: auto; white-space: nowrap; }
+.users-state { padding: 16px; }
+.users-role-list { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
+.users-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+.users-suspend-btn { color: #93000A; border-color: #F5B5B0; }
+.users-cell-primary { font-weight: 600; color: var(--ink); }
+.seg-tabs { display: inline-flex; gap: 4px; align-items: center; }
+.seg-tab {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg-tab.is-active {
+  background: #E2EBF8;
+  border-color: #B8CBE8;
+  color: var(--navy);
+}

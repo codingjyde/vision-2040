@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, deriveUserStatus, formatDateTime, type ApiClient, type HostUser, type InviteRoleInput } from '../api/client';
-import { navigate } from '../router';
-import { Dialog, Panel, PageHead, StatStrip, StatusBadge } from '../components/ui';
+import { navigate, redirectToLogin } from '../router';
+import { Dialog, PageHead, StatusBadge } from '../components/ui';
 
 interface RoleRow { role: string; workstream: string; documentType: string; }
 const emptyRoleRow = (): RoleRow => ({ role: '', workstream: '', documentType: '' });
@@ -32,12 +32,14 @@ function ConfirmDialog({ kind, user, onCancel, onConfirm, busy, error }: {
   );
 }
 
+const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' | 'suspended' | undefined =>
+  s === 'active' || s === 'suspended' ? s : undefined;
+
 export function UsersPage({ api }: { api: ApiClient }) {
   const [users, setUsers] = useState<HostUser[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<'active' | 'suspended' | ''>('');
-  const [role, setRole] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'suspended'>('all');
   const [cursor, setCursor] = useState<string | undefined>();
   const [cursorUsed, setCursorUsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -48,29 +50,28 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
 
-  // Fetch only on explicit actions (initial load, Search, Next, and
-  // post-mutation refreshes). Typing in a filter never fetches; changing
-  // any filter resets the cursor so the next explicit fetch is page 1.
-  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended'; role?: string }, cur?: string) => {
+  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended' }, cur?: string) => {
     setLoading(true); setError(null);
     try {
       const res = await api.listUsers({ ...filters, cursor: cur });
       setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur); setCursorUsed(cur !== undefined);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) { redirectToLogin(); return; }
       setError(e instanceof ApiError ? e.message : 'Could not load users.');
     } finally { setLoading(false); }
   }, [api]);
 
   const currentFilters = useCallback(() => ({
     search: search.trim() || undefined,
-    status: status || undefined,
-    role: role.trim() || undefined,
-  }), [search, status, role]);
+    status: apiStatusFor(statusFilter),
+  }), [search, statusFilter]);
 
-  // Initial page only; filter state is read at action time, not via effects.
   useEffect(() => { void load({}, undefined); }, [load]);
 
-  function applyFilters() { void load(currentFilters(), undefined); }
+  function applyFilters(nextStatus: typeof statusFilter = statusFilter) {
+    setStatusFilter(nextStatus);
+    void load({ search: search.trim() || undefined, status: apiStatusFor(nextStatus) }, undefined);
+  }
   function goNext() { if (nextCursor) void load(currentFilters(), nextCursor); }
 
   async function doConfirm(reason: string) {
@@ -82,90 +83,165 @@ export function UsersPage({ api }: { api: ApiClient }) {
       setConfirm(null);
       await load(currentFilters(), cursor);
     } catch (e) {
-      // Includes self-lockout: server 403 "Cannot suspend your own account".
       setActionError(e instanceof ApiError ? e.message : 'The action did not complete.');
     } finally { setActionBusy(false); }
   }
 
   const derived = users.map((u) => deriveUserStatus(u));
   const countOf = (s: string) => derived.filter((d) => d === s).length;
+  const visibleUsers = statusFilter === 'invited'
+    ? users.filter((u) => deriveUserStatus(u) === 'Invited / Pending')
+    : users;
 
   return (
     <div className="stack">
-      <PageHead title="Users" note="Every user account. Select an email to see their detail.">
+      <PageHead
+        title="Users & Access Control"
+        note="Manage workspace invitations, workstream role grants, suspensions, and point-in-time permission history."
+      >
         <button className="button" type="button" onClick={() => setInviteOpen(true)}>+ Invite user</button>
       </PageHead>
 
-      <StatStrip items={[
-        { label: 'Users on this page', value: users.length },
-        { label: 'Active on this page', value: countOf('Active') },
-        { label: 'Suspended on this page', value: countOf('Suspended') },
-        { label: 'Pending on this page', value: countOf('Invited / Pending') },
-      ]} />
+      <dl className="stat-strip">
+        <div className="stat stat--with-pill">
+          <div><dt>Total users</dt><dd>{users.length}</dd></div>
+          <span className="status neutral">All accounts</span>
+        </div>
+        <div className="stat stat--with-pill">
+          <div><dt>Active</dt><dd>{countOf('Active')}</dd></div>
+          <span className="status approved">Verified</span>
+        </div>
+        <div className="stat stat--with-pill">
+          <div><dt>Invited / Pending</dt><dd>{countOf('Invited / Pending')}</dd></div>
+          <span className="status proposed">Awaiting SSO</span>
+        </div>
+        <div className="stat stat--with-pill">
+          <div><dt>Suspended</dt><dd>{countOf('Suspended')}</dd></div>
+          <span className="status rejected">Revoked</span>
+        </div>
+      </dl>
 
       {invitedEmail ? (
         <p role="status" aria-live="polite" className="banner banner--status">Invited {invitedEmail}.</p>
       ) : null}
 
-      <Panel id="users-heading" title="All users">
-        <form className="filter-bar" onSubmit={(e) => { e.preventDefault(); applyFilters(); }}>
-          <div className="field field--grow">
-            <label htmlFor="user-search">Search by email or id</label>
-            <input id="user-search" type="search" value={search} onChange={(e) => { setSearch(e.target.value); setCursor(undefined); setCursorUsed(false); }} />
+      <div className="panel audit-table-panel">
+        <form
+          className="users-toolbar"
+          onSubmit={(e) => { e.preventDefault(); applyFilters(); }}
+        >
+          <div className="audit-search-wrap users-search-wrap">
+            <svg className="audit-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              id="user-search"
+              className="audit-search"
+              type="search"
+              aria-label="Search users"
+              placeholder="Search name, email, or role..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setCursor(undefined); setCursorUsed(false); }}
+            />
           </div>
-          <div className="field field--narrow">
-            <label htmlFor="user-status">Status</label>
-            <select id="user-status" value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setCursor(undefined); setCursorUsed(false); }}>
-              <option value="">All</option>
-              <option value="active">Active</option>
-              <option value="suspended">Suspended</option>
-            </select>
+          <div className="seg-tabs" role="tablist" aria-label="Filter users by status">
+            {([
+              ['all', `All (${users.length})`],
+              ['active', 'Active'],
+              ['invited', 'Invited'],
+              ['suspended', 'Suspended'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === key}
+                className={`seg-tab${statusFilter === key ? ' is-active' : ''}`}
+                onClick={() => applyFilters(key)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="field field--narrow">
-            <label htmlFor="user-role">Role</label>
-            <input id="user-role" value={role} onChange={(e) => { setRole(e.target.value); setCursor(undefined); setCursorUsed(false); }} placeholder="Role name" />
-          </div>
-          <button className="button" type="submit">Search</button>
+          <span className="note users-showing">Showing {visibleUsers.length} of {users.length}</span>
         </form>
 
-        {loading ? <p role="status">Loading users…</p> : null}
-        {error ? <p role="alert" className="form-error">{error}</p> : null}
-        {!loading && !error && users.length === 0 ? <p role="status" className="note">No users match these filters.</p> : null}
-        {!loading && !error && users.length > 0 ? (
+        {loading ? <p role="status" className="users-state">Loading users…</p> : null}
+        {error ? <p role="alert" className="form-error users-state">{error}</p> : null}
+        {!loading && !error && visibleUsers.length === 0 ? <p role="status" className="note users-state">No users match these filters.</p> : null}
+        {!loading && !error && visibleUsers.length > 0 ? (
           <>
             <div className="table-scroll">
               <table className="users-table">
                 <thead>
                   <tr>
-                    <th scope="col">Email</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Sign-up date</th>
-                    <th scope="col">Last login</th>
-                    <th scope="col">Last active</th>
-                    <th scope="col">Active roles</th>
-                    <th scope="col">Actions</th>
+                    <th scope="col">User</th>
+                    <th scope="col" className="col-tight">Status</th>
+                    <th scope="col">Roles &amp; workstreams</th>
+                    <th scope="col" className="col-tight">Last active</th>
+                    <th scope="col" className="col-tight numeric">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((user) => {
-                    const status = deriveUserStatus(user);
+                  {visibleUsers.map((user) => {
+                    const st = deriveUserStatus(user);
+                    const activeRoles = user.roles.filter((r) => r.active);
+                    const lastCol = st === 'Invited / Pending'
+                      ? `Invited ${formatDateTime(user.createdAt).slice(0, 11)}`
+                      : formatDateTime(user.lastActiveAt ?? user.lastLoginAt);
                     return (
-                      <tr key={user.id}>
+                      <tr key={user.id} onClick={() => navigate(`/users/${encodeURIComponent(user.id)}`)} style={{ cursor: 'pointer' }}>
                         <th scope="row">
-                          <button type="button" className="link-button" onClick={() => navigate(`/users/${encodeURIComponent(user.id)}`)}>{user.googleEmail}</button>
+                          <button
+                            type="button"
+                            className="link-button users-cell-primary"
+                            onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
+                          >
+                            {user.googleEmail}
+                          </button>
                         </th>
-                        <td><StatusBadge status={status} /></td>
-                        <td>{formatDateTime(user.createdAt)}</td>
-                        <td>{formatDateTime(user.lastLoginAt)}</td>
-                        <td>{formatDateTime(user.lastActiveAt)}</td>
-                        <td>{user.roles.filter((r) => r.active).length
-                          ? user.roles.filter((r) => r.active).map((r) => <span key={r.id} className="chip">{r.role}</span>)
-                          : '—'}</td>
+                        <td className="col-tight"><StatusBadge status={st} /></td>
                         <td>
-                          <div className="controls">
-                            {user.active
-                              ? <button className="button secondary small" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'suspend', user }); }}>Suspend</button>
-                              : <button className="button secondary small" type="button" onClick={() => { setActionError(null); setConfirm({ kind: 'reinstate', user }); }}>Reinstate</button>}
+                          {activeRoles.length ? (
+                            <div className="users-role-list">
+                              {activeRoles.map((r) => (
+                                <span key={r.id} className="chip">
+                                  {r.workstream ? `${r.role} · ${r.workstream}` : r.role}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="note">No active grants</span>
+                          )}
+                        </td>
+                        <td className="col-tight mono-cell">{lastCol}</td>
+                        <td className="col-tight numeric">
+                          <div className="controls users-actions">
+                            <button
+                              className="button secondary small"
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
+                            >
+                              Details
+                            </button>
+                            {user.active ? (
+                              <button
+                                className="button secondary small users-suspend-btn"
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setActionError(null); setConfirm({ kind: 'suspend', user }); }}
+                              >
+                                Suspend
+                              </button>
+                            ) : (
+                              <button
+                                className="button secondary small"
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setActionError(null); setConfirm({ kind: 'reinstate', user }); }}
+                              >
+                                Reinstate
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -174,11 +250,15 @@ export function UsersPage({ api }: { api: ApiClient }) {
                 </tbody>
               </table>
             </div>
-            {cursorUsed ? <p className="note">Showing a later page. Search again to return to the first page.</p> : null}
-            {nextCursor ? <div><button className="button secondary" type="button" onClick={goNext}>Next</button></div> : null}
+            {cursorUsed || nextCursor ? (
+              <div className="table-pagination">
+                <span className="note">{cursorUsed ? 'Showing a later page.' : `Showing ${visibleUsers.length} users`}</span>
+                {nextCursor ? <button className="button secondary small" type="button" onClick={goNext}>Next</button> : null}
+              </div>
+            ) : null}
           </>
         ) : null}
-      </Panel>
+      </div>
 
       {inviteOpen ? (
         <Dialog titleId="invite-heading" title="Invite user" drawer onClose={() => setInviteOpen(false)}>
