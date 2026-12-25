@@ -24,7 +24,7 @@ import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import { HttpGateway, type EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible, DEFAULT_TOTAL_BUDGET_MS } from '../agents/gateway.js';
-import { assertByomHostAllowed, decryptApiKey, keyringFromSingleKey, type ByomStore, type ByomVaultKeyring } from '../repository-service/byom.js';
+import { assertByomHostAllowed, decryptApiKey, type ByomStore } from '../repository-service/byom.js';
 import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
@@ -53,7 +53,7 @@ export interface ConversationDeps {
   eventBus?: EventBus;
   featureFlags?: FeatureFlagService | undefined;
   production?: boolean;
-  byom?: { store: ByomStore; vaultKey?: Buffer | undefined; vaultKeyring?: ByomVaultKeyring | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined; allowPrivateEndpoints?: boolean };
+  byom?: { store: ByomStore; vaultKey?: Buffer | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined; allowPrivateEndpoints?: boolean };
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -122,8 +122,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
     let servingTier: 'default' | 'trusted' | 'unverified' | 'none' = 'default';
     let whitelistRevision: string | null = null;
-    const byomRing = deps.byom ? (deps.byom.vaultKeyring ?? keyringFromSingleKey(deps.byom.vaultKey)) : undefined;
-    if (deps.byom && byomRing && hits.length > 0) {
+    if (deps.byom && deps.byom.vaultKey && hits.length > 0) {
       const byomEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : false;
       if (byomEnabled) {
         const activeByom = await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null);
@@ -141,7 +140,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
               const byomSignal = AbortSignal.any([leaseCtl.signal, byomCtl.signal]);
               try {
                 await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
-                const apiKey = decryptApiKey(activeByom.envelope, byomRing, { accountId: op.ownerId, endpoint: activeByom.key.endpoint });
+                const apiKey = decryptApiKey(activeByom.envelope, deps.byom.vaultKey, { accountId: op.ownerId, endpoint: activeByom.key.endpoint });
                 const byomPolicy: EgressPolicy = {
                   approvedEndpoints: [wl.endpoint],
                   // Strict per-destination approval: never inherit default gateway classes.

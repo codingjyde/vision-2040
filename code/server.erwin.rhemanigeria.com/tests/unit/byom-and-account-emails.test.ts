@@ -6,7 +6,6 @@ import {
   decryptApiKey,
   encryptApiKey,
   parseVaultKey,
-  parseVaultKeyring,
   validateByomEndpoint,
 } from '../../repository-service/byom.js';
 import { createByomTestApp } from '../../web/byom.js';
@@ -50,15 +49,12 @@ test('BYOM vault: AES-256-GCM round-trip, tamper detection, and key parsing', ()
   assert.equal(decryptApiKey(env, key), 'sk-live-secret-9876');
   assert.throws(() => decryptApiKey({ ...env, keyTag: randomBytes(16).toString('base64') }, key));
 
-  // Keyring versioning & AAD binding
-  const key2 = randomBytes(32);
-  const ring = parseVaultKeyring({ keysCsv: `1:${key.toString('hex')},2:${key2.toString('hex')}`, activeVersion: 2 })!;
+  // AAD binding prevents swapping ciphertexts across accounts or endpoints
   const aad = { accountId: 'acct-1', endpoint: 'https://openrouter.ai/api/v1' };
-  const v2env = encryptApiKey('sk-versioned-1234', ring, aad);
-  assert.equal(v2env.keyVersion, 2);
-  assert.equal(decryptApiKey(v2env, ring, aad), 'sk-versioned-1234');
-  assert.throws(() => decryptApiKey(v2env, ring, { accountId: 'acct-2', endpoint: aad.endpoint }));
-  assert.throws(() => decryptApiKey(v2env, ring, { accountId: aad.accountId, endpoint: 'https://evil.example/v1' }));
+  const aadEnv = encryptApiKey('sk-bound-1234', key, aad);
+  assert.equal(decryptApiKey(aadEnv, key, aad), 'sk-bound-1234');
+  assert.throws(() => decryptApiKey(aadEnv, key, { accountId: 'acct-2', endpoint: aad.endpoint }));
+  assert.throws(() => decryptApiKey(aadEnv, key, { accountId: aad.accountId, endpoint: 'https://evil.example/v1' }));
 });
 
 test('BYOM endpoint validation blocks loopback, RFC1918, IPv6 local, userinfo, query, and non-HTTPS in prod', () => {

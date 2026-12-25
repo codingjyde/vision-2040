@@ -58,7 +58,6 @@ export interface ByomUserKeyView {
   endpoint: string;
   label: string | null;
   keyFingerprint: string;
-  keyVersion: number;
   active: boolean;
   revokedAt: string | null;
   createdAt: string;
@@ -81,16 +80,10 @@ export interface EncryptedKeyEnvelope {
   keyIv: string;
   keyTag: string;
   keyFingerprint: string;
-  keyVersion: number;
 }
 
-export interface ByomVaultKeyring {
-  activeVersion: number;
-  keys: Map<number, Buffer>;
-}
-
-export function buildVaultAad(accountId: string, endpoint: string, keyVersion: number): Buffer {
-  return Buffer.from(`${accountId}|${normalizeEndpoint(endpoint)}|v${keyVersion}`, 'utf8');
+export function buildVaultAad(accountId: string, endpoint: string): Buffer {
+  return Buffer.from(`${accountId}|${normalizeEndpoint(endpoint)}`, 'utf8');
 }
 
 export function parseVaultKey(raw: string | undefined): Buffer | undefined {
@@ -102,35 +95,6 @@ export function parseVaultKey(raw: string | undefined): Buffer | undefined {
     if (buf.length === 32 && buf.toString('base64') === trimmed) return buf;
   }
   throw validationError('BYOM_VAULT_KEY must be a 32-byte key encoded as 64 hex chars or canonical base64');
-}
-
-export function parseVaultKeyring(opts: { singleKey?: string | undefined; keysCsv?: string | undefined; activeVersion?: number | undefined }): ByomVaultKeyring | undefined {
-  const keys = new Map<number, Buffer>();
-  if (opts.keysCsv && opts.keysCsv.trim()) {
-    for (const part of opts.keysCsv.split(',')) {
-      const entry = part.trim();
-      if (!entry) continue;
-      const idx = entry.indexOf(':');
-      if (idx <= 0) throw validationError('BYOM_VAULT_KEYS entries must be <version>:<key>');
-      const ver = Number(entry.slice(0, idx));
-      if (!Number.isInteger(ver) || ver < 1) throw validationError('BYOM_VAULT_KEYS version must be a positive integer');
-      const parsed = parseVaultKey(entry.slice(idx + 1));
-      if (parsed) keys.set(ver, parsed);
-    }
-  }
-  if (opts.singleKey && opts.singleKey.trim() && !keys.has(1)) {
-    const parsed = parseVaultKey(opts.singleKey);
-    if (parsed) keys.set(1, parsed);
-  }
-  if (keys.size === 0) return undefined;
-  const activeVersion = opts.activeVersion ?? Math.max(...keys.keys());
-  if (!keys.has(activeVersion)) throw validationError(`BYOM_VAULT_ACTIVE_VERSION (${activeVersion}) is not present in vault keyring`);
-  return { activeVersion, keys };
-}
-
-export function keyringFromSingleKey(key: Buffer | undefined): ByomVaultKeyring | undefined {
-  if (!key || key.length !== 32) return undefined;
-  return { activeVersion: 1, keys: new Map([[1, key]]) };
 }
 
 export function requireVaultKey(key: Buffer | undefined): Buffer {
@@ -146,16 +110,14 @@ export function keyFingerprint(plaintext: string): string {
 
 export function encryptApiKey(
   plaintext: string,
-  masterKeyOrRing: Buffer | ByomVaultKeyring,
+  masterKey: Buffer,
   aadContext?: { accountId: string; endpoint: string },
 ): EncryptedKeyEnvelope {
-  const isRing = !(Buffer.isBuffer(masterKeyOrRing));
-  const keyVersion = isRing ? masterKeyOrRing.activeVersion : 1;
-  const key = requireVaultKey(isRing ? masterKeyOrRing.keys.get(keyVersion) : masterKeyOrRing);
+  const key = requireVaultKey(masterKey);
   if (!plaintext || !plaintext.trim()) throw validationError('apiKey is required');
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  if (aadContext) cipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint, keyVersion));
+  if (aadContext) cipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint));
   const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
@@ -163,23 +125,20 @@ export function encryptApiKey(
     keyIv: iv.toString('base64'),
     keyTag: tag.toString('base64'),
     keyFingerprint: keyFingerprint(plaintext),
-    keyVersion,
   };
 }
 
 export function decryptApiKey(
-  envelope: Pick<EncryptedKeyEnvelope, 'encryptedKey' | 'keyIv' | 'keyTag'> & { keyVersion?: number },
-  masterKeyOrRing: Buffer | ByomVaultKeyring,
+  envelope: Pick<EncryptedKeyEnvelope, 'encryptedKey' | 'keyIv' | 'keyTag'>,
+  masterKey: Buffer,
   aadContext?: { accountId: string; endpoint: string },
 ): string {
-  const isRing = !(Buffer.isBuffer(masterKeyOrRing));
-  const keyVersion = envelope.keyVersion ?? 1;
-  const key = requireVaultKey(isRing ? masterKeyOrRing.keys.get(keyVersion) : masterKeyOrRing);
+  const key = requireVaultKey(masterKey);
   const iv = Buffer.from(envelope.keyIv, 'base64');
   const tag = Buffer.from(envelope.keyTag, 'base64');
   const ciphertext = Buffer.from(envelope.encryptedKey, 'base64');
   const decipher = createDecipheriv('aes-256-gcm', key, iv);
-  if (aadContext) decipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint, keyVersion));
+  if (aadContext) decipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint));
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
@@ -387,7 +346,6 @@ export class InMemoryByomStore implements ByomStore {
       endpoint: normalizeEndpoint(input.endpoint),
       label: input.label?.trim() || null,
       keyFingerprint: input.envelope.keyFingerprint,
-      keyVersion: input.envelope.keyVersion,
       active: true,
       revokedAt: null,
       createdAt: now,
@@ -476,7 +434,6 @@ function mapKeyView(r: Record<string, unknown>): ByomUserKeyView {
     endpoint: String(r.endpoint),
     label: r.label ? String(r.label) : null,
     keyFingerprint: String(r.key_fingerprint),
-    keyVersion: Number(r.key_version ?? 1),
     active: Boolean(r.active),
     revokedAt: r.revoked_at ? iso(r.revoked_at) : null,
     createdAt: iso(r.created_at),
@@ -633,10 +590,10 @@ export class PgByomStore implements ByomStore {
   async createUserKey(input: { accountId: string; provider: string; model: string; endpoint: string; label?: string | null; envelope: EncryptedKeyEnvelope }): Promise<ByomUserKeyView> {
     const endpoint = normalizeEndpoint(input.endpoint);
     const r = await this.pool.query(
-      `INSERT INTO byom_user_keys (account_id, provider, model, endpoint, label, encrypted_key, key_iv, key_tag, key_fingerprint, key_version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, key_version, active, revoked_at, created_at, updated_at`,
-      [input.accountId, input.provider.trim(), input.model.trim(), endpoint, input.label?.trim() || null, input.envelope.encryptedKey, input.envelope.keyIv, input.envelope.keyTag, input.envelope.keyFingerprint, input.envelope.keyVersion],
+      `INSERT INTO byom_user_keys (account_id, provider, model, endpoint, label, encrypted_key, key_iv, key_tag, key_fingerprint)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, active, revoked_at, created_at, updated_at`,
+      [input.accountId, input.provider.trim(), input.model.trim(), endpoint, input.label?.trim() || null, input.envelope.encryptedKey, input.envelope.keyIv, input.envelope.keyTag, input.envelope.keyFingerprint],
     );
     const wl = await this.getWhitelistEntry(input.provider, input.model, endpoint);
     return { ...mapKeyView(r.rows[0]), tier: wl?.tier ?? null };
@@ -644,7 +601,7 @@ export class PgByomStore implements ByomStore {
   async listUserKeys(accountId: string): Promise<{ keys: ByomUserKeyView[]; activeKeyId: string | null }> {
     const [keysRes, prefRes] = await Promise.all([
       this.pool.query(
-        `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.key_version, k.active, k.revoked_at, k.created_at, k.updated_at, w.tier
+        `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.active, k.revoked_at, k.created_at, k.updated_at, w.tier
          FROM byom_user_keys k
          LEFT JOIN byom_model_whitelist w ON lower(w.provider) = lower(k.provider) AND w.model = k.model AND w.endpoint = k.endpoint
          WHERE k.account_id = $1
@@ -666,7 +623,7 @@ export class PgByomStore implements ByomStore {
       const r = await client.query(
         `UPDATE byom_user_keys SET active = false, revoked_at = now(), updated_at = now()
          WHERE id = $1 AND account_id = $2
-         RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, key_version, active, revoked_at, created_at, updated_at`,
+         RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, active, revoked_at, created_at, updated_at`,
         [keyId, accountId],
       );
       if (!r.rows[0]) throw notFound('BYOM key not found');
@@ -719,7 +676,7 @@ export class PgByomStore implements ByomStore {
   }
   async getActiveKeyWithEnvelope(accountId: string): Promise<{ key: ByomUserKeyView; envelope: EncryptedKeyEnvelope } | null> {
     const r = await this.pool.query(
-      `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.key_version, k.active, k.revoked_at, k.created_at, k.updated_at,
+      `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.active, k.revoked_at, k.created_at, k.updated_at,
               k.encrypted_key, k.key_iv, k.key_tag, w.tier
        FROM byom_user_preferences p
        JOIN byom_user_keys k ON k.id = p.active_key_id
@@ -736,7 +693,6 @@ export class PgByomStore implements ByomStore {
         keyIv: String(row.key_iv),
         keyTag: String(row.key_tag),
         keyFingerprint: String(row.key_fingerprint),
-        keyVersion: Number(row.key_version ?? 1),
       },
     };
   }

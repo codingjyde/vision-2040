@@ -12,12 +12,11 @@ import type { FeatureFlagService } from '../repository-service/feature-flags.js'
 import {
   PgByomStore,
   encryptApiKey,
-  keyringFromSingleKey,
+  requireVaultKey,
   validateByomEndpoint,
   type ByomApprovalStatus,
   type ByomStore,
   type ByomTier,
-  type ByomVaultKeyring,
 } from '../repository-service/byom.js';
 import { privateHeaders, requireCsrf, sendError } from './http.js';
 import { hostHeaders, hostErrorHandler, hostNotFoundHandler, type HostAccount } from './host-admin.js';
@@ -26,7 +25,6 @@ import { redactHostPayload } from './host-redact.js';
 export interface ByomUserRouteDeps {
   store: ByomStore;
   vaultKey?: Buffer | undefined;
-  vaultKeyring?: ByomVaultKeyring | undefined;
   featureFlags?: FeatureFlagService | undefined;
   audit?: AuditStore | undefined;
   allowPrivateEndpoints?: boolean;
@@ -60,11 +58,6 @@ function reqString(b: Record<string, unknown>, key: string): string {
 function parseTier(raw: unknown): ByomTier {
   if (typeof raw === 'string' && VALID_TIERS.has(raw as ByomTier)) return raw as ByomTier;
   throw validationError('tier must be trusted, unverified, or blocked');
-}
-function resolveKeyring(deps: ByomUserRouteDeps): ByomVaultKeyring {
-  const ring = deps.vaultKeyring ?? keyringFromSingleKey(deps.vaultKey);
-  if (!ring || ring.keys.size === 0) throw unavailable('BYOM vault is not configured (BYOM_VAULT_KEY missing)');
-  return ring;
 }
 function parseApprovedClasses(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
@@ -138,8 +131,8 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     }
     if (wl.tier === 'blocked') throw forbidden('This model is blocked on the BYOM whitelist');
 
-    const ring = resolveKeyring(deps);
-    const envelope = encryptApiKey(apiKey, ring, { accountId: account.id, endpoint });
+    const vaultKey = requireVaultKey(deps.vaultKey);
+    const envelope = encryptApiKey(apiKey, vaultKey, { accountId: account.id, endpoint });
     const createdKey = await deps.store.createUserKey({ accountId: account.id, provider, model, endpoint, label, envelope });
     if (deps.audit) {
       await recordAudit(deps.audit, {
@@ -173,7 +166,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     strictCsrf(req, account);
     const b = bodyOf(req);
     const keyId = b.keyId === null || b.keyId === undefined ? null : requireUuid(reqString(b, 'keyId'), 'keyId');
-    if (keyId !== null) resolveKeyring(deps);
+    if (keyId !== null) requireVaultKey(deps.vaultKey);
     const result = await deps.store.setActiveKey(account.id, keyId);
     if (deps.audit) {
       await recordAudit(deps.audit, {
