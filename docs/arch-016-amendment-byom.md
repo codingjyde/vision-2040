@@ -26,8 +26,11 @@ Proposed replacement:
 
 ## Whitelist gate
 
-A BYOM model is usable only if it is on the **model whitelist**. The
-whitelist is stored in versioned configuration in Git.
+A BYOM model is usable only if it is on the **model whitelist**. Per
+decision 2026-12-25, the authoritative runtime whitelist is stored in
+PostgreSQL (`byom_model_whitelist`) with monotonic revision numbers,
+explicit per-destination approved content classes, and immutable
+transactional audit records written on every Host Admin update.
 
 When a user requests a model that is not on the whitelist, the system
 creates an **approval task** for an admin. An admin approves or rejects

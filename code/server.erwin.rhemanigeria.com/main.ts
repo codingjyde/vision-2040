@@ -40,7 +40,7 @@ import { LocalGitWrite } from './repository-service/decision-draft.js';
 import { PgDashboardStore, FixtureGoalsSource, GitGoalsSource } from './repository-service/dashboard.js';
 import { PgNotificationStore } from './worker/task-notifications.js';
 import { ZeptoMailAdapter, type EmailSender } from './worker/zeptomail.js';
-import { PgByomStore, parseVaultKey } from './repository-service/byom.js';
+import { PgByomStore, parseVaultKeyring, type ByomVaultKeyring } from './repository-service/byom.js';
 import { registerByomRoutes, registerHostByomRoutes } from './web/byom.js';
 import { HttpGitHubBoundary } from './repository-service/git-publish.js';
 import { enqueuePublication } from './repository-service/git-publish.js';
@@ -122,9 +122,9 @@ function buildEmailSender(config: Config): EmailSender | undefined {
   });
 }
 
-function buildByomVaultKey(config: Config): Buffer | undefined {
-  try { return parseVaultKey(config.byomVaultKey); }
-  catch (e) { console.error('BYOM vault key invalid; BYOM key storage/routing disabled:', e instanceof Error ? e.message : e); return undefined; }
+function buildByomKeyring(config: Config): ByomVaultKeyring | undefined {
+  try { return parseVaultKeyring({ singleKey: config.byomVaultKey, keysCsv: config.byomVaultKeys, activeVersion: config.byomVaultActiveVersion }); }
+  catch (e) { console.error('BYOM vault keyring invalid; BYOM key storage/routing disabled:', e instanceof Error ? e.message : e); return undefined; }
 }
 
 async function startWeb(config: Config) {
@@ -141,7 +141,7 @@ async function startWeb(config: Config) {
   registerHealthRoutes(app, pool, { nodeEnv: config.nodeEnv, policyPath: resolvePolicyPath(), migrationsDir: join(process.cwd(), 'dist', 'migrations'), installError: () => installError });
   try {
   const emailSender = buildEmailSender(config);
-  const byomVaultKey = buildByomVaultKey(config);
+  const byomKeyring = buildByomKeyring(config);
   const byomStore = pool ? new PgByomStore(pool) : undefined;
   const hostAdminBaseUrl = config.oauthAllowedOrigins.find((o) => o.includes('host.')) ?? undefined;
   const appBaseUrl = config.oauthAllowedOrigins.find((o) => !o.includes('host.') && o.startsWith('https://')) ?? config.publicBaseUrl;
@@ -196,7 +196,7 @@ async function startWeb(config: Config) {
       registerDecisionDraftRoutes(app, {
         ...(gitRead ? { gitRead } : {}),
         production: config.nodeEnv === 'production',
-        eventBus, store: approvalStore, policy, git: new LocalGitWrite(config.gitRepoRoot, config.gitDraftWorktree), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } }, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
+        eventBus, store: approvalStore, policy, git: new LocalGitWrite(config.gitRepoRoot, config.gitDraftWorktree), enabled: config.decisionDraftsEnabled, featureFlags: featureFlagService, getRequest: (rid) => convStore.getRequestById(rid), getResponseForRequest: (rid) => convStore.responseForRequest(rid), getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } }, canRead: (doc, binding) => canRead(policy, binding, doc as never), verifyRevisionHash: async (hash) => { try { const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, new PgAuditStore(pool)); return await boundary.isKnownCommit(hash); } catch { return false; } },
         loadBinding, resolveApprover,
         conversationExists: async (cid, owner) => { try { await convStore.getOwned(cid, owner); return true; } catch { return false; } },
         requestBelongs: async (rid, cid) => { const r = await convStore.getRequestById(rid); return r?.conversationId === cid; },
@@ -247,6 +247,7 @@ async function startWeb(config: Config) {
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
         hostAdminSessionTtlSeconds: config.hostAdminSessionTtlSeconds,
         allowPrivateEndpoints: config.byomAllowPrivateEndpoints,
+        production: config.nodeEnv === 'production',
         enabled: true,
       });
     }
@@ -254,10 +255,11 @@ async function startWeb(config: Config) {
   if (pool && byomStore) {
     registerByomRoutes(app, {
       store: byomStore,
-      vaultKey: byomVaultKey,
+      vaultKeyring: byomKeyring,
       featureFlags: featureFlagService,
       audit: new PgAuditStore(pool),
       allowPrivateEndpoints: config.byomAllowPrivateEndpoints,
+      production: config.nodeEnv === 'production',
       requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
     });
   }
@@ -300,13 +302,13 @@ async function startWorker(config: Config) {
   const loadBinding = pool
     ? (id: string) => new PgBindingStore(pool).loadBinding(id)
     : async () => { throw new AppError('unavailable', 'No binding store configured for worker'); };
-  const byomVaultKey = buildByomVaultKey(config);
+  const byomKeyring = buildByomKeyring(config);
   const conversationDeps = attachAgent({
     store: pool ? new PgConversationStore(pool as never) : new InMemoryConversationStore(),
     jobs: store,
     eventBus: workerEventBus,
     featureFlags: featureFlagService,
-    ...(pool && byomVaultKey ? { byom: { store: new PgByomStore(pool), vaultKey: byomVaultKey, audit: new PgAuditStore(pool), embedModel: config.embedModel } } : {}),
+    ...(pool && byomKeyring ? { byom: { store: new PgByomStore(pool), vaultKeyring: byomKeyring, audit: new PgAuditStore(pool), embedModel: config.embedModel, allowPrivateEndpoints: config.byomAllowPrivateEndpoints } } : {}),
     policy: policy ?? { version: '', status: '', approval_record: null, default_effect: 'deny', workstreams: [], roles: {}, decision_authorities: {}, access_classes: {}, write_rules: [], workflow: {} },
     canRead,
     getGeneration: () => cachedGeneration,

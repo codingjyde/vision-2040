@@ -6,6 +6,7 @@ import {
   decryptApiKey,
   encryptApiKey,
   parseVaultKey,
+  parseVaultKeyring,
   validateByomEndpoint,
 } from '../../repository-service/byom.js';
 import { createByomTestApp } from '../../web/byom.js';
@@ -40,18 +41,40 @@ test('BYOM vault: AES-256-GCM round-trip, tamper detection, and key parsing', ()
   assert.deepEqual(parseVaultKey(key.toString('base64')), key);
   assert.equal(parseVaultKey(''), undefined);
   assert.throws(() => parseVaultKey('too-short'));
+  assert.throws(() => parseVaultKey('!'.repeat(44)));
 
   const env = encryptApiKey('sk-live-secret-9876', key);
   assert.equal(env.keyFingerprint, '••••9876');
+  assert.equal(encryptApiKey('short', key).keyFingerprint, '••••');
   assert.notEqual(env.encryptedKey, 'sk-live-secret-9876');
   assert.equal(decryptApiKey(env, key), 'sk-live-secret-9876');
   assert.throws(() => decryptApiKey({ ...env, keyTag: randomBytes(16).toString('base64') }, key));
+
+  // Keyring versioning & AAD binding
+  const key2 = randomBytes(32);
+  const ring = parseVaultKeyring({ keysCsv: `1:${key.toString('hex')},2:${key2.toString('hex')}`, activeVersion: 2 })!;
+  const aad = { accountId: 'acct-1', endpoint: 'https://openrouter.ai/api/v1' };
+  const v2env = encryptApiKey('sk-versioned-1234', ring, aad);
+  assert.equal(v2env.keyVersion, 2);
+  assert.equal(decryptApiKey(v2env, ring, aad), 'sk-versioned-1234');
+  assert.throws(() => decryptApiKey(v2env, ring, { accountId: 'acct-2', endpoint: aad.endpoint }));
+  assert.throws(() => decryptApiKey(v2env, ring, { accountId: aad.accountId, endpoint: 'https://evil.example/v1' }));
 });
 
-test('BYOM endpoint validation blocks loopback/server-local unless allowed', () => {
+test('BYOM endpoint validation blocks loopback, RFC1918, IPv6 local, userinfo, query, and non-HTTPS in prod', () => {
   assert.equal(validateByomEndpoint('https://api.openai.com/v1/'), 'https://api.openai.com/v1');
   assert.throws(() => validateByomEndpoint('http://127.0.0.1:8080/v1'));
   assert.throws(() => validateByomEndpoint('http://localhost:11434/v1'));
+  assert.throws(() => validateByomEndpoint('http://10.0.0.5/v1'));
+  assert.throws(() => validateByomEndpoint('http://172.16.0.1/v1'));
+  assert.throws(() => validateByomEndpoint('http://192.168.1.10/v1'));
+  assert.throws(() => validateByomEndpoint('http://169.254.169.254/latest/meta-data'));
+  assert.throws(() => validateByomEndpoint('http://[::1]:8080/v1'));
+  assert.throws(() => validateByomEndpoint('http://[::ffff:127.0.0.1]:8080/v1'));
+  assert.throws(() => validateByomEndpoint('http://[fd00::1]/v1'));
+  assert.throws(() => validateByomEndpoint('https://user:pass@api.openai.com/v1'));
+  assert.throws(() => validateByomEndpoint('https://api.openai.com/v1?api_key=leak'));
+  assert.throws(() => validateByomEndpoint('http://api.openai.com/v1', { requireHttps: true }));
   assert.equal(validateByomEndpoint('http://127.0.0.1:8080/v1', { allowPrivateEndpoints: true }), 'http://127.0.0.1:8080/v1');
 });
 
@@ -89,15 +112,34 @@ test('BYOM API: approval flow, vault storage without key leakage, selection, rev
     },
   );
 
-  // Non-whitelisted model creates approval task (202) and deduplicates
+  // Non-whitelisted model creates approval task (202) and deduplicates without leaking requester details
   const req1 = await app.inject({
     method: 'POST',
     url: '/api/byom/keys',
     headers: { ...csrfHeaders, 'x-account-id': 'user-1' },
-    payload: { provider: 'openrouter', model: 'openai/gpt-test', endpoint: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-123456' },
+    payload: { provider: 'openrouter', model: 'openai/gpt-test', endpoint: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-123456', reason: 'private reason' },
   });
   assert.equal(req1.statusCode, 202);
   const taskId = req1.json().task.id as string;
+
+  const req2 = await app.inject({
+    method: 'POST',
+    url: '/api/byom/keys',
+    headers: { ...csrfHeaders, 'x-account-id': 'user-2' },
+    payload: { provider: 'openrouter', model: 'openai/gpt-test', endpoint: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-other' },
+  });
+  assert.equal(req2.statusCode, 202);
+  assert.equal(req2.json().created, false);
+  assert.equal(req2.json().task.requestedByAccountId, undefined);
+  assert.equal(req2.json().task.reason, undefined);
+
+  // Invalid UUID -> 422 validation error
+  const badUuid = await app.inject({
+    method: 'DELETE',
+    url: '/api/byom/keys/not-a-uuid',
+    headers: { ...csrfHeaders, 'x-account-id': 'user-1' },
+  });
+  assert.equal(badUuid.statusCode, 422);
 
   // Non-admin cannot decide approval task
   const denied = await app.inject({
@@ -108,15 +150,26 @@ test('BYOM API: approval flow, vault storage without key leakage, selection, rev
   });
   assert.equal(denied.statusCode, 403);
 
-  // Admin approves as trusted
+  // Approving with tier=blocked is rejected (400/422)
+  const badApprove = await app.inject({
+    method: 'POST',
+    url: `/api/host/byom/requests/${taskId}/decide`,
+    headers: { ...csrfHeaders, 'x-account-id': 'admin-1' },
+    payload: { decision: 'approve', tier: 'blocked', reason: 'contradiction' },
+  });
+  assert.ok(badApprove.statusCode >= 400 && badApprove.statusCode < 500);
+
+  // Admin approves as trusted with explicit content classes
   const approved = await app.inject({
     method: 'POST',
     url: `/api/host/byom/requests/${taskId}/decide`,
     headers: { ...csrfHeaders, 'x-account-id': 'admin-1' },
-    payload: { decision: 'approve', tier: 'trusted', reason: 'Approved for pilot' },
+    payload: { decision: 'approve', tier: 'trusted', approvedContentClasses: ['team'], reason: 'Approved for pilot' },
   });
   assert.equal(approved.statusCode, 200);
   assert.equal(approved.json().whitelistEntry.tier, 'trusted');
+  assert.deepEqual(approved.json().whitelistEntry.approvedContentClasses, ['team']);
+  assert.equal(approved.json().whitelistEntry.revision, 1);
 
   // Now storing the key succeeds and NEVER returns raw key or ciphertext
   const added = await app.inject({

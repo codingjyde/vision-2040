@@ -6,11 +6,19 @@
 // - Non-whitelisted models create an admin approval task instead of being used.
 // - Server-local inference endpoints are blocked unless explicitly allowed.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import type { Pool } from 'pg';
 import { AppError, conflict, forbidden, notFound, unavailable, validationError } from '../common/errors.js';
+import { hashDetail } from '../common/audit.js';
+import { takeHostAdminLock } from '../common/lock-order.js';
 
 export type ByomTier = 'trusted' | 'unverified' | 'blocked';
 export type ByomApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ByomAuditContext {
+  correlationId: string;
+}
 
 export interface ByomWhitelistEntry {
   id: string;
@@ -18,6 +26,8 @@ export interface ByomWhitelistEntry {
   model: string;
   endpoint: string;
   tier: ByomTier;
+  approvedContentClasses: string[];
+  revision: number;
   approvedByAccountId: string | null;
   approvedAt: string;
   reason: string;
@@ -48,6 +58,7 @@ export interface ByomUserKeyView {
   endpoint: string;
   label: string | null;
   keyFingerprint: string;
+  keyVersion: number;
   active: boolean;
   revokedAt: string | null;
   createdAt: string;
@@ -70,17 +81,56 @@ export interface EncryptedKeyEnvelope {
   keyIv: string;
   keyTag: string;
   keyFingerprint: string;
+  keyVersion: number;
+}
+
+export interface ByomVaultKeyring {
+  activeVersion: number;
+  keys: Map<number, Buffer>;
+}
+
+export function buildVaultAad(accountId: string, endpoint: string, keyVersion: number): Buffer {
+  return Buffer.from(`${accountId}|${normalizeEndpoint(endpoint)}|v${keyVersion}`, 'utf8');
 }
 
 export function parseVaultKey(raw: string | undefined): Buffer | undefined {
   if (!raw || !raw.trim()) return undefined;
   const trimmed = raw.trim();
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) return Buffer.from(trimmed, 'hex');
-  try {
+  if (/^[A-Za-z0-9+/]{43}=$/.test(trimmed)) {
     const buf = Buffer.from(trimmed, 'base64');
-    if (buf.length === 32) return buf;
-  } catch { /* fall through */ }
-  throw validationError('BYOM_VAULT_KEY must be a 32-byte key encoded as 64 hex chars or base64');
+    if (buf.length === 32 && buf.toString('base64') === trimmed) return buf;
+  }
+  throw validationError('BYOM_VAULT_KEY must be a 32-byte key encoded as 64 hex chars or canonical base64');
+}
+
+export function parseVaultKeyring(opts: { singleKey?: string | undefined; keysCsv?: string | undefined; activeVersion?: number | undefined }): ByomVaultKeyring | undefined {
+  const keys = new Map<number, Buffer>();
+  if (opts.keysCsv && opts.keysCsv.trim()) {
+    for (const part of opts.keysCsv.split(',')) {
+      const entry = part.trim();
+      if (!entry) continue;
+      const idx = entry.indexOf(':');
+      if (idx <= 0) throw validationError('BYOM_VAULT_KEYS entries must be <version>:<key>');
+      const ver = Number(entry.slice(0, idx));
+      if (!Number.isInteger(ver) || ver < 1) throw validationError('BYOM_VAULT_KEYS version must be a positive integer');
+      const parsed = parseVaultKey(entry.slice(idx + 1));
+      if (parsed) keys.set(ver, parsed);
+    }
+  }
+  if (opts.singleKey && opts.singleKey.trim() && !keys.has(1)) {
+    const parsed = parseVaultKey(opts.singleKey);
+    if (parsed) keys.set(1, parsed);
+  }
+  if (keys.size === 0) return undefined;
+  const activeVersion = opts.activeVersion ?? Math.max(...keys.keys());
+  if (!keys.has(activeVersion)) throw validationError(`BYOM_VAULT_ACTIVE_VERSION (${activeVersion}) is not present in vault keyring`);
+  return { activeVersion, keys };
+}
+
+export function keyringFromSingleKey(key: Buffer | undefined): ByomVaultKeyring | undefined {
+  if (!key || key.length !== 32) return undefined;
+  return { activeVersion: 1, keys: new Map([[1, key]]) };
 }
 
 export function requireVaultKey(key: Buffer | undefined): Buffer {
@@ -90,15 +140,22 @@ export function requireVaultKey(key: Buffer | undefined): Buffer {
 
 export function keyFingerprint(plaintext: string): string {
   const clean = plaintext.trim();
-  const tail = clean.length >= 4 ? clean.slice(-4) : clean;
-  return `••••${tail}`;
+  if (clean.length <= 8) return '••••';
+  return `••••${clean.slice(-4)}`;
 }
 
-export function encryptApiKey(plaintext: string, masterKey: Buffer): EncryptedKeyEnvelope {
-  const key = requireVaultKey(masterKey);
+export function encryptApiKey(
+  plaintext: string,
+  masterKeyOrRing: Buffer | ByomVaultKeyring,
+  aadContext?: { accountId: string; endpoint: string },
+): EncryptedKeyEnvelope {
+  const isRing = !(Buffer.isBuffer(masterKeyOrRing));
+  const keyVersion = isRing ? masterKeyOrRing.activeVersion : 1;
+  const key = requireVaultKey(isRing ? masterKeyOrRing.keys.get(keyVersion) : masterKeyOrRing);
   if (!plaintext || !plaintext.trim()) throw validationError('apiKey is required');
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
+  if (aadContext) cipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint, keyVersion));
   const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
@@ -106,15 +163,23 @@ export function encryptApiKey(plaintext: string, masterKey: Buffer): EncryptedKe
     keyIv: iv.toString('base64'),
     keyTag: tag.toString('base64'),
     keyFingerprint: keyFingerprint(plaintext),
+    keyVersion,
   };
 }
 
-export function decryptApiKey(envelope: Pick<EncryptedKeyEnvelope, 'encryptedKey' | 'keyIv' | 'keyTag'>, masterKey: Buffer): string {
-  const key = requireVaultKey(masterKey);
+export function decryptApiKey(
+  envelope: Pick<EncryptedKeyEnvelope, 'encryptedKey' | 'keyIv' | 'keyTag'> & { keyVersion?: number },
+  masterKeyOrRing: Buffer | ByomVaultKeyring,
+  aadContext?: { accountId: string; endpoint: string },
+): string {
+  const isRing = !(Buffer.isBuffer(masterKeyOrRing));
+  const keyVersion = envelope.keyVersion ?? 1;
+  const key = requireVaultKey(isRing ? masterKeyOrRing.keys.get(keyVersion) : masterKeyOrRing);
   const iv = Buffer.from(envelope.keyIv, 'base64');
   const tag = Buffer.from(envelope.keyTag, 'base64');
   const ciphertext = Buffer.from(envelope.encryptedKey, 'base64');
   const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  if (aadContext) decipher.setAAD(buildVaultAad(aadContext.accountId, aadContext.endpoint, keyVersion));
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
@@ -126,18 +191,71 @@ export function normalizeEndpoint(raw: string): string {
   return u.toString().replace(/\/+$/, '');
 }
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0', '169.254.169.254']);
+function isDisallowedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts as [number, number, number, number];
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
 
-export function validateByomEndpoint(raw: string, opts: { allowPrivateEndpoints?: boolean } = {}): string {
+export function isDisallowedIp(rawIp: string): boolean {
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, '');
+  const fam = isIP(ip);
+  if (fam === 4) return isDisallowedIpv4(ip);
+  if (fam === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('::ffff:')) {
+      const rest = ip.slice('::ffff:'.length);
+      if (isIP(rest) === 4) return isDisallowedIpv4(rest);
+      return true;
+    }
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // unique local fc00::/7
+    if (/^fe[89ab]/.test(ip)) return true; // link-local fe80::/10
+    if (ip.startsWith('ff')) return true; // multicast
+    return false;
+  }
+  return false;
+}
+
+export function validateByomEndpoint(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean } = {}): string {
   const normalized = normalizeEndpoint(raw);
   const u = new URL(normalized);
+  if (opts.requireHttps && u.protocol !== 'https:') {
+    throw validationError('BYOM endpoint must use HTTPS');
+  }
+  if (u.username || u.password) {
+    throw validationError('BYOM endpoint must not contain embedded credentials');
+  }
+  if (u.search || u.hash) {
+    throw validationError('BYOM endpoint must not contain query parameters or fragments');
+  }
   if (!opts.allowPrivateEndpoints) {
-    const host = u.hostname.toLowerCase();
-    if (LOOPBACK_HOSTS.has(host) || host.startsWith('127.') || host.endsWith('.local')) {
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.localhost')) {
       throw validationError('Server-local or loopback endpoints are not allowed for BYOM');
+    }
+    if (isIP(host) && isDisallowedIp(host)) {
+      throw validationError('Private, loopback, or link-local IP addresses are not allowed for BYOM');
     }
   }
   return normalized;
+}
+
+export async function assertByomHostAllowed(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean } = {}): Promise<void> {
+  const normalized = validateByomEndpoint(raw, opts);
+  if (opts.allowPrivateEndpoints) return;
+  const host = new URL(normalized).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (isIP(host)) return; // already validated by validateByomEndpoint
+  const addrs = await lookup(host, { all: true });
+  if (addrs.length === 0 || addrs.some((a) => isDisallowedIp(a.address))) {
+    throw validationError('BYOM endpoint resolved to a disallowed private or local address');
+  }
 }
 
 export function canDraftWithByomTier(tier: ByomTier): boolean {
@@ -147,11 +265,11 @@ export function canDraftWithByomTier(tier: ByomTier): boolean {
 export interface ByomStore {
   listWhitelist(): Promise<ByomWhitelistEntry[]>;
   getWhitelistEntry(provider: string, model: string, endpoint: string): Promise<ByomWhitelistEntry | null>;
-  upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; reason: string; actorId: string }): Promise<ByomWhitelistEntry>;
+  upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<ByomWhitelistEntry>;
 
   createApprovalTask(input: { requestedByAccountId: string; provider: string; model: string; endpoint: string; reason?: string | null }): Promise<{ task: ByomApprovalTask; created: boolean }>;
   listApprovalTasks(status?: ByomApprovalStatus): Promise<ByomApprovalTask[]>;
-  decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; reason: string; actorId: string }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }>;
+  decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }>;
 
   createUserKey(input: { accountId: string; provider: string; model: string; endpoint: string; label?: string | null; envelope: EncryptedKeyEnvelope }): Promise<ByomUserKeyView>;
   listUserKeys(accountId: string): Promise<{ keys: ByomUserKeyView[]; activeKeyId: string | null }>;
@@ -175,17 +293,20 @@ export class InMemoryByomStore implements ByomStore {
   async getWhitelistEntry(provider: string, model: string, endpoint: string): Promise<ByomWhitelistEntry | null> {
     return this.whitelist.get(normKey(provider, model, endpoint)) ?? null;
   }
-  async upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; reason: string; actorId: string }): Promise<ByomWhitelistEntry> {
+  async upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<ByomWhitelistEntry> {
     const endpoint = normalizeEndpoint(input.endpoint);
     const k = normKey(input.provider, input.model, endpoint);
     const existing = this.whitelist.get(k);
     const now = new Date().toISOString();
+    const classes = [...new Set((input.approvedContentClasses ?? []).map((c) => c.trim()).filter(Boolean))];
     const entry: ByomWhitelistEntry = {
       id: existing?.id ?? randomUUID(),
       provider: input.provider.trim(),
       model: input.model.trim(),
       endpoint,
       tier: input.tier,
+      approvedContentClasses: input.tier === 'blocked' ? [] : classes,
+      revision: (existing?.revision ?? 0) + 1,
       approvedByAccountId: input.actorId,
       approvedAt: existing?.approvedAt ?? now,
       reason: input.reason.trim(),
@@ -225,10 +346,14 @@ export class InMemoryByomStore implements ByomStore {
       .filter((t) => !status || t.status === status)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  async decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; reason: string; actorId: string }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }> {
+  async decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }> {
     const task = this.tasks.get(taskId);
     if (!task) throw notFound('BYOM approval task not found');
     if (task.status !== 'pending') throw conflict('BYOM approval task is already decided');
+    const existingWl = await this.getWhitelistEntry(task.provider, task.model, task.endpoint);
+    if (input.decision === 'approve' && existingWl?.tier === 'blocked' && existingWl.updatedAt > task.createdAt) {
+      throw conflict('Model was blocked after this approval request was created; update the whitelist explicitly instead');
+    }
     const now = new Date().toISOString();
     const tier: ByomTier = input.decision === 'approve' ? (input.tier ?? 'unverified') : 'blocked';
     task.status = input.decision === 'approve' ? 'approved' : 'rejected';
@@ -241,6 +366,7 @@ export class InMemoryByomStore implements ByomStore {
       model: task.model,
       endpoint: task.endpoint,
       tier,
+      approvedContentClasses: input.decision === 'approve' ? (input.approvedContentClasses ?? []) : [],
       reason: input.reason,
       actorId: input.actorId,
     });
@@ -261,6 +387,7 @@ export class InMemoryByomStore implements ByomStore {
       endpoint: normalizeEndpoint(input.endpoint),
       label: input.label?.trim() || null,
       keyFingerprint: input.envelope.keyFingerprint,
+      keyVersion: input.envelope.keyVersion,
       active: true,
       revokedAt: null,
       createdAt: now,
@@ -308,12 +435,16 @@ export class InMemoryByomStore implements ByomStore {
 
 function iso(v: unknown): string { return v instanceof Date ? v.toISOString() : String(v); }
 function mapWhitelist(r: Record<string, unknown>): ByomWhitelistEntry {
+  const rawClasses = r.approved_content_classes;
+  const approvedContentClasses = Array.isArray(rawClasses) ? rawClasses.map(String) : [];
   return {
     id: String(r.id),
     provider: String(r.provider),
     model: String(r.model),
     endpoint: String(r.endpoint),
     tier: r.tier as ByomTier,
+    approvedContentClasses,
+    revision: Number(r.revision ?? 1),
     approvedByAccountId: r.approved_by_account_id ? String(r.approved_by_account_id) : null,
     approvedAt: iso(r.approved_at),
     reason: String(r.reason),
@@ -345,6 +476,7 @@ function mapKeyView(r: Record<string, unknown>): ByomUserKeyView {
     endpoint: String(r.endpoint),
     label: r.label ? String(r.label) : null,
     keyFingerprint: String(r.key_fingerprint),
+    keyVersion: Number(r.key_version ?? 1),
     active: Boolean(r.active),
     revokedAt: r.revoked_at ? iso(r.revoked_at) : null,
     createdAt: iso(r.created_at),
@@ -367,17 +499,54 @@ export class PgByomStore implements ByomStore {
     );
     return r.rows[0] ? mapWhitelist(r.rows[0]) : null;
   }
-  async upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; reason: string; actorId: string }): Promise<ByomWhitelistEntry> {
-    const endpoint = normalizeEndpoint(input.endpoint);
-    const r = await this.pool.query(
-      `INSERT INTO byom_model_whitelist (provider, model, endpoint, tier, approved_by_account_id, reason, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now())
-       ON CONFLICT (lower(provider), model, endpoint)
-       DO UPDATE SET tier = EXCLUDED.tier, approved_by_account_id = EXCLUDED.approved_by_account_id, reason = EXCLUDED.reason, updated_at = now()
-       RETURNING *`,
-      [input.provider.trim(), input.model.trim(), endpoint, input.tier, input.actorId, input.reason.trim()],
+  private async assertActiveHostAdminInTx(client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }, actorId: string): Promise<void> {
+    const r = await client.query(
+      `SELECT 1 FROM accounts a
+       JOIN role_grants g ON g.account_id = a.id
+       WHERE a.id = $1 AND a.active = true AND a.suspended_at IS NULL AND g.role = 'host_admin' AND g.active = true LIMIT 1`,
+      [actorId],
     );
-    return mapWhitelist(r.rows[0]);
+    if (!r.rows[0]) throw forbidden('Host admin required');
+  }
+
+  private async insertAuditInTx(client: { query: (sql: string, params?: unknown[]) => Promise<unknown> }, actorId: string, action: string, subjectType: string, subjectId: string, correlationId: string, detail: unknown): Promise<void> {
+    await client.query(
+      `INSERT INTO audit_events (id, actor_account_id, actor_kind, action, subject_type, subject_id, workstream, correlation_id, detail_hash)
+       VALUES ($1, $2, 'host_admin', $3, $4, $5, NULL, $6, $7)`,
+      [randomUUID(), actorId, action, subjectType, subjectId, correlationId, hashDetail(detail)],
+    );
+  }
+
+  async upsertWhitelistEntry(input: { provider: string; model: string; endpoint: string; tier: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<ByomWhitelistEntry> {
+    const endpoint = normalizeEndpoint(input.endpoint);
+    const classes = input.tier === 'blocked' ? [] : [...new Set((input.approvedContentClasses ?? []).map((c) => c.trim()).filter(Boolean))];
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await takeHostAdminLock(client);
+      await this.assertActiveHostAdminInTx(client, input.actorId);
+      const r = await client.query(
+        `INSERT INTO byom_model_whitelist (provider, model, endpoint, tier, approved_content_classes, revision, approved_by_account_id, reason, updated_at)
+         VALUES ($1, $2, $3, $4, $5::text[], 1, $6, $7, now())
+         ON CONFLICT (lower(provider), model, endpoint)
+         DO UPDATE SET tier = EXCLUDED.tier, approved_content_classes = EXCLUDED.approved_content_classes, revision = byom_model_whitelist.revision + 1, approved_by_account_id = EXCLUDED.approved_by_account_id, reason = EXCLUDED.reason, updated_at = now()
+         RETURNING *`,
+        [input.provider.trim(), input.model.trim(), endpoint, input.tier, classes, input.actorId, input.reason.trim()],
+      );
+      const entry = mapWhitelist(r.rows[0]);
+      if (input.audit) {
+        await this.insertAuditInTx(client, input.actorId, 'byom.whitelist_updated', 'byom_model', entry.id, input.audit.correlationId, {
+          provider: entry.provider, model: entry.model, endpoint: entry.endpoint, tier: entry.tier, approvedContentClasses: entry.approvedContentClasses, revision: entry.revision, reason: input.reason.trim(),
+        });
+      }
+      await client.query('COMMIT');
+      return entry;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async createApprovalTask(input: { requestedByAccountId: string; provider: string; model: string; endpoint: string; reason?: string | null }): Promise<{ task: ByomApprovalTask; created: boolean }> {
@@ -411,15 +580,25 @@ export class PgByomStore implements ByomStore {
       : await this.pool.query('SELECT * FROM byom_approval_tasks ORDER BY created_at DESC');
     return r.rows.map(mapTask);
   }
-  async decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; reason: string; actorId: string }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }> {
+  async decideApprovalTask(taskId: string, input: { decision: 'approve' | 'reject'; tier?: ByomTier; approvedContentClasses?: string[]; reason: string; actorId: string; audit?: ByomAuditContext }): Promise<{ task: ByomApprovalTask; whitelistEntry?: ByomWhitelistEntry }> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await takeHostAdminLock(client);
+      await this.assertActiveHostAdminInTx(client, input.actorId);
       const found = await client.query('SELECT * FROM byom_approval_tasks WHERE id = $1 FOR UPDATE', [taskId]);
       if (!found.rows[0]) throw notFound('BYOM approval task not found');
       const row = found.rows[0];
       if (row.status !== 'pending') throw conflict('BYOM approval task is already decided');
+      const existingWl = await client.query(
+        'SELECT tier, updated_at FROM byom_model_whitelist WHERE lower(provider) = lower($1) AND model = $2 AND endpoint = $3 FOR UPDATE',
+        [row.provider, row.model, row.endpoint],
+      );
+      if (input.decision === 'approve' && existingWl.rows[0]?.tier === 'blocked' && new Date(existingWl.rows[0].updated_at as string | Date).getTime() > new Date(row.created_at as string | Date).getTime()) {
+        throw conflict('Model was blocked after this approval request was created; update the whitelist explicitly instead');
+      }
       const tier: ByomTier = input.decision === 'approve' ? (input.tier ?? 'unverified') : 'blocked';
+      const classes = tier === 'blocked' ? [] : [...new Set((input.approvedContentClasses ?? []).map((c) => c.trim()).filter(Boolean))];
       const status: ByomApprovalStatus = input.decision === 'approve' ? 'approved' : 'rejected';
       const updated = await client.query(
         `UPDATE byom_approval_tasks
@@ -428,15 +607,21 @@ export class PgByomStore implements ByomStore {
         [taskId, status, input.actorId, tier, input.reason.trim()],
       );
       const wl = await client.query(
-        `INSERT INTO byom_model_whitelist (provider, model, endpoint, tier, approved_by_account_id, reason, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now())
+        `INSERT INTO byom_model_whitelist (provider, model, endpoint, tier, approved_content_classes, revision, approved_by_account_id, reason, updated_at)
+         VALUES ($1, $2, $3, $4, $5::text[], 1, $6, $7, now())
          ON CONFLICT (lower(provider), model, endpoint)
-         DO UPDATE SET tier = EXCLUDED.tier, approved_by_account_id = EXCLUDED.approved_by_account_id, reason = EXCLUDED.reason, updated_at = now()
+         DO UPDATE SET tier = EXCLUDED.tier, approved_content_classes = EXCLUDED.approved_content_classes, revision = byom_model_whitelist.revision + 1, approved_by_account_id = EXCLUDED.approved_by_account_id, reason = EXCLUDED.reason, updated_at = now()
          RETURNING *`,
-        [row.provider, row.model, row.endpoint, tier, input.actorId, input.reason.trim()],
+        [row.provider, row.model, row.endpoint, tier, classes, input.actorId, input.reason.trim()],
       );
+      const entry = mapWhitelist(wl.rows[0]);
+      if (input.audit) {
+        await this.insertAuditInTx(client, input.actorId, `byom.approval_${input.decision}d`, 'byom_approval_task', taskId, input.audit.correlationId, {
+          decision: input.decision, tier: entry.tier, approvedContentClasses: entry.approvedContentClasses, revision: entry.revision, reason: input.reason.trim(),
+        });
+      }
       await client.query('COMMIT');
-      return { task: mapTask(updated.rows[0]), whitelistEntry: mapWhitelist(wl.rows[0]) };
+      return { task: mapTask(updated.rows[0]), whitelistEntry: entry };
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw e;
@@ -448,10 +633,10 @@ export class PgByomStore implements ByomStore {
   async createUserKey(input: { accountId: string; provider: string; model: string; endpoint: string; label?: string | null; envelope: EncryptedKeyEnvelope }): Promise<ByomUserKeyView> {
     const endpoint = normalizeEndpoint(input.endpoint);
     const r = await this.pool.query(
-      `INSERT INTO byom_user_keys (account_id, provider, model, endpoint, label, encrypted_key, key_iv, key_tag, key_fingerprint)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, active, revoked_at, created_at, updated_at`,
-      [input.accountId, input.provider.trim(), input.model.trim(), endpoint, input.label?.trim() || null, input.envelope.encryptedKey, input.envelope.keyIv, input.envelope.keyTag, input.envelope.keyFingerprint],
+      `INSERT INTO byom_user_keys (account_id, provider, model, endpoint, label, encrypted_key, key_iv, key_tag, key_fingerprint, key_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, key_version, active, revoked_at, created_at, updated_at`,
+      [input.accountId, input.provider.trim(), input.model.trim(), endpoint, input.label?.trim() || null, input.envelope.encryptedKey, input.envelope.keyIv, input.envelope.keyTag, input.envelope.keyFingerprint, input.envelope.keyVersion],
     );
     const wl = await this.getWhitelistEntry(input.provider, input.model, endpoint);
     return { ...mapKeyView(r.rows[0]), tier: wl?.tier ?? null };
@@ -459,7 +644,7 @@ export class PgByomStore implements ByomStore {
   async listUserKeys(accountId: string): Promise<{ keys: ByomUserKeyView[]; activeKeyId: string | null }> {
     const [keysRes, prefRes] = await Promise.all([
       this.pool.query(
-        `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.active, k.revoked_at, k.created_at, k.updated_at, w.tier
+        `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.key_version, k.active, k.revoked_at, k.created_at, k.updated_at, w.tier
          FROM byom_user_keys k
          LEFT JOIN byom_model_whitelist w ON lower(w.provider) = lower(k.provider) AND w.model = k.model AND w.endpoint = k.endpoint
          WHERE k.account_id = $1
@@ -477,10 +662,11 @@ export class PgByomStore implements ByomStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query('SELECT id FROM byom_user_keys WHERE id = $1 AND account_id = $2 FOR UPDATE', [keyId, accountId]);
       const r = await client.query(
         `UPDATE byom_user_keys SET active = false, revoked_at = now(), updated_at = now()
          WHERE id = $1 AND account_id = $2
-         RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, active, revoked_at, created_at, updated_at`,
+         RETURNING id, account_id, provider, model, endpoint, label, key_fingerprint, key_version, active, revoked_at, created_at, updated_at`,
         [keyId, accountId],
       );
       if (!r.rows[0]) throw notFound('BYOM key not found');
@@ -499,35 +685,46 @@ export class PgByomStore implements ByomStore {
     }
   }
   async setActiveKey(accountId: string, keyId: string | null): Promise<{ activeKeyId: string | null }> {
-    if (keyId !== null) {
-      const r = await this.pool.query(
-        `SELECT k.id, k.active, w.tier
-         FROM byom_user_keys k
-         LEFT JOIN byom_model_whitelist w ON lower(w.provider) = lower(k.provider) AND w.model = k.model AND w.endpoint = k.endpoint
-         WHERE k.id = $1 AND k.account_id = $2`,
-        [keyId, accountId],
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (keyId !== null) {
+        const r = await client.query(
+          `SELECT k.id, k.active, w.tier
+           FROM byom_user_keys k
+           LEFT JOIN byom_model_whitelist w ON lower(w.provider) = lower(k.provider) AND w.model = k.model AND w.endpoint = k.endpoint
+           WHERE k.id = $1 AND k.account_id = $2
+           FOR UPDATE OF k`,
+          [keyId, accountId],
+        );
+        if (!r.rows[0] || !r.rows[0].active) throw notFound('Active BYOM key not found');
+        if (!r.rows[0].tier) throw forbidden('Model is not on the approved BYOM whitelist');
+        if (r.rows[0].tier === 'blocked') throw forbidden('Model is blocked on the BYOM whitelist');
+      }
+      await client.query(
+        `INSERT INTO byom_user_preferences (account_id, active_key_id, updated_at)
+         VALUES ($1, $2, now())
+         ON CONFLICT (account_id)
+         DO UPDATE SET active_key_id = EXCLUDED.active_key_id, updated_at = now()`,
+        [accountId, keyId],
       );
-      if (!r.rows[0] || !r.rows[0].active) throw notFound('Active BYOM key not found');
-      if (!r.rows[0].tier) throw forbidden('Model is not on the approved BYOM whitelist');
-      if (r.rows[0].tier === 'blocked') throw forbidden('Model is blocked on the BYOM whitelist');
+      await client.query('COMMIT');
+      return { activeKeyId: keyId };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
     }
-    await this.pool.query(
-      `INSERT INTO byom_user_preferences (account_id, active_key_id, updated_at)
-       VALUES ($1, $2, now())
-       ON CONFLICT (account_id)
-       DO UPDATE SET active_key_id = EXCLUDED.active_key_id, updated_at = now()`,
-      [accountId, keyId],
-    );
-    return { activeKeyId: keyId };
   }
   async getActiveKeyWithEnvelope(accountId: string): Promise<{ key: ByomUserKeyView; envelope: EncryptedKeyEnvelope } | null> {
     const r = await this.pool.query(
-      `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.active, k.revoked_at, k.created_at, k.updated_at,
+      `SELECT k.id, k.account_id, k.provider, k.model, k.endpoint, k.label, k.key_fingerprint, k.key_version, k.active, k.revoked_at, k.created_at, k.updated_at,
               k.encrypted_key, k.key_iv, k.key_tag, w.tier
        FROM byom_user_preferences p
        JOIN byom_user_keys k ON k.id = p.active_key_id
        LEFT JOIN byom_model_whitelist w ON lower(w.provider) = lower(k.provider) AND w.model = k.model AND w.endpoint = k.endpoint
-       WHERE p.account_id = $1 AND k.active = true`,
+       WHERE p.account_id = $1 AND k.account_id = p.account_id AND k.active = true`,
       [accountId],
     );
     if (!r.rows[0]) return null;
@@ -539,6 +736,7 @@ export class PgByomStore implements ByomStore {
         keyIv: String(row.key_iv),
         keyTag: String(row.key_tag),
         keyFingerprint: String(row.key_fingerprint),
+        keyVersion: Number(row.key_version ?? 1),
       },
     };
   }

@@ -31,7 +31,12 @@ export interface Config {
   gitRepoRoot: string;
   gitDraftWorktree: string;
   byomVaultKey: string | undefined;
+  byomVaultKeys: string | undefined;
+  byomVaultActiveVersion: number | undefined;
   byomAllowPrivateEndpoints: boolean;
+  openrouterBaseUrl: string | undefined;
+  openrouterApiKey: string | undefined;
+  openrouterFallbackModel: string | undefined;
 }
 
 export const DEFAULT_OAUTH_ALLOWED_ORIGINS = [
@@ -159,6 +164,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitRepoRoot: env.GIT_REPO_ROOT || process.cwd(),
     gitDraftWorktree: env.GIT_DRAFT_WORKTREE || `${env.GIT_REPO_ROOT || process.cwd()}/.erwin-drafts`,
     byomVaultKey: env.BYOM_VAULT_KEY || undefined,
-    byomAllowPrivateEndpoints: env.BYOM_ALLOW_PRIVATE_ENDPOINTS === 'true',
+    byomVaultKeys: env.BYOM_VAULT_KEYS || undefined,
+    byomVaultActiveVersion: env.BYOM_VAULT_ACTIVE_VERSION ? Number(env.BYOM_VAULT_ACTIVE_VERSION) : undefined,
+    byomAllowPrivateEndpoints: !production && env.BYOM_ALLOW_PRIVATE_ENDPOINTS === 'true',
+    openrouterBaseUrl: env.OPENROUTER_BASE_URL || undefined,
+    openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
+    openrouterFallbackModel: env.OPENROUTER_FALLBACK_MODEL || undefined,
   };
 }

@@ -10,12 +10,14 @@ import { AppError, forbidden, unavailable, unauthenticated, validationError } fr
 import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { FeatureFlagService } from '../repository-service/feature-flags.js';
 import {
+  PgByomStore,
   encryptApiKey,
-  requireVaultKey,
+  keyringFromSingleKey,
   validateByomEndpoint,
   type ByomApprovalStatus,
   type ByomStore,
   type ByomTier,
+  type ByomVaultKeyring,
 } from '../repository-service/byom.js';
 import { privateHeaders, requireCsrf, sendError } from './http.js';
 import { hostHeaders, hostErrorHandler, hostNotFoundHandler, type HostAccount } from './host-admin.js';
@@ -24,9 +26,11 @@ import { redactHostPayload } from './host-redact.js';
 export interface ByomUserRouteDeps {
   store: ByomStore;
   vaultKey?: Buffer | undefined;
+  vaultKeyring?: ByomVaultKeyring | undefined;
   featureFlags?: FeatureFlagService | undefined;
   audit?: AuditStore | undefined;
   allowPrivateEndpoints?: boolean;
+  production?: boolean;
   requireAccount(req: FastifyRequest): Promise<HostAccount>;
 }
 
@@ -37,10 +41,16 @@ export interface ByomHostRouteDeps {
   requireAccount(req: FastifyRequest): Promise<HostAccount>;
   hostAdminSessionTtlSeconds?: number;
   allowPrivateEndpoints?: boolean;
+  production?: boolean;
   enabled?: boolean | undefined;
 }
 
 const VALID_TIERS = new Set<ByomTier>(['trusted', 'unverified', 'blocked']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function requireUuid(value: string, label: string): string {
+  if (!UUID_RE.test(value)) throw validationError(`${label} must be a valid UUID`);
+  return value;
+}
 function bodyOf(req: FastifyRequest): Record<string, unknown> { return (req.body ?? {}) as Record<string, unknown>; }
 function reqString(b: Record<string, unknown>, key: string): string {
   const v = b[key];
@@ -50,6 +60,22 @@ function reqString(b: Record<string, unknown>, key: string): string {
 function parseTier(raw: unknown): ByomTier {
   if (typeof raw === 'string' && VALID_TIERS.has(raw as ByomTier)) return raw as ByomTier;
   throw validationError('tier must be trusted, unverified, or blocked');
+}
+function resolveKeyring(deps: ByomUserRouteDeps): ByomVaultKeyring {
+  const ring = deps.vaultKeyring ?? keyringFromSingleKey(deps.vaultKey);
+  if (!ring || ring.keys.size === 0) throw unavailable('BYOM vault is not configured (BYOM_VAULT_KEY missing)');
+  return ring;
+}
+function parseApprovedClasses(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || !raw.every((c) => typeof c === 'string' && c.trim())) {
+    throw validationError('approvedContentClasses must be an array of non-empty strings');
+  }
+  return [...new Set(raw.map((c) => (c as string).trim()))];
+}
+function publicTaskView(task: import('../repository-service/byom.js').ByomApprovalTask, accountId: string) {
+  if (task.requestedByAccountId === accountId) return task;
+  return { id: task.id, provider: task.provider, model: task.model, endpoint: task.endpoint, status: task.status, createdAt: task.createdAt };
 }
 
 async function ensureByomEnabled(flags: FeatureFlagService | undefined): Promise<void> {
@@ -88,7 +114,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     const b = bodyOf(req);
     const provider = reqString(b, 'provider');
     const model = reqString(b, 'model');
-    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: deps.allowPrivateEndpoints === true });
+    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: !deps.production && deps.allowPrivateEndpoints === true, requireHttps: deps.production === true });
     const apiKey = reqString(b, 'apiKey');
     const label = typeof b.label === 'string' && b.label.trim() ? b.label.trim() : null;
     const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim() : null;
@@ -108,12 +134,12 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
           subjectType: 'byom_approval_task', subjectId: task.id, workstream: null, correlationId: req.id,
         }, { provider, model, endpoint, created }).catch(() => undefined);
       }
-      return reply.code(202).send({ status: 'approval_requested', created, task });
+      return reply.code(202).send({ status: 'approval_requested', created, task: publicTaskView(task, account.id) });
     }
     if (wl.tier === 'blocked') throw forbidden('This model is blocked on the BYOM whitelist');
 
-    const vaultKey = requireVaultKey(deps.vaultKey);
-    const envelope = encryptApiKey(apiKey, vaultKey);
+    const ring = resolveKeyring(deps);
+    const envelope = encryptApiKey(apiKey, ring, { accountId: account.id, endpoint });
     const createdKey = await deps.store.createUserKey({ accountId: account.id, provider, model, endpoint, label, envelope });
     if (deps.audit) {
       await recordAudit(deps.audit, {
@@ -129,7 +155,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     const account = await deps.requireAccount(req);
     await ensureByomEnabled(deps.featureFlags);
     strictCsrf(req, account);
-    const id = (req.params as { id: string }).id;
+    const id = requireUuid((req.params as { id: string }).id, 'keyId');
     const revoked = await deps.store.revokeUserKey(account.id, id);
     if (deps.audit) {
       await recordAudit(deps.audit, {
@@ -146,7 +172,8 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     await ensureByomEnabled(deps.featureFlags);
     strictCsrf(req, account);
     const b = bodyOf(req);
-    const keyId = b.keyId === null || b.keyId === undefined ? null : reqString(b, 'keyId');
+    const keyId = b.keyId === null || b.keyId === undefined ? null : requireUuid(reqString(b, 'keyId'), 'keyId');
+    if (keyId !== null) resolveKeyring(deps);
     const result = await deps.store.setActiveKey(account.id, keyId);
     if (deps.audit) {
       await recordAudit(deps.audit, {
@@ -165,7 +192,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
     const b = bodyOf(req);
     const provider = reqString(b, 'provider');
     const model = reqString(b, 'model');
-    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: deps.allowPrivateEndpoints === true });
+    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: !deps.production && deps.allowPrivateEndpoints === true, requireHttps: deps.production === true });
     const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim() : null;
     const { task, created } = await deps.store.createApprovalTask({
       requestedByAccountId: account.id, provider, model, endpoint, reason,
@@ -176,7 +203,7 @@ export function registerByomRoutes(app: FastifyInstance, deps: ByomUserRouteDeps
         subjectType: 'byom_approval_task', subjectId: task.id, workstream: null, correlationId: req.id,
       }, { provider, model, endpoint, created }).catch(() => undefined);
     }
-    return reply.code(created ? 201 : 200).send({ created, task });
+    return reply.code(created ? 201 : 200).send({ created, task: publicTaskView(task, account.id) });
   });
 }
 
@@ -207,14 +234,21 @@ export function registerHostByomRoutes(app: FastifyInstance, deps: ByomHostRoute
     const b = bodyOf(req);
     const provider = reqString(b, 'provider');
     const model = reqString(b, 'model');
-    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: deps.allowPrivateEndpoints === true });
+    const endpoint = validateByomEndpoint(reqString(b, 'endpoint'), { allowPrivateEndpoints: !deps.production && deps.allowPrivateEndpoints === true, requireHttps: deps.production === true });
     const tier = parseTier(b.tier);
+    const approvedContentClasses = parseApprovedClasses(b.approvedContentClasses);
     const reason = reqString(b, 'reason');
-    const entry = await deps.store.upsertWhitelistEntry({ provider, model, endpoint, tier, reason, actorId: account.id });
-    await recordAudit(deps.audit, {
-      actorAccountId: account.id, actorKind: 'host_admin', action: 'byom.whitelist_updated',
-      subjectType: 'byom_model', subjectId: entry.id, workstream: null, correlationId: req.id,
-    }, { provider, model, endpoint, tier, reason }).catch(() => undefined);
+    const isPg = deps.store instanceof PgByomStore;
+    const entry = await deps.store.upsertWhitelistEntry({
+      provider, model, endpoint, tier, approvedContentClasses, reason, actorId: account.id,
+      ...(isPg ? { audit: { correlationId: req.id } } : {}),
+    });
+    if (!isPg) {
+      await recordAudit(deps.audit, {
+        actorAccountId: account.id, actorKind: 'host_admin', action: 'byom.whitelist_updated',
+        subjectType: 'byom_model', subjectId: entry.id, workstream: null, correlationId: req.id,
+      }, { provider, model, endpoint, tier, approvedContentClasses: entry.approvedContentClasses, revision: entry.revision, reason }).catch(() => undefined);
+    }
     return send(reply, entry, 200);
   });
 
@@ -231,19 +265,25 @@ export function registerHostByomRoutes(app: FastifyInstance, deps: ByomHostRoute
     hostHeaders(req, reply);
     const account = await guard(req);
     strictCsrf(req, account);
-    const id = (req.params as { id: string }).id;
+    const id = requireUuid((req.params as { id: string }).id, 'taskId');
     const b = bodyOf(req);
     const decision = b.decision;
     if (decision !== 'approve' && decision !== 'reject') throw validationError('decision must be approve or reject');
     const tier = decision === 'approve' ? parseTier(b.tier ?? 'unverified') : undefined;
+    if (decision === 'approve' && tier === 'blocked') throw validationError('approval tier must be trusted or unverified');
+    const approvedContentClasses = decision === 'approve' ? parseApprovedClasses(b.approvedContentClasses) : [];
     const reason = reqString(b, 'reason');
+    const isPg = deps.store instanceof PgByomStore;
     const result = await deps.store.decideApprovalTask(id, {
-      decision, ...(tier ? { tier } : {}), reason, actorId: account.id,
+      decision, ...(tier ? { tier } : {}), approvedContentClasses, reason, actorId: account.id,
+      ...(isPg ? { audit: { correlationId: req.id } } : {}),
     });
-    await recordAudit(deps.audit, {
-      actorAccountId: account.id, actorKind: 'host_admin', action: `byom.approval_${decision}d`,
-      subjectType: 'byom_approval_task', subjectId: id, workstream: null, correlationId: req.id,
-    }, { decision, tier: result.whitelistEntry?.tier ?? 'blocked', reason }).catch(() => undefined);
+    if (!isPg) {
+      await recordAudit(deps.audit, {
+        actorAccountId: account.id, actorKind: 'host_admin', action: `byom.approval_${decision}d`,
+        subjectType: 'byom_approval_task', subjectId: id, workstream: null, correlationId: req.id,
+      }, { decision, tier: result.whitelistEntry?.tier ?? 'blocked', approvedContentClasses: result.whitelistEntry?.approvedContentClasses ?? [], revision: result.whitelistEntry?.revision, reason }).catch(() => undefined);
+    }
     return send(reply, result);
   });
 }

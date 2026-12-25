@@ -24,7 +24,7 @@ import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import { HttpGateway, type EgressPolicy } from '../agents/gateway.js';
 import { validateEgress, isContentClassEgressEligible, DEFAULT_TOTAL_BUDGET_MS } from '../agents/gateway.js';
-import { decryptApiKey, type ByomStore } from '../repository-service/byom.js';
+import { assertByomHostAllowed, decryptApiKey, keyringFromSingleKey, type ByomStore, type ByomVaultKeyring } from '../repository-service/byom.js';
 import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
@@ -53,7 +53,7 @@ export interface ConversationDeps {
   eventBus?: EventBus;
   featureFlags?: FeatureFlagService | undefined;
   production?: boolean;
-  byom?: { store: ByomStore; vaultKey?: Buffer | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined };
+  byom?: { store: ByomStore; vaultKey?: Buffer | undefined; vaultKeyring?: ByomVaultKeyring | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined; allowPrivateEndpoints?: boolean };
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -120,57 +120,85 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     });
     const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta: { sequence: number; chars: number }) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) };
     let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
-    if (deps.byom && deps.byom.vaultKey && hits.length > 0) {
-      const byomEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : true;
+    let servingTier: 'default' | 'trusted' | 'unverified' | 'none' = 'default';
+    let whitelistRevision: string | null = null;
+    const byomRing = deps.byom ? (deps.byom.vaultKeyring ?? keyringFromSingleKey(deps.byom.vaultKey)) : undefined;
+    if (deps.byom && byomRing && hits.length > 0) {
+      const byomEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : false;
       if (byomEnabled) {
         const activeByom = await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null);
         if (activeByom) {
           const wl = await deps.byom.store.getWhitelistEntry(activeByom.key.provider, activeByom.key.model, activeByom.key.endpoint).catch(() => null);
-          if (wl && (wl.tier === 'trusted' || wl.tier === 'unverified')) {
-            try {
-              const apiKey = decryptApiKey(activeByom.envelope, deps.byom.vaultKey);
-              const byomPolicy: EgressPolicy = {
-                approvedEndpoints: [wl.endpoint],
-                approvedContentClasses: deps.egressPolicy?.approvedContentClasses ?? ['team', 'workstream'],
-                approvedModels: [wl.model],
-                fallbackModels: [],
-                ...(deps.egressPolicy?.providerApprovals ? { providerApprovals: deps.egressPolicy.providerApprovals } : {}),
-              };
-              const byomGateway = new HttpGateway({
-                baseUrl: wl.endpoint,
-                apiKey,
-                chatModel: wl.model,
-                embedModel: deps.byom.embedModel ?? wl.model,
-                egressPolicy: byomPolicy,
-                endpoint: wl.endpoint,
-              });
-              const byomAgent = new ErwinAgent(byomGateway, byomPolicy, wl.endpoint, wl.model);
-              const byomAnswer = await byomAgent.answer(text, hits, answerOpts);
-              answer = {
-                ...byomAnswer,
-                servingModel: wl.tier === 'unverified' ? `${wl.provider}/${wl.model} (unverified)` : `${wl.provider}/${wl.model}`,
-              };
-            } catch {
-              if (deps.byom.audit) {
-                await recordAudit(deps.byom.audit, {
-                  actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
-                  subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
-                }, { provider: wl.provider, model: wl.model, reason: 'byom_call_failed' }).catch(() => undefined);
+          const questionClass = deps.questionClass ?? 'team';
+          const classApproved = wl ? wl.approvedContentClasses.includes(questionClass) : false;
+          if (wl && (wl.tier === 'trusted' || wl.tier === 'unverified') && classApproved) {
+            const remainingMs = Math.max(0, deadline - Date.now());
+            const byomAttemptMs = Math.min(15_000, Math.floor(remainingMs * 0.5));
+            if (byomAttemptMs >= 500) {
+              const byomCtl = new AbortController();
+              const byomDeadline = Date.now() + byomAttemptMs;
+              const byomTimer = setTimeout(() => byomCtl.abort(), byomAttemptMs);
+              const byomSignal = AbortSignal.any([leaseCtl.signal, byomCtl.signal]);
+              try {
+                await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
+                const apiKey = decryptApiKey(activeByom.envelope, byomRing, { accountId: op.ownerId, endpoint: activeByom.key.endpoint });
+                const byomPolicy: EgressPolicy = {
+                  approvedEndpoints: [wl.endpoint],
+                  // Strict per-destination approval: never inherit default gateway classes.
+                  approvedContentClasses: wl.approvedContentClasses.filter((c) => c !== 'restricted'),
+                  approvedModels: [wl.model],
+                  fallbackModels: [],
+                  ...(deps.syntheticOnly ? { syntheticOnly: true } : {}),
+                  ...(deps.egressPolicy?.providerApprovals ? { providerApprovals: deps.egressPolicy.providerApprovals } : {}),
+                };
+                const byomGateway = new HttpGateway({
+                  baseUrl: wl.endpoint,
+                  apiKey,
+                  chatModel: wl.model,
+                  embedModel: deps.byom.embedModel ?? wl.model,
+                  egressPolicy: byomPolicy,
+                  endpoint: wl.endpoint,
+                });
+                const byomAgent = new ErwinAgent(byomGateway, byomPolicy, wl.endpoint, wl.model);
+                const byomAnswer = await byomAgent.answer(text, hits, { ...answerOpts, synthetic, signal: byomSignal, deadline: byomDeadline });
+                const actualModel = byomAnswer.servingModel || wl.model;
+                answer = {
+                  ...byomAnswer,
+                  servingModel: wl.tier === 'unverified' ? `${wl.provider}/${actualModel} (unverified)` : `${wl.provider}/${actualModel}`,
+                };
+                servingTier = wl.tier;
+                whitelistRevision = String(wl.revision);
+                if (deps.byom.audit) {
+                  await recordAudit(deps.byom.audit, {
+                    actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.used',
+                    subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
+                  }, { provider: wl.provider, model: actualModel, tier: wl.tier, whitelistRevision }).catch(() => undefined);
+                }
+              } catch {
+                if (deps.byom.audit) {
+                  await recordAudit(deps.byom.audit, {
+                    actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
+                    subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
+                  }, { provider: wl.provider, model: wl.model, reason: 'byom_call_failed' }).catch(() => undefined);
+                }
+              } finally {
+                clearTimeout(byomTimer);
               }
             }
           } else if (deps.byom.audit) {
             await recordAudit(deps.byom.audit, {
               actorAccountId: op.ownerId, actorKind: 'system', action: 'byom.fallback',
               subjectType: 'byom_key', subjectId: activeByom.key.id, workstream: null, correlationId: requestId,
-            }, { reason: wl ? 'model_blocked' : 'model_not_whitelisted' }).catch(() => undefined);
+            }, { reason: !wl ? 'model_not_whitelisted' : wl.tier === 'blocked' ? 'model_blocked' : 'content_class_not_approved' }).catch(() => undefined);
           }
         }
       }
     }
     if (!answer) {
       answer = await deps.agent.answer(text, hits, answerOpts);
+      servingTier = hits.length === 0 ? 'none' : 'default';
     }
-    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString() };
+    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
     if (deps.store.completeResponse) await deps.store.completeResponse(operationId, resp, fence); else { await deps.store.recordResponse(resp); await deps.store.updateOperation(operationId, { status: 'completed', responseId: resp.id }, fence); }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
   } catch (e) {
