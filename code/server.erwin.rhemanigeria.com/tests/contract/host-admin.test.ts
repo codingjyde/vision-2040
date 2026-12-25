@@ -255,10 +255,22 @@ test('suspend revokes sessions and session-backed resolver then returns 401; rei
   await app.close();
 });
 test('route-level users filters: status, search, role', async () => {
-  const store = seed(); await store.suspendUser('user-1', 'x', 'admin-1');
+  const store = new InMemoryHostAdminStore({
+    users: [
+      { ...user('admin-1', [{ id: 'g-admin', role: 'host_admin', workstream: null, documentType: null, active: true }]), lastLoginAt: '2026-01-02T00:00:00.000Z' },
+      user('user-1'),
+      user('user-invited'),
+    ],
+    errorEvents: [],
+  });
+  await store.suspendUser('user-1', 'x', 'admin-1');
   const app = createHostAdminApp(deps(store));
-  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?status=suspended', headers: admin })).json().items.map((u: any) => u.id), ['user-1']);
+  const suspendedRes = (await app.inject({ method: 'GET', url: '/api/host/users?status=suspended', headers: admin })).json();
+  assert.deepEqual(suspendedRes.items.map((u: any) => u.id), ['user-1']);
+  assert.deepEqual(suspendedRes.counts, { total: 3, active: 1, invited: 1, suspended: 1 });
+  assert.equal(suspendedRes.total, 1);
   assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?status=active', headers: admin })).json().items.map((u: any) => u.id), ['admin-1']);
+  assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?status=invited', headers: admin })).json().items.map((u: any) => u.id), ['user-invited']);
   assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?search=USER-1', headers: admin })).json().items.map((u: any) => u.id), ['user-1']);
   assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?role=host_admin', headers: admin })).json().items.map((u: any) => u.id), ['admin-1']);
   assert.deepEqual((await app.inject({ method: 'GET', url: '/api/host/users?role=editor', headers: admin })).json().items, []);

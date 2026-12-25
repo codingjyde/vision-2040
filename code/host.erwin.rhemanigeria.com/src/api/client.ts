@@ -44,9 +44,10 @@ export interface HostUserDetail extends HostUser {
   sessionCount: number;
 }
 export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; }
-export interface ListUsersQuery { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
+export interface ListUsersQuery { status?: 'active' | 'invited' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
+export interface UserCounts { total: number; active: number; invited: number; suspended: number; }
 export interface PagedResponse<T> { items: T[]; nextCursor?: string; total?: number; }
-export type ListUsersResponse = PagedResponse<HostUser>;
+export type ListUsersResponse = PagedResponse<HostUser> & { counts?: UserCounts };
 export interface InviteRoleInput { role: string; workstream?: string | null; documentType?: string | null; }
 export interface InviteInput { googleEmail: string; displayName?: string | null; workstreams: string[]; roles: InviteRoleInput[]; reason: string; }
 export interface InvitedUser { id: string; googleEmail: string; displayName: string | null; active: boolean; subject: null; emailVerified: boolean; roles: InviteRoleInput[]; workstreams: string[]; }
@@ -188,7 +189,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
       const qs = params.toString();
-      return requestPaged<HostUser>(`/api/host/users${qs ? `?${qs}` : ''}`);
+      return requestPaged<HostUser>(`/api/host/users${qs ? `?${qs}` : ''}`) as Promise<ListUsersResponse>;
     },
     getUser: (id: string) => request<HostUserDetail>(`/api/host/users/${encodeURIComponent(id)}`),
     inviteUser: (input: InviteInput) => request<InvitedUser>('/api/host/users/invite', { method: 'POST', body: JSON.stringify(input) }),

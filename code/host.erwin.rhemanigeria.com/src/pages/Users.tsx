@@ -9,11 +9,12 @@ const emptyRoleRow = (): RoleRow => ({ role: '', workstream: '', documentType: '
 const DEFAULT_PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50] as const;
 
-const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' | 'suspended' | undefined =>
-  s === 'active' || s === 'suspended' ? s : undefined;
+const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' | 'invited' | 'suspended' | undefined =>
+  s === 'all' ? undefined : s;
 
 export function UsersPage({ api }: { api: ApiClient }) {
   const [users, setUsers] = useState<HostUser[]>([]);
+  const [filteredTotal, setFilteredTotal] = useState<number | null>(null);
   const [counts, setCounts] = useState<{ total: number; active: number; invited: number; suspended: number } | null>(null);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -26,12 +27,15 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
 
-  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'suspended' }, cur?: string, limit: number = pageSize) => {
+  const load = useCallback(async (filters: { search?: string; status?: 'active' | 'invited' | 'suspended' }, cur?: string, limit: number = pageSize) => {
     setLoading(true); setError(null);
     try {
       const res = await api.listUsers({ ...filters, limit, cursor: cur });
       setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur);
-      if (!filters.search && !filters.status && !cur) {
+      setFilteredTotal(res.total ?? null);
+      if (res.counts) {
+        setCounts(res.counts);
+      } else if (!filters.search && !filters.status && !cur) {
         const d = res.items.map((u) => deriveUserStatus(u));
         setCounts({
           total: res.total ?? res.items.length,
@@ -94,11 +98,8 @@ export function UsersPage({ api }: { api: ApiClient }) {
     invited: countOf('Invited / Pending'),
     suspended: countOf('Suspended'),
   };
-  const visibleUsers = statusFilter === 'invited'
-    ? users.filter((u) => deriveUserStatus(u) === 'Invited / Pending')
-    : statusFilter === 'active'
-      ? users.filter((u) => deriveUserStatus(u) === 'Active')
-      : users;
+  const visibleUsers = users;
+  const effectiveTotal = filteredTotal ?? displayCounts.total;
 
   return (
     <div className="stack">
@@ -171,7 +172,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               </button>
             ))}
           </div>
-          <span className="note users-showing">Showing {visibleUsers.length} of {displayCounts.total}</span>
+          <span className="note users-showing">Showing {visibleUsers.length} of {effectiveTotal}</span>
         </form>
 
         {loading ? <p role="status" className="users-state">Loading users…</p> : null}
@@ -227,7 +228,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               const currentPage = cursorStack.length + 1;
               const startIdx = visibleUsers.length === 0 ? 0 : cursorStack.length * pageSize + 1;
               const endIdx = visibleUsers.length === 0 ? 0 : startIdx + visibleUsers.length - 1;
-              const total = Math.max(displayCounts.total, endIdx);
+              const total = Math.max(effectiveTotal, endIdx);
               const totalPages = Math.max(currentPage + (nextCursor ? 1 : 0), Math.ceil(total / pageSize) || 1);
               const pages: number[] = [];
               for (let p = 1; p <= Math.min(totalPages, 5); p++) pages.push(p);

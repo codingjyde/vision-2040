@@ -155,10 +155,10 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
 
   app.get('/api/host/users', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
-    const status = q.status === 'active' || q.status === 'suspended' ? q.status : undefined;
+    const status = q.status === 'active' || q.status === 'invited' || q.status === 'suspended' ? q.status : undefined;
     const r = await store.listUsers(onlyDefined({ status, search: str(q, 'search'), role: str(q, 'role'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listUsers>[0]);
     await doAudit(req, account, 'users.list', 'users', '', { status, role: str(q, 'role') });
-    return send(reply, paged(r.users, r.nextCursor));
+    return send(reply, { ...paged(r.users, r.nextCursor), ...(r.total !== undefined ? { total: r.total } : {}), ...(r.counts ? { counts: r.counts } : {}) });
   });
   app.post('/api/host/users/invite', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req);

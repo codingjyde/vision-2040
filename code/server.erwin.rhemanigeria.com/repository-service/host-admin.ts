@@ -68,7 +68,8 @@ export interface Reconstruction {
   // documentReadGrants: distinct documentType values of active grants (non-null only).
   workstreamGrants: string[]; documentReadGrants: string[];
 }
-export interface ListUsersOptions { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
+export interface ListUsersOptions { status?: 'active' | 'invited' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
+export interface UserCounts { total: number; active: number; invited: number; suspended: number; }
 export interface HistoryOptions { from?: string; to?: string; limit?: number; cursor?: string; }
 export interface ErrorListOptions { accountId?: string; category?: string; source?: string; severity?: '5xx' | '4xx'; from?: string; to?: string; limit?: number; cursor?: string; }
 export interface ErrorCounts { all: number; critical: number; warning: number; affectedUsers: number; }
@@ -88,7 +89,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
 ];
 
 export interface HostAdminStore {
-  listUsers(opts: ListUsersOptions): Promise<{ users: HostUser[]; nextCursor?: string }>;
+  listUsers(opts: ListUsersOptions): Promise<{ users: HostUser[]; nextCursor?: string; total?: number; counts?: UserCounts }>;
   getUser(id: string): Promise<HostUserDetail | null>;
   suspendUser(id: string, reason: string, actorId: string): Promise<HostUser>;
   reinstateUser(id: string, reason: string, actorId: string): Promise<HostUser>;
@@ -185,14 +186,23 @@ export class InMemoryHostAdminStore implements HostAdminStore {
   }
 
   async listUsers(opts: ListUsersOptions) {
-    let items = [...this.users.values()];
-    if (opts.status === 'active') items = items.filter((u) => u.active);
+    const all = [...this.users.values()];
+    const counts: UserCounts = {
+      total: all.length,
+      active: all.filter((u) => u.active && u.lastLoginAt !== null).length,
+      invited: all.filter((u) => u.active && u.lastLoginAt === null).length,
+      suspended: all.filter((u) => !u.active).length,
+    };
+    let items = all;
+    if (opts.status === 'active') items = items.filter((u) => u.active && u.lastLoginAt !== null);
+    if (opts.status === 'invited') items = items.filter((u) => u.active && u.lastLoginAt === null);
     if (opts.status === 'suspended') items = items.filter((u) => !u.active);
     if (opts.search) { const q = opts.search.toLowerCase(); items = items.filter((u) => u.id.toLowerCase().includes(q) || u.googleEmail.toLowerCase().includes(q)); }
     if (opts.role) items = items.filter((u) => u.roles.some((r) => r.active && r.role === opts.role));
+    const total = items.length;
     const { items: page, nextCursor } = paginate(structuredClone(items), opts.limit, opts.cursor);
     for (const u of page) u.roles = u.roles.filter((r) => r.active);
-    return nextCursor ? { users: page, nextCursor } : { users: page };
+    return { ...(nextCursor ? { users: page, nextCursor } : { users: page }), total, counts };
   }
   async getUser(id: string): Promise<HostUserDetail | null> {
     const u = this.users.get(id); if (!u) return null;
@@ -347,20 +357,41 @@ export class PgHostAdminStore implements HostAdminStore {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = opts.cursor ? Number(opts.cursor) || 0 : 0;
     const params: unknown[] = []; const where: string[] = [];
-    if (opts.status === 'active') where.push('a.active = true');
+    if (opts.status === 'active') where.push('a.active = true AND a.last_login_at IS NOT NULL');
+    if (opts.status === 'invited') where.push('a.active = true AND a.last_login_at IS NULL');
     if (opts.status === 'suspended') where.push('a.active = false');
     if (opts.search) { params.push(`%${opts.search}%`); where.push(`(a.id ILIKE $${params.length} OR a.google_email ILIKE $${params.length})`); }
     let rows: Row[] = [];
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     if (opts.role) {
       params.push(opts.role);
-      rows = (await this.pool.query<Row>(`SELECT DISTINCT a.* FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = $${params.length} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
+      rows = (await this.pool.query<Row>(`SELECT DISTINCT a.* FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = $${params.length} ${whereSql} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
     } else {
-      rows = (await this.pool.query<Row>(`SELECT a.* FROM accounts a ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
+      rows = (await this.pool.query<Row>(`SELECT a.* FROM accounts a ${whereSql} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
     }
     const hasMore = rows.length > limit; if (hasMore) rows = rows.slice(0, limit);
     const users: HostUser[] = [];
     for (const r of rows) users.push(this.toUser(r, await this.rolesFor(s(r, 'id'))));
-    return hasMore ? { users, nextCursor: String(offset + limit) } : { users };
+    const countQuery = opts.role
+      ? this.pool.query<Row>(`SELECT COUNT(DISTINCT a.id)::int AS total FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = $${params.length} ${whereSql}`, params)
+      : this.pool.query<Row>(`SELECT COUNT(*)::int AS total FROM accounts a ${whereSql}`, params);
+    const globalCountsQuery = this.pool.query<Row>(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE active = true AND last_login_at IS NOT NULL)::int AS active,
+              COUNT(*) FILTER (WHERE active = true AND last_login_at IS NULL)::int AS invited,
+              COUNT(*) FILTER (WHERE active = false)::int AS suspended
+       FROM accounts`,
+    );
+    const [filteredCountRes, globalCountsRes] = await Promise.all([countQuery, globalCountsQuery]);
+    const total = Number(filteredCountRes.rows[0]?.total ?? users.length);
+    const gRow = globalCountsRes.rows[0];
+    const counts: UserCounts | undefined = gRow ? {
+      total: Number(gRow.total ?? 0),
+      active: Number(gRow.active ?? 0),
+      invited: Number(gRow.invited ?? 0),
+      suspended: Number(gRow.suspended ?? 0),
+    } : undefined;
+    return { ...(hasMore ? { users, nextCursor: String(offset + limit) } : { users }), total, ...(counts ? { counts } : {}) };
   }
   async getUser(id: string): Promise<HostUserDetail | null> {
     const { rows } = await this.pool.query<Row>('SELECT * FROM accounts WHERE id = $1', [id]);
