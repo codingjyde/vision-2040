@@ -12,6 +12,13 @@ export function Wordmark({ reversed = false, size }: { reversed?: boolean; size?
 
 // Ink header. Identity comes from GET /api/me (displayName || email);
 // shows "Signed in" only while loading.
+function initialsOf(label: string): string {
+  const parts = label.trim().split(/[\s.@]+/).filter(Boolean);
+  if (parts.length === 0) return 'HA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'> }) {
   const [label, setLabel] = useState('Signed in');
   const [signOutError, setSignOutError] = useState('');
@@ -32,11 +39,17 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
     <header className="shell-header erwin-on-ink">
       <span className="brand">
         <Wordmark reversed />
-        <span className="pill">Host</span>
+        <span className="pill">DEVOPS</span>
+        <span className="brand-divider" aria-hidden="true">|</span>
+        <span className="brand-host">host.erwin.rhemanigeria.com</span>
       </span>
       <span className="header-account">
-        <span className="header-identity">{label}</span>
-        <button className="button secondary small" type="button" onClick={() => void signOut()}>Sign out</button>
+        <span className="account-avatar" aria-hidden="true">{initialsOf(label)}</span>
+        <span className="account-meta">
+          <span className="header-identity">{label}</span>
+          <span className="account-role">Host Admin</span>
+        </span>
+        <button className="button ghost-light small" type="button" onClick={() => void signOut()}>Sign out</button>
       </span>
       {signOutError ? <span role="alert" className="header-error">{signOutError}</span> : null}
     </header>
@@ -66,6 +79,14 @@ export function Tabs({ current }: { current: HostTab }) {
             {tab.label}
           </a>
         ))}
+        <a
+          className="tabs-external"
+          href="http://127.0.0.1:20402/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Main app
+        </a>
       </nav>
     </div>
   );

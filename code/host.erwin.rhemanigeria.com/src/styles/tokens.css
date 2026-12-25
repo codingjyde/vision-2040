@@ -454,3 +454,31 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Stitch DevOps header & tabs polish */
+.brand-divider { color: rgba(255, 255, 255, 0.28); font-size: 0.9rem; margin-inline: 2px; }
+.brand-host { color: rgba(255, 255, 255, 0.78); font-size: 0.8125rem; font-weight: 500; }
+.account-avatar {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14); color: #FFFFFF;
+  font-size: 0.75rem; font-weight: 700; flex-shrink: 0;
+}
+.account-meta { display: grid; line-height: 1.2; text-align: left; }
+.account-role { font-size: 0.7rem; color: rgba(255, 255, 255, 0.72); font-weight: 500; }
+.button.ghost-light {
+  background: transparent; color: #FFFFFF; border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.button.ghost-light:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.6); }
+.tabs-external { margin-left: auto; color: var(--erwin-muted); font-size: 0.875rem; font-weight: 500; }
+.tabs-external:hover { color: var(--primary); }
+.stat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat {
+  border-radius: 10px; border: 1px solid var(--erwin-line); background: var(--erwin-white);
+  padding: 1rem 1.25rem;
+}
+.stat dd { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .brand-divider, .brand-host, .account-meta { display: none; }
+  .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
