@@ -6,14 +6,15 @@ import { ApiError, type ApiClient, type HostUser } from '../api/client';
 
 const user: HostUser = {
   id: 'u1', googleEmail: 'ada@example.org', active: true, createdAt: '2026-01-02T10:00:00Z',
-  lastLoginAt: null, lastActiveAt: null, suspendedAt: null, suspensionReason: null,
+  lastLoginAt: '2026-01-03T10:00:00Z', lastActiveAt: '2026-01-04T10:00:00Z', suspendedAt: null, suspensionReason: null,
   roles: [{ id: 'g1', role: 'editor', workstream: null, documentType: null, active: true }],
 };
+const invited: HostUser = { ...user, id: 'u3', googleEmail: 'pending@example.org', lastLoginAt: null, lastActiveAt: null, roles: [] };
 const suspended: HostUser = { ...user, id: 'u2', googleEmail: 'bob@example.org', active: false, suspendedAt: '2026-02-01T10:00:00Z', lastLoginAt: '2026-01-05T10:00:00Z', roles: [] };
 
 function stubApi(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
-    listUsers: vi.fn(async () => ({ items: [user, suspended] })),
+    listUsers: vi.fn(async () => ({ items: [user, invited, suspended] })),
     getMe: vi.fn(), getUser: vi.fn(), inviteUser: vi.fn(), suspendUser: vi.fn(), reinstateUser: vi.fn(), logout: vi.fn(),
     ...overrides,
   } as unknown as ApiClient;
@@ -26,7 +27,7 @@ describe('UsersPage', () => {
     expect(screen.getAllByText('Invited / Pending').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Suspended').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('editor')).toBeInTheDocument();
-    expect(screen.getByText('No active grants')).toBeInTheDocument();
+    expect(screen.getAllByText('No active grants').length).toBeGreaterThanOrEqual(1);
     const headers = screen.getAllByRole('columnheader');
     expect(headers.map((h) => h.textContent)).toEqual(['User', 'Status', 'Roles & workstreams', 'Last active', 'Actions']);
   });

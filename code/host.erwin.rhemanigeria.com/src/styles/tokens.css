@@ -542,7 +542,8 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
 }
 .audit-search-wrap { position: relative; flex: 1 1 0%; display: flex; align-items: center; min-width: 0; }
 .audit-search-icon { position: absolute; left: 0.85rem; color: var(--erwin-muted); pointer-events: none; z-index: 1; }
-.audit-filter-bar .audit-search {
+.audit-filter-bar .audit-search,
+.users-toolbar .audit-search {
   display: block; width: 100%; min-height: 40px; height: 40px;
   padding: 0 0.85rem 0 2.35rem;
   border: 1px solid var(--erwin-line); border-radius: 6px; background: var(--erwin-white);
@@ -639,30 +640,32 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: nowrap;
+  border-bottom: 1px solid var(--erwin-line);
+  flex-wrap: wrap;
 }
-.users-search-wrap { flex: 0 1 280px; min-width: 200px; }
+.users-search-wrap { flex: 1 1 260px; max-width: 360px; min-width: 220px; }
 .users-showing { margin-left: auto; white-space: nowrap; }
 .users-state { padding: 16px; }
 .users-role-list { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
 .users-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
 .users-suspend-btn { color: #93000A; border-color: #F5B5B0; }
-.users-cell-primary { font-weight: 600; color: var(--ink); }
-.seg-tabs { display: inline-flex; gap: 4px; align-items: center; }
+.users-cell-primary { font-weight: 600; color: var(--erwin-ink); }
+.seg-tabs { display: inline-flex; gap: 6px; align-items: center; }
 .seg-tab {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--erwin-white);
+  border: 1px solid var(--erwin-line);
   border-radius: 6px;
-  padding: 5px 10px;
-  font-size: 0.78rem;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.8rem;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--erwin-muted);
   cursor: pointer;
   white-space: nowrap;
 }
+.seg-tab:hover { border-color: var(--erwin-navy); color: var(--erwin-ink); }
 .seg-tab.is-active {
   background: #E2EBF8;
   border-color: #B8CBE8;
-  color: var(--navy);
+  color: var(--erwin-navy);
 }

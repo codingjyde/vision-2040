@@ -37,6 +37,7 @@ const apiStatusFor = (s: 'all' | 'active' | 'invited' | 'suspended'): 'active' |
 
 export function UsersPage({ api }: { api: ApiClient }) {
   const [users, setUsers] = useState<HostUser[]>([]);
+  const [counts, setCounts] = useState<{ total: number; active: number; invited: number; suspended: number } | null>(null);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'invited' | 'suspended'>('all');
@@ -55,6 +56,15 @@ export function UsersPage({ api }: { api: ApiClient }) {
     try {
       const res = await api.listUsers({ ...filters, cursor: cur });
       setUsers(res.items); setNextCursor(res.nextCursor); setCursor(cur); setCursorUsed(cur !== undefined);
+      if (!filters.search && !filters.status && !cur) {
+        const d = res.items.map((u) => deriveUserStatus(u));
+        setCounts({
+          total: res.total ?? res.items.length,
+          active: d.filter((s) => s === 'Active').length,
+          invited: d.filter((s) => s === 'Invited / Pending').length,
+          suspended: d.filter((s) => s === 'Suspended').length,
+        });
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { redirectToLogin(); return; }
       setError(e instanceof ApiError ? e.message : 'Could not load users.');
@@ -89,9 +99,17 @@ export function UsersPage({ api }: { api: ApiClient }) {
 
   const derived = users.map((u) => deriveUserStatus(u));
   const countOf = (s: string) => derived.filter((d) => d === s).length;
+  const displayCounts = counts ?? {
+    total: users.length,
+    active: countOf('Active'),
+    invited: countOf('Invited / Pending'),
+    suspended: countOf('Suspended'),
+  };
   const visibleUsers = statusFilter === 'invited'
     ? users.filter((u) => deriveUserStatus(u) === 'Invited / Pending')
-    : users;
+    : statusFilter === 'active'
+      ? users.filter((u) => deriveUserStatus(u) === 'Active')
+      : users;
 
   return (
     <div className="stack">
@@ -104,19 +122,19 @@ export function UsersPage({ api }: { api: ApiClient }) {
 
       <dl className="stat-strip">
         <div className="stat stat--with-pill">
-          <div><dt>Total users</dt><dd>{users.length}</dd></div>
+          <div><dt>Total users</dt><dd>{displayCounts.total}</dd></div>
           <span className="status neutral">All accounts</span>
         </div>
         <div className="stat stat--with-pill">
-          <div><dt>Active</dt><dd>{countOf('Active')}</dd></div>
+          <div><dt>Active</dt><dd>{displayCounts.active}</dd></div>
           <span className="status approved">Verified</span>
         </div>
         <div className="stat stat--with-pill">
-          <div><dt>Invited / Pending</dt><dd>{countOf('Invited / Pending')}</dd></div>
+          <div><dt>Invited / Pending</dt><dd>{displayCounts.invited}</dd></div>
           <span className="status proposed">Awaiting SSO</span>
         </div>
         <div className="stat stat--with-pill">
-          <div><dt>Suspended</dt><dd>{countOf('Suspended')}</dd></div>
+          <div><dt>Suspended</dt><dd>{displayCounts.suspended}</dd></div>
           <span className="status rejected">Revoked</span>
         </div>
       </dl>
@@ -147,7 +165,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
           </div>
           <div className="seg-tabs" role="tablist" aria-label="Filter users by status">
             {([
-              ['all', `All (${users.length})`],
+              ['all', `All (${displayCounts.total})`],
               ['active', 'Active'],
               ['invited', 'Invited'],
               ['suspended', 'Suspended'],
@@ -164,7 +182,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               </button>
             ))}
           </div>
-          <span className="note users-showing">Showing {visibleUsers.length} of {users.length}</span>
+          <span className="note users-showing">Showing {visibleUsers.length} of {displayCounts.total}</span>
         </form>
 
         {loading ? <p role="status" className="users-state">Loading users…</p> : null}
