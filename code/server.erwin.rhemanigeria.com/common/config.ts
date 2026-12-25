@@ -22,7 +22,7 @@ export interface Config {
   chatModel: string | undefined; embedModel: string | undefined;
   fallbackModels: string[]; egressContentClasses: string[]; providerApprovals: { provider: string; model: string; contentClass: string }[];
   githubToken: string | undefined; githubRepo: string | undefined;
-  zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFrom: string | undefined;
+  zeptomailEndpoint: string | undefined; zeptomailToken: string | undefined; zeptomailFromAddress: string | undefined; zeptomailFromName: string | undefined;
   operatorId: string | undefined;
   hostAdminEnabled: boolean;
   hostAdminSessionTtlSeconds: number;
@@ -147,7 +147,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     egressContentClasses: (env.NVIDIA_EGRESS_CONTENT_CLASSES ?? 'team,workstream').split(',').map((s) => s.trim()).filter((s) => s !== 'restricted'),
     providerApprovals: parseProviderApprovals(env.PROVIDER_APPROVALS),
     githubToken: env.GITHUB_TOKEN || undefined, githubRepo: env.GITHUB_REPO || undefined,
-    zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFrom: env.ZEPTOMAIL_FROM || undefined,
+    zeptomailEndpoint: env.ZEPTOMAIL_ENDPOINT || undefined, zeptomailToken: env.ZEPTOMAIL_TOKEN || undefined, zeptomailFromAddress: env.ZEPTOMAIL_FROM_ADDRESS || undefined, zeptomailFromName: env.ZEPTOMAIL_FROM_NAME || undefined,
     operatorId: env.ERWIN_OPERATOR_ID || undefined,
     // Explicit opt-in only: any value other than the string 'true' is disabled.
     hostAdminEnabled: env.HOST_ADMIN_ENABLED === 'true',

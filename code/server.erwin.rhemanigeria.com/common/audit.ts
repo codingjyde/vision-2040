@@ -79,7 +79,7 @@ export class PgAuditStore implements AuditStore {
    * only when more rows may exist). Pass it back as `cursor` to resume after
    * that (created_at, id) pair, ordered by created_at, id.
    */
-  async listFiltered(filters: PgAuditStoreFilters = {}): Promise<{ events: AuditEvent[]; nextCursor?: string }> {
+  async listFiltered(filters: PgAuditStoreFilters = {}): Promise<{ events: AuditEvent[]; nextCursor?: string; total: number }> {
     const params: unknown[] = []; const where: string[] = [];
     const add = (clause: string, v: unknown) => { params.push(v); where.push(clause.replace('?', '$' + params.length)); };
     if (filters.actorKind) add('actor_kind = ?', filters.actorKind);
@@ -88,6 +88,8 @@ export class PgAuditStore implements AuditStore {
     if (filters.subjectId) add('subject_id = ?', filters.subjectId);
     if (filters.from) add('created_at >= ?', filters.from);
     if (filters.to) add('created_at <= ?', filters.to);
+    const countWhere = where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '';
+    const countParams = [...params];
     const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
     if (filters.cursor) {
       const sep = filters.cursor.lastIndexOf('|');
@@ -96,12 +98,13 @@ export class PgAuditStore implements AuditStore {
       params.push(cursorCreatedAt, cursorId);
       where.push(`(created_at, id) > ($${params.length - 1}, $${params.length})`);
     }
-    // Fetch limit + 1 to detect a next page without a count query.
+    const { rows: countRows } = await this.pool.query<{ total: number }>(`SELECT COUNT(*)::int AS total FROM audit_events ${countWhere}`, countParams);
+    const total = Number(countRows[0]?.total ?? 0);
     const { rows } = await this.pool.query<Record<string, unknown>>('SELECT *, to_char(created_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS created_at_text FROM audit_events ' + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY created_at, id LIMIT $' + (params.length + 1), [...params, limit + 1]);
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     const events = page.map((r) => this.toEvent(r));
     const last = page[page.length - 1];
-    return hasMore && last ? { events, nextCursor: `${typeof last.created_at_text === 'string' ? last.created_at_text : last.created_at instanceof Date ? (last.created_at as Date).toISOString() : String(last.created_at)}|${last.id as string}` } : { events };
+    return hasMore && last ? { events, nextCursor: `${typeof last.created_at_text === 'string' ? last.created_at_text : last.created_at instanceof Date ? (last.created_at as Date).toISOString() : String(last.created_at)}|${last.id as string}`, total } : { events, total };
   }
 }

@@ -13,8 +13,8 @@ describe('FeaturesPage', () => {
       setFeature: vi.fn(async () => ({ ...flag, enabled: false, updatedAt: '2026-02-01T00:00:00Z', updatedByAccountId: 'admin2' })),
     } as unknown as ApiClient;
     render(<FeaturesPage api={api} />);
-    expect(await screen.findByText('conversations_enabled')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    expect((await screen.findAllByText('conversations_enabled')).length).toBeGreaterThanOrEqual(1);
+    await userEvent.click(screen.getByRole('switch', { name: 'Disable conversations_enabled' }));
     expect(api.setFeature).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Disable flag' }));
     expect(api.setFeature).not.toHaveBeenCalled();
@@ -22,6 +22,6 @@ describe('FeaturesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Disable flag' }));
     expect(api.setFeature).toHaveBeenCalledWith('conversations_enabled', false, 'Maintenance');
     expect(await screen.findByText('admin2')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Enable conversations_enabled' })).toBeInTheDocument();
   });
 });

@@ -14,8 +14,8 @@ function stubApi(listError?: unknown): ApiClient {
 describe('access gate', () => {
   it('401 shows the sign-in screen', async () => {
     render(<AccessGate api={stubApi(new ApiError('unauthenticated', 'Authentication required', 401))}><p>shell</p></AccessGate>);
-    expect(await screen.findByText('Sign in with Google')).toBeInTheDocument();
-    expect(screen.getByText(/Erwin Host/)).toBeInTheDocument();
+    expect(await screen.findByText('Continue with Google')).toBeInTheDocument();
+    expect(screen.getByText(/Erwin DevOps/)).toBeInTheDocument();
   });
 
   it('403 shows access denied and does not show sign-in', async () => {

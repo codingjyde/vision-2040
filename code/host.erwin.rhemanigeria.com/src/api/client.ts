@@ -45,7 +45,7 @@ export interface HostUserDetail extends HostUser {
 }
 export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
 export interface ListUsersQuery { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
-export interface PagedResponse<T> { items: T[]; nextCursor?: string; }
+export interface PagedResponse<T> { items: T[]; nextCursor?: string; total?: number; }
 export type ListUsersResponse = PagedResponse<HostUser>;
 export interface InviteRoleInput { role: string; workstream?: string | null; documentType?: string | null; }
 export interface InviteInput { googleEmail: string; displayName?: string | null; workstreams: string[]; roles: InviteRoleInput[]; reason: string; }
@@ -73,8 +73,9 @@ export interface ErrorEvent {
   statusCode: number | null; occurredAt: string;
 }
 export interface ErrorEventDetail extends ErrorEvent { accountEmail?: string; }
-export interface ErrorsQuery { accountId?: string; category?: string; source?: 'server' | 'web'; from?: string; to?: string; limit?: number; cursor?: string; }
-export type ErrorsResponse = PagedResponse<ErrorEvent>;
+export interface ErrorsQuery { accountId?: string; category?: string; source?: 'server' | 'web'; severity?: '5xx' | '4xx'; from?: string; to?: string; limit?: number; cursor?: string; }
+export interface ErrorCounts { all: number; critical: number; warning: number; affectedUsers: number; }
+export type ErrorsResponse = PagedResponse<ErrorEvent> & { counts?: ErrorCounts };
 export interface FeatureFlag { key: string; enabled: boolean; description: string | null; updatedAt: string; updatedByAccountId: string | null; }
 export interface AuditEvent {
   id: string; actorAccountId: string | null; actorKind: string; action: string;
@@ -82,7 +83,7 @@ export interface AuditEvent {
   correlationId: string; createdAt: string; detailHash: string | null;
 }
 export interface AuditQuery { actorId?: string; action?: string; subjectId?: string; from?: string; to?: string; limit?: number; cursor?: string; }
-export type AuditResponse = PagedResponse<AuditEvent>;
+export type AuditResponse = PagedResponse<AuditEvent> & { total?: number };
 
 export function readCookie(name: string): string | undefined {
   if (typeof document === 'undefined') return undefined;
@@ -108,7 +109,13 @@ export function deriveUserStatus(user: Pick<HostUser, 'active' | 'suspendedAt' |
 export function formatDateTime(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-GB');
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const day = pad(d.getDate());
+  const month = d.toLocaleString('en-GB', { month: 'short' });
+  const year = d.getFullYear();
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${day} ${month} ${year} ${time}`;
 }
 
 interface ApiClientOptions { baseUrl?: string; fetchFn?: typeof fetch; }
@@ -210,12 +217,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (query.accountId) params.set('accountId', query.accountId);
       if (query.category) params.set('category', query.category);
       if (query.source) params.set('source', query.source);
+      if (query.severity) params.set('severity', query.severity);
       if (query.from) params.set('from', query.from);
       if (query.to) params.set('to', query.to);
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor) params.set('cursor', query.cursor);
       const qs = params.toString();
-      return requestPaged<ErrorEvent>(`/api/host/errors${qs ? `?${qs}` : ''}`);
+      return requestPaged<ErrorEvent>(`/api/host/errors${qs ? `?${qs}` : ''}`) as Promise<ErrorsResponse>;
     },
     getError: (id: string) => request<ErrorEventDetail>(`/api/host/errors/${encodeURIComponent(id)}`),
     listAudit: (query: AuditQuery = {}) => {

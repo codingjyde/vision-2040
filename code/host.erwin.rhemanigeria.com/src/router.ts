@@ -35,6 +35,12 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener('popstate', onChange);
 }
 
+export function redirectToLogin(): void {
+  const path = window.location.pathname;
+  const safe = path.startsWith('/') && !path.startsWith('//') && path !== '/' && path !== '/login' ? path : '/audit';
+  window.location.assign(`/login?returnTo=${encodeURIComponent(safe)}`);
+}
+
 export function useRoute() {
   const pathname = useSyncExternalStore(subscribe, () => window.location.pathname, () => '/');
   return { pathname, route: parseRoute(pathname), navigate: useCallback((path: string) => navigate(path), []) };

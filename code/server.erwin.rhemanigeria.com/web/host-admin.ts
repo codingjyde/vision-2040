@@ -259,9 +259,11 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
 
   app.get('/api/host/errors', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
-    const r = await store.listErrorEvents(onlyDefined({ accountId: str(q, 'accountId'), category: str(q, 'category'), source: str(q, 'source'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listErrorEvents>[0]);
-    await doAudit(req, account, 'errors.list', 'error_events', '', { category: str(q, 'category'), source: str(q, 'source') });
-    return send(reply, paged(r.events, r.nextCursor));
+    const sev = str(q, 'severity');
+    const severity = sev === '5xx' || sev === '4xx' ? sev : undefined;
+    const r = await store.listErrorEvents(onlyDefined({ accountId: str(q, 'accountId'), category: str(q, 'category'), source: str(q, 'source'), severity, from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: cursorOf(q) }) as Parameters<typeof store.listErrorEvents>[0]);
+    await doAudit(req, account, 'errors.list', 'error_events', '', { category: str(q, 'category'), source: str(q, 'source'), severity });
+    return send(reply, { ...paged(r.events, r.nextCursor), ...(r.total !== undefined ? { total: r.total } : {}), ...(r.counts ? { counts: r.counts } : {}) });
   });
   app.get('/api/host/errors/:id', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req); const id = (req.params as { id: string }).id;
@@ -275,18 +277,19 @@ export function registerHostAdminRoutes(app: FastifyInstance, deps: HostAdminDep
     hostHeaders(req, reply); const account = await guard(req); const q = req.query as Record<string, unknown>;
     if (str(q, 'actorKind') !== undefined && str(q, 'actorKind') !== 'host_admin') throw forbidden('Broader audit inspection is not authorised');
     const filters = onlyDefined({ actorKind: str(q, 'actorKind') ?? 'host_admin', actorId: str(q, 'actorId'), action: str(q, 'action'), subjectId: str(q, 'subjectId'), from: dateParam(q, 'from'), to: dateParam(q, 'to'), limit: parseLimit(q), cursor: auditCursorOf(q) }) as PgAuditStoreFilters;
-    const listFiltered = (audit as { listFiltered?: (f: PgAuditStoreFilters) => Promise<{ events: unknown[]; nextCursor?: string }> }).listFiltered;
-    let events: unknown[]; let nextCursor: string | undefined;
-    if (typeof listFiltered === 'function') { const r = await listFiltered.call(audit, filters); events = r.events; nextCursor = r.nextCursor; }
+    const listFiltered = (audit as { listFiltered?: (f: PgAuditStoreFilters) => Promise<{ events: unknown[]; nextCursor?: string; total?: number }> }).listFiltered;
+    let events: unknown[]; let nextCursor: string | undefined; let total: number | undefined;
+    if (typeof listFiltered === 'function') { const r = await listFiltered.call(audit, filters); events = r.events; nextCursor = r.nextCursor; total = r.total; }
     else {
       const all = await audit.list();
       const f = all.filter((e) => (!filters.actorKind || e.actorKind === filters.actorKind) && (!filters.actorId || e.actorAccountId === filters.actorId) && (!filters.action || e.action === filters.action) && (!filters.subjectId || e.subjectId === filters.subjectId) && (!filters.from || e.createdAt >= filters.from!) && (!filters.to || e.createdAt <= filters.to!));
+      total = f.length;
       const start = filters.cursor ? Number(filters.cursor) || 0 : 0;
       events = f.slice(start, start + (filters.limit ?? 50));
       if (start + (filters.limit ?? 50) < f.length) nextCursor = String(start + (filters.limit ?? 50));
     }
     await doAudit(req, account, 'audit.list', 'audit', '', { action: filters.action });
-    return send(reply, paged(events, nextCursor));
+    return send(reply, { ...paged(events, nextCursor), ...(total !== undefined ? { total } : {}) });
   });
   app.get('/api/host/features', async (req, reply) => {
     hostHeaders(req, reply); const account = await guard(req);

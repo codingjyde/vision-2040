@@ -70,7 +70,8 @@ export interface Reconstruction {
 }
 export interface ListUsersOptions { status?: 'active' | 'suspended'; search?: string; role?: string; limit?: number; cursor?: string; }
 export interface HistoryOptions { from?: string; to?: string; limit?: number; cursor?: string; }
-export interface ErrorListOptions { accountId?: string; category?: string; source?: string; from?: string; to?: string; limit?: number; cursor?: string; }
+export interface ErrorListOptions { accountId?: string; category?: string; source?: string; severity?: '5xx' | '4xx'; from?: string; to?: string; limit?: number; cursor?: string; }
+export interface ErrorCounts { all: number; critical: number; warning: number; affectedUsers: number; }
 export interface GrantRoleInput { accountId: string; grantId?: string; role: string; workstream?: string | null; documentType?: string | null; reason: string; actorId: string; }
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
@@ -97,7 +98,7 @@ export interface HostAdminStore {
   revokeRole(accountId: string, grantId: string, reason: string, actorId: string): Promise<RoleGrantHistoryEntry>;
   hasActiveHostAdmin(accountId: string): Promise<boolean>;
   countActiveHostAdmins(): Promise<number>;
-  listErrorEvents(opts?: ErrorListOptions): Promise<{ events: ErrorEvent[]; nextCursor?: string }>;
+  listErrorEvents(opts?: ErrorListOptions): Promise<{ events: ErrorEvent[]; nextCursor?: string; total?: number; counts?: ErrorCounts }>;
   getErrorEvent(id: string): Promise<ErrorEvent | null>;
   recordErrorEvent(input: Omit<ErrorEvent, 'id' | 'occurredAt'>): Promise<ErrorEvent>;
   listFeatureFlags(): Promise<FeatureFlag[]>;
@@ -268,8 +269,17 @@ export class InMemoryHostAdminStore implements HostAdminStore {
     if (opts.source) items = items.filter((e) => e.source === opts.source);
     if (opts.from) items = items.filter((e) => e.occurredAt >= opts.from!);
     if (opts.to) items = items.filter((e) => e.occurredAt <= opts.to!);
+    const counts: ErrorCounts = {
+      all: items.length,
+      critical: items.filter((e) => e.statusCode !== null && e.statusCode >= 500).length,
+      warning: items.filter((e) => e.statusCode !== null && e.statusCode >= 400 && e.statusCode < 500).length,
+      affectedUsers: new Set(items.map((e) => e.accountId ?? '').filter(Boolean)).size,
+    };
+    if (opts.severity === '5xx') items = items.filter((e) => e.statusCode !== null && e.statusCode >= 500);
+    if (opts.severity === '4xx') items = items.filter((e) => e.statusCode !== null && e.statusCode >= 400 && e.statusCode < 500);
+    const total = items.length;
     const { items: page, nextCursor } = paginate(structuredClone(items).map((e) => ({ ...e, message: scrubErrorMessage(e.message) })), opts.limit, opts.cursor);
-    return nextCursor ? { events: page, nextCursor } : { events: page };
+    return nextCursor ? { events: page, nextCursor, total, counts } : { events: page, total, counts };
   }
   async getErrorEvent(id: string) { const e = this.errorEvents.find((x) => x.id === id); return e ? { ...structuredClone(e), message: scrubErrorMessage(e.message) } : null; }
   async recordErrorEvent(input: Omit<ErrorEvent, 'id' | 'occurredAt'>): Promise<ErrorEvent> {
@@ -496,9 +506,29 @@ export class PgHostAdminStore implements HostAdminStore {
     if (opts.source) { params.push(opts.source); where.push(`source = $${params.length}`); }
     if (opts.from) { params.push(opts.from); where.push(`occurred_at >= $${params.length}`); }
     if (opts.to) { params.push(opts.to); where.push(`occurred_at <= $${params.length}`); }
-    const { rows } = await this.pool.query<Row>(`SELECT * FROM error_events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY occurred_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset]);
+    const baseWhereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const { rows: cRows } = await this.pool.query<{ all_count: number; critical_count: number; warning_count: number; affected_users: number }>(
+      `SELECT COUNT(*)::int AS all_count,
+              COUNT(*) FILTER (WHERE status_code >= 500)::int AS critical_count,
+              COUNT(*) FILTER (WHERE status_code >= 400 AND status_code < 500)::int AS warning_count,
+              COUNT(DISTINCT account_id) FILTER (WHERE account_id IS NOT NULL)::int AS affected_users
+       FROM error_events ${baseWhereSql}`,
+      params,
+    );
+    const counts: ErrorCounts = {
+      all: Number(cRows[0]?.all_count ?? 0),
+      critical: Number(cRows[0]?.critical_count ?? 0),
+      warning: Number(cRows[0]?.warning_count ?? 0),
+      affectedUsers: Number(cRows[0]?.affected_users ?? 0),
+    };
+    const pageWhere = [...where];
+    if (opts.severity === '5xx') pageWhere.push('status_code >= 500');
+    if (opts.severity === '4xx') pageWhere.push('status_code >= 400 AND status_code < 500');
+    const whereSql = pageWhere.length ? `WHERE ${pageWhere.join(' AND ')}` : '';
+    const total = opts.severity === '5xx' ? counts.critical : opts.severity === '4xx' ? counts.warning : counts.all;
+    const { rows } = await this.pool.query<Row>(`SELECT * FROM error_events ${whereSql} ORDER BY occurred_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset]);
     const hasMore = rows.length > limit; if (hasMore) rows.splice(limit);
-    return hasMore ? { events: rows.map((r) => this.toError(r)), nextCursor: String(offset + limit) } : { events: rows.map((r) => this.toError(r)) };
+    return hasMore ? { events: rows.map((r) => this.toError(r)), nextCursor: String(offset + limit), total, counts } : { events: rows.map((r) => this.toError(r)), total, counts };
   }
   async getErrorEvent(id: string) { const { rows } = await this.pool.query<Row>('SELECT * FROM error_events WHERE id = $1', [id]); return rows[0] ? this.toError(rows[0]) : null; }
   async recordErrorEvent(input: Omit<ErrorEvent, 'id' | 'occurredAt'>): Promise<ErrorEvent> {

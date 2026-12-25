@@ -89,9 +89,11 @@ test('audit cursor: SQL uses to_char US format and microsecond cursor passes thr
   const pool = { query: async (text: string, params: unknown[] = []) => { captured.push({ text, params }); return { rows: [{ id: 'a1', actor_account_id: null, actor_kind: 'system', action: 'x', subject_type: 't', subject_id: 's', workstream: null, correlation_id: 'c', detail_hash: null, created_at_text: '2026-12-23T12:00:00.123456Z', created_at: new Date() }] }; } };
   const cursor = '2026-12-23T12:00:00.123456Z|prev-id';
   const out = await new PgAuditStore(pool as never).listFiltered({ cursor });
-  assert.match(captured[0]!.text, /to_char\(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS\.US"Z"'\)/);
-  assert.ok(captured[0]!.params.includes('2026-12-23T12:00:00.123456Z'), 'microsecond cursor timestamp passed through unchanged');
-  assert.ok(captured[0]!.params.includes('prev-id'));
+  const selectCall = captured.find((c) => /ORDER BY/i.test(c.text));
+  assert.ok(selectCall, 'expected SELECT ORDER BY query');
+  assert.match(selectCall!.text, /to_char\(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS\.US"Z"'\)/);
+  assert.ok(selectCall!.params.includes('2026-12-23T12:00:00.123456Z'), 'microsecond cursor timestamp passed through unchanged');
+  assert.ok(selectCall!.params.includes('prev-id'));
   assert.equal(out.events[0]!.createdAt, '2026-12-23T12:00:00.123456Z');
 });
 

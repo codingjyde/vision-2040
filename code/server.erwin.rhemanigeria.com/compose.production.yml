@@ -49,7 +49,8 @@ services:
       GITHUB_REPO: ${GITHUB_REPO:-}
       ZEPTOMAIL_ENDPOINT: ${ZEPTOMAIL_ENDPOINT:-}
       ZEPTOMAIL_TOKEN: ${ZEPTOMAIL_TOKEN:-}
-      ZEPTOMAIL_FROM: ${ZEPTOMAIL_FROM:-}
+      ZEPTOMAIL_FROM_ADDRESS: ${ZEPTOMAIL_FROM_ADDRESS:-}
+      ZEPTOMAIL_FROM_NAME: ${ZEPTOMAIL_FROM_NAME:-}
     volumes:
       - ../../:/repo:ro
       - erwin-drafts:/drafts

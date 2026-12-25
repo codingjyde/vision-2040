@@ -57,10 +57,10 @@ export function ShellHeader({ api }: { api?: Pick<ApiClient, 'getMe' | 'logout'>
 }
 
 const TABS = [
-  { label: 'Users', href: '/users' },
+  { label: 'Audit Log', href: '/audit' },
   { label: 'Errors', href: '/errors' },
   { label: 'Features', href: '/features' },
-  { label: 'Audit Log', href: '/audit' },
+  { label: 'Users', href: '/users' },
 ] as const;
 
 export type HostTab = (typeof TABS)[number]['label'];
@@ -114,15 +114,20 @@ export function GateFrame({ children, showHeader = true }: { children: ReactNode
         <header className="shell-header erwin-on-ink">
           <span className="brand">
             <Wordmark reversed />
-            <span className="pill">Host</span>
+            <span className="pill">DEVOPS</span>
+            <span className="brand-divider" aria-hidden="true">|</span>
+            <span className="brand-host">host.erwin.rhemanigeria.com</span>
           </span>
         </header>
       ) : null}
       <main className="gate-main">
         <div className="gate-card">
           <div className="gate-art">
-            <img src="/erwin.webp" alt="Erwin" />
-            <p>Host administration for users, access, errors and the audit trail.</p>
+            <img src="/erwin.webp" alt="Erwin" className="gate-avatar" />
+            <span className="gate-brand-row">
+              <Wordmark reversed size="1.75rem" />
+              <span className="pill">DEVOPS</span>
+            </span>
           </div>
           <div className="gate-body">
             <div className="gate-panel">{children}</div>

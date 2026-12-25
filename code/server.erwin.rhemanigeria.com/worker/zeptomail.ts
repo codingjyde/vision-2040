@@ -1,15 +1,18 @@
 import type { AppError } from '../common/errors.js';
 export interface SendResult { status: 'sent' | 'ambiguous'; receipt?: string; }
 export interface EmailSender {
-  send(args: { to: string; subject: string; body: string; idempotencyKey: string }): Promise<SendResult>;
+  send(args: { to: string; subject: string; body: string; html?: string; idempotencyKey: string }): Promise<SendResult>;
   lookup?(idempotencyKey: string): Promise<{ status: 'sent' | 'failed' | 'unknown'; receipt?: string }>;
 }
 export class ZeptoMailAdapter implements EmailSender {
-  constructor(private readonly opts: { endpoint: string; token: string; from: string; fetchFn?: typeof fetch }) {}
-  async send(args: { to: string; subject: string; body: string; idempotencyKey: string }): Promise<SendResult> {
+  constructor(private readonly opts: { endpoint: string; token: string; from: { name: string; address: string }; fetchFn?: typeof fetch }) {}
+  private authHeader(): string {
+    return `Zoho-enczapikey ${this.opts.token.replace(/^Zoho-enczapikey\s+/i, '')}`;
+  }
+  async send(args: { to: string; subject: string; body: string; html?: string; idempotencyKey: string }): Promise<SendResult> {
     const fetchFn = this.opts.fetchFn ?? fetch;
     let res: Response;
-    try { res = await fetchFn(this.opts.endpoint, { method: 'POST', headers: { Authorization: `Bearer ${this.opts.token}`, 'Content-Type': 'application/json', 'Idempotency-Key': args.idempotencyKey }, body: JSON.stringify({ from_address: this.opts.from, to: [{ email_address: { address: args.to } }], subject: args.subject, htmlbody: `<p>${args.body}</p>` }) }); }
+    try { res = await fetchFn(this.opts.endpoint, { method: 'POST', headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json', 'Idempotency-Key': args.idempotencyKey }, body: JSON.stringify({ from: { name: this.opts.from.name, address: this.opts.from.address }, to: [{ email_address: { address: args.to } }], subject: args.subject, textbody: args.body, htmlbody: args.html ?? `<p>${args.body}</p>` }) }); }
     catch { return { status: 'ambiguous' }; }
     if (res.status >= 500 || !res.ok) return { status: 'ambiguous' }; // non-5xx also ambiguous: never assume delivery
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
@@ -18,7 +21,7 @@ export class ZeptoMailAdapter implements EmailSender {
   async lookup(idempotencyKey: string): Promise<{ status: 'sent' | 'failed' | 'unknown'; receipt?: string }> {
     const fetchFn = this.opts.fetchFn ?? fetch;
     try {
-      const res = await fetchFn(`${this.opts.endpoint.replace(/\/$/, '')}/status`, { headers: { Authorization: `Bearer ${this.opts.token}`, 'Idempotency-Key': idempotencyKey } });
+      const res = await fetchFn(`${this.opts.endpoint.replace(/\/$/, '')}/status`, { headers: { Authorization: this.authHeader(), 'Idempotency-Key': idempotencyKey } });
       if (!res.ok) return { status: 'unknown' };
       const data = await res.json().catch(() => ({})) as Record<string, unknown>;
       if (data.status === 'failed') return { status: 'failed' };
