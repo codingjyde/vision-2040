@@ -259,6 +259,8 @@ export function createPinnedFetch(pinned: { hostname: string; address: string; f
     if (bodyBuf && !headers['content-length']) headers['content-length'] = String(bodyBuf.byteLength);
 
     return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: unknown) => { if (!settled) { settled = true; reject(err); } };
       const req = reqFn({
         protocol: url.protocol,
         hostname: pinned.address,
@@ -273,8 +275,8 @@ export function createPinnedFetch(pinned: { hostname: string; address: string; f
         try {
           const status = res.statusCode ?? 500;
           if (init.redirect === 'error' && status >= 300 && status < 400) {
-            res.resume();
-            reject(new Error('Provider redirect rejected'));
+            res.destroy();
+            fail(new Error('Provider redirect rejected'));
             return;
           }
           const respHeaders = new Headers();
@@ -286,13 +288,23 @@ export function createPinnedFetch(pinned: { hostname: string; address: string; f
           const isNullBody = status === 101 || status === 204 || status === 205 || status === 304;
           if (isNullBody) res.resume();
           const webBody = isNullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
-          resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
+          if (!settled) {
+            settled = true;
+            resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
+          } else {
+            res.destroy();
+          }
         } catch (err) {
           res.destroy();
-          reject(err);
+          fail(err);
         }
       });
-      req.on('error', reject);
+      req.on('upgrade', (_res, socket) => {
+        socket.destroy();
+        fail(new Error('Provider protocol upgrade rejected'));
+      });
+      req.on('close', () => fail(new Error('Provider connection closed before response')));
+      req.on('error', fail);
       if (bodyBuf) req.write(bodyBuf);
       req.end();
     });

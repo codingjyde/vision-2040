@@ -24,7 +24,7 @@ test('GET /api/me returns exact shape with roles and workstreams', async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers['cache-control'], 'no-store');
   assert.ok(res.headers['x-correlation-id']);
-  assert.deepEqual(res.json(), { id: 'a1', email: 'jide@example.org', displayName: null, roles: ['workstream_lead'], workstreams: ['governance', 'training'], active: true });
+  assert.deepEqual(res.json(), { id: 'a1', email: 'jide@example.org', displayName: null, avatarUrl: null, roles: ['workstream_lead'], workstreams: ['governance', 'training'], active: true });
   assert.ok(!('issuer' in res.json()) && !('subject' in res.json()) && !('session' in res.json()) && !('approvalRecord' in res.json()));
   await app.close();
 });

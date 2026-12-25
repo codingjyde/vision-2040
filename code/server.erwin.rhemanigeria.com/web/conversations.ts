@@ -118,7 +118,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta: { sequence: number; chars: number }) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) };
+    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, questionClass: deps.questionClass ?? 'team', signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta: { sequence: number; chars: number }) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) };
     let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
     let servingTier: 'default' | 'trusted' | 'unverified' | 'none' = 'default';
     let whitelistRevision: string | null = null;

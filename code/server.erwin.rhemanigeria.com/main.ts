@@ -117,6 +117,7 @@ function buildGateway(config: Config): Gateway | null {
           endpoint: config.openrouterBaseUrl,
           model: config.openrouterFallbackModel,
           egressPolicy: openrouterPolicy,
+          apiKey: config.openrouterApiKey,
         }
       : undefined;
     return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, ...(externalFallback ? { externalFallback } : {}), egressPolicy, endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });

@@ -44,13 +44,14 @@ export class RateGate {
     }
   }
 }
-export interface ExternalFallback { gateway: Gateway; endpoint: string; model: string; egressPolicy?: EgressPolicy }
+export interface ExternalFallback { gateway: Gateway; endpoint: string; model: string; egressPolicy?: EgressPolicy; apiKey?: string }
 export interface QueuedGatewayOptions { fallbackModels?: string[]; externalFallback?: ExternalFallback; eventBus?: import('../common/events.js').EventBus; egressPolicy?: EgressPolicy; endpoint?: string; embedEndpoint?: string; embedModel?: string; /** Per-model cooldown after a retryable failure, default 90s. */ cooldownMs?: number; /** Injectable clock for cooldown tests. */ now?: () => number; /** End-to-end budget across all fallback attempts, default 50s (inside the 60s worker lease). */ totalBudgetMs?: number; onModelStatus?: (status: 'available' | 'degraded' | 'down' | 'fallback') => void }
 export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
 export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
 export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
 export const DEFAULT_TOTAL_BUDGET_MS = 50_000;
 class CooledAfterQueueError extends Error {}
+class QueueTimeoutError extends AppError { constructor() { super('provider_unavailable', 'Provider timeout'); } }
 /** Attach the provider HTTP status so fallback decisions can distinguish retryable failures (404, 429, 5xx) from invalid requests (400). */
 export function providerError(status: number, message: string): AppError {
   const err = new AppError('provider_unavailable', message);
@@ -146,7 +147,7 @@ export class QueuedGateway implements Gateway {
     const timer = setTimeout(() => { cancelled = true; waitCtl.abort(); }, Math.max(0, effectiveDeadline - this.now()));
     const onCallerAbort = () => { cancelled = true; waitCtl.abort(); };
     callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
-    const waitAbortError = () => new AppError('provider_unavailable', 'Provider timeout');
+    const waitAbortError = () => new QueueTimeoutError();
     const run = async (): Promise<T> => {
       if (cancelled) throw waitAbortError();
       await this.acquireAbortable(waitCtl.signal);
@@ -214,6 +215,11 @@ export class QueuedGateway implements Gateway {
         if (e instanceof CooledAfterQueueError) continue; // cooled while queued: try next model, not an error
         lastErr = e;
         if (req.signal?.aborted) throw e; // caller cancelled: never fall back
+        if (e instanceof QueueTimeoutError) {
+          // Local queue expiry is not a provider outage: skip cooldown & down status.
+          if (i === models.length - 1 && !hasExternal) throw e;
+          continue;
+        }
         if (!isRetryableProviderError(e)) throw e; // request-specific (e.g. 400): global model status unchanged
         this.cool(model);
         if (i === models.length - 1 && !hasExternal) { this.setModelStatus('down'); throw e; }
@@ -228,6 +234,7 @@ export class QueuedGateway implements Gateway {
         }
         const fbPolicy = fb.egressPolicy ?? this.egressPolicy;
         if (fbPolicy) {
+          if (classesToCheck.length === 0) throw new AppError('forbidden', 'Missing content classification for external fallback');
           checkAllClasses(fbPolicy, fb.endpoint, fb.model);
         }
         const buffered: DeltaMeta[] = [];
@@ -240,7 +247,8 @@ export class QueuedGateway implements Gateway {
           if (req.onDelta) for (const meta of buffered) req.onDelta(meta);
           this.cooldownUntil.delete(fbKey);
           this.setModelStatus('fallback');
-          return { ...result, servingModel: result.servingModel || fb.model, fallbackUsed: true };
+          const redact = (s: string) => fb.apiKey && fb.apiKey.length >= 6 && s.includes(fb.apiKey) ? s.split(fb.apiKey).join('[redacted]') : s;
+          return { ...result, text: redact(result.text), servingModel: redact(result.servingModel || fb.model), fallbackUsed: true };
         } catch (e) {
           lastErr = e;
           if (!req.signal?.aborted && isRetryableProviderError(e)) {
@@ -251,7 +259,7 @@ export class QueuedGateway implements Gateway {
         }
       }
     }
-    const isBudgetErr = lastErr instanceof AppError && /budget exhausted/i.test(lastErr.message);
+    const isBudgetErr = lastErr instanceof QueueTimeoutError || (lastErr instanceof AppError && /budget exhausted/i.test(lastErr.message));
     if (lastErr && !isBudgetErr && isRetryableProviderError(lastErr)) this.setModelStatus('down');
     throw lastErr ?? new AppError('provider_unavailable', 'Provider unavailable');
   }

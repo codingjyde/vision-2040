@@ -27,7 +27,7 @@ export function mostRestrictiveClass(hits: SearchHit[]): string | undefined {
 }
 export class ErwinAgent {
   constructor(private readonly gateway: Gateway, private readonly egress: EgressPolicy, private readonly endpoint: string, private readonly model: string) {}
-    async answer(query: string, hits: SearchHit[], opts: { synthetic?: boolean; degraded?: boolean; onDelta?: (meta: { sequence: number; chars: number }) => void; signal?: AbortSignal; deadline?: number; leaseExpiresAt?: number } = {}): Promise<AgentAnswer> {
+    async answer(query: string, hits: SearchHit[], opts: { synthetic?: boolean; degraded?: boolean; questionClass?: string; onDelta?: (meta: { sequence: number; chars: number }) => void; signal?: AbortSignal; deadline?: number; leaseExpiresAt?: number } = {}): Promise<AgentAnswer> {
     if (hits.length === 0) {
       return {
         text: 'No authorised source evidence was found for this question.',
@@ -38,7 +38,7 @@ export class ErwinAgent {
       };
     }
     const contentClass = mostRestrictiveClass(hits);
-    const allClasses = [...new Set(hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0))];
+    const allClasses = [...new Set([...(opts.questionClass ? [opts.questionClass] : []), ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0)])];
     validateEgress(this.egress, { endpoint: this.endpoint, model: this.model, ...(contentClass ? { contentClass } : {}), ...(opts.synthetic !== undefined ? { synthetic: opts.synthetic } : {}) });
     const passages = hits.map((h) => `[${h.document.id} ${h.document.status} ${h.document.version ?? ''} ${h.chunk.locator}] ${h.chunk.text}`).join('\n');
     const result = await this.gateway.chat({
