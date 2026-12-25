@@ -288,7 +288,7 @@ export function UsersPage({ api }: { api: ApiClient }) {
               const currentPage = cursorStack.length + 1;
               const startIdx = visibleUsers.length === 0 ? 0 : cursorStack.length * pageSize + 1;
               const endIdx = visibleUsers.length === 0 ? 0 : startIdx + visibleUsers.length - 1;
-              const total = displayCounts.total;
+              const total = Math.max(displayCounts.total, endIdx);
               const totalPages = Math.max(currentPage + (nextCursor ? 1 : 0), Math.ceil(total / pageSize) || 1);
               const pages: number[] = [];
               for (let p = 1; p <= Math.min(totalPages, 5); p++) pages.push(p);

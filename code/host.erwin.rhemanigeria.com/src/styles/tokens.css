@@ -695,10 +695,12 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   font-weight: 400;
 }
 .pager-size-select {
+  display: inline-block;
   width: auto;
   min-width: 58px;
-  height: 30px;
-  padding: 0 8px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 24px 0 10px;
   border: 1px solid var(--erwin-line);
   border-radius: 6px;
   background: var(--erwin-white);
@@ -710,9 +712,10 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   align-items: center;
   gap: 6px;
 }
-.pager-btn {
+.pager-controls .pager-btn {
   display: inline-flex;
   align-items: center;
+  min-height: 32px;
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--erwin-line);
@@ -724,16 +727,17 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   cursor: pointer;
   white-space: nowrap;
 }
-.pager-btn:disabled {
+.pager-controls .pager-btn:disabled {
   color: var(--erwin-muted);
   opacity: 0.55;
   cursor: not-allowed;
 }
-.pager-page {
+.pager-controls .pager-page {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 32px;
+  min-height: 32px;
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--erwin-line);
@@ -744,12 +748,14 @@ legend { font-weight: 700; padding: 0 var(--space-1); }
   color: var(--erwin-ink);
   cursor: pointer;
 }
-.pager-page.is-current {
-  background: var(--erwin-navy);
-  border-color: var(--erwin-navy);
+.pager-controls .pager-page.is-current,
+.pager-controls .pager-page.is-current:hover,
+.pager-controls .pager-page.is-current:focus-visible {
+  background: #001F3F;
+  border-color: #001F3F;
   color: #FFFFFF;
 }
-.pager-page:disabled:not(.is-current) {
+.pager-controls .pager-page:disabled:not(.is-current) {
   color: var(--erwin-muted);
   opacity: 0.65;
   cursor: not-allowed;
