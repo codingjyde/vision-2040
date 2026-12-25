@@ -18,7 +18,7 @@ export interface EgressPolicy {
 }
 export const MAX_STREAM_LINE_BYTES = 64 * 1024;
 export interface DeltaMeta { sequence: number; chars: number }
-export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
+export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; contentClasses?: string[]; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
 export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
 export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
 export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(req: EmbedRequest): Promise<number[][]> }
@@ -174,9 +174,19 @@ export class QueuedGateway implements Gateway {
     // queue wait and every fallback attempt share one budget).
     const deadline = this.effectiveDeadline(req.deadline, req.leaseExpiresAt);
     const hasExternal = Boolean(this.externalFallback);
-    const primaryDeadline = hasExternal
-      ? Math.max(this.now() + 500, deadline - Math.min(10_000, Math.floor(Math.max(0, deadline - this.now()) * 0.35)))
-      : deadline;
+    const remainingTotal = Math.max(0, deadline - this.now());
+    const reserveMs = hasExternal ? Math.min(10_000, Math.floor(remainingTotal * 0.35)) : 0;
+    const primaryDeadline = Math.min(deadline, deadline - reserveMs);
+    const classesToCheck = [...new Set([...(req.contentClasses ?? []), ...(req.contentClass ? [req.contentClass] : [])])];
+    const checkAllClasses = (policy: EgressPolicy, endpoint: string, model: string) => {
+      if (classesToCheck.length === 0) {
+        validateEgress(policy, { endpoint, model, ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+        return;
+      }
+      for (const cls of classesToCheck) {
+        validateEgress(policy, { endpoint, model, contentClass: cls, ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+      }
+    };
     const models = [...new Set([req.model, ...this.fallbackModels].filter((m): m is string => !!m))];
     let lastErr: unknown;
     for (let i = 0; i < models.length; i++) {
@@ -189,7 +199,7 @@ export class QueuedGateway implements Gateway {
       // before any network call is made to it. Egress/policy errors never
       // trigger fallback: fail closed immediately.
       if (this.egressPolicy && this.endpoint) {
-        validateEgress(this.egressPolicy, { endpoint: this.endpoint, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+        checkAllClasses(this.egressPolicy, this.endpoint, model);
       }
       // Buffer deltas per attempt: only a successful attempt flushes them
       // to the caller, so partial deltas from a failed attempt never leak.
@@ -218,7 +228,7 @@ export class QueuedGateway implements Gateway {
         }
         const fbPolicy = fb.egressPolicy ?? this.egressPolicy;
         if (fbPolicy) {
-          validateEgress(fbPolicy, { endpoint: fb.endpoint, model: fb.model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
+          checkAllClasses(fbPolicy, fb.endpoint, fb.model);
         }
         const buffered: DeltaMeta[] = [];
         try {

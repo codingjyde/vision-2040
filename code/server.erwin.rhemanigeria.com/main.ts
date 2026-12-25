@@ -78,7 +78,9 @@ function buildOpenRouterEgressPolicy(config: Config): EgressPolicy {
     approvedContentClasses: config.openrouterEgressContentClasses.filter((c) => c !== 'restricted'),
     approvedModels: [config.openrouterFallbackModel],
     fallbackModels: [],
-    providerApprovals: config.providerApprovals.filter((a) => a.provider.toLowerCase() === 'openrouter'),
+    providerApprovals: config.providerApprovals
+      .filter((a) => a.provider === config.openrouterBaseUrl || a.provider.toLowerCase() === 'openrouter')
+      .map((a) => ({ ...a, provider: config.openrouterBaseUrl! })),
   };
 }
 function buildEgressPolicy(config: Config): EgressPolicy {

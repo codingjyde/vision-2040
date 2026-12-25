@@ -209,12 +209,21 @@ export function validateByomEndpoint(raw: string, opts: { allowPrivateEndpoints?
   return normalized;
 }
 
-export async function assertByomHostAllowed(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean } = {}): Promise<{ hostname: string; address: string; family: 4 | 6 }> {
+export async function assertByomHostAllowed(raw: string, opts: { allowPrivateEndpoints?: boolean; requireHttps?: boolean; signal?: AbortSignal } = {}): Promise<{ hostname: string; address: string; family: 4 | 6 }> {
   const normalized = validateByomEndpoint(raw, opts);
   const host = new URL(normalized).hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const fam = isIP(host);
   if (fam === 4 || fam === 6) return { hostname: host, address: host, family: fam };
-  const addrs = await lookup(host, { all: true });
+  if (opts.signal?.aborted) throw validationError('BYOM DNS lookup aborted');
+  const lookupPromise = lookup(host, { all: true });
+  const addrs = opts.signal
+    ? await Promise.race([
+        lookupPromise,
+        new Promise<never>((_, reject) => {
+          opts.signal!.addEventListener('abort', () => reject(validationError('BYOM DNS lookup timed out')), { once: true });
+        }),
+      ])
+    : await lookupPromise;
   if (addrs.length === 0 || (!opts.allowPrivateEndpoints && addrs.some((a) => isDisallowedIp(a.address)))) {
     throw validationError('BYOM endpoint resolved to a disallowed private or local address');
   }
@@ -261,20 +270,27 @@ export function createPinnedFetch(pinned: { hostname: string; address: string; f
         ...(isHttps ? { servername: pinned.hostname } : {}),
         ...(init.signal ? { signal: init.signal } : {}),
       }, (res) => {
-        const status = res.statusCode ?? 500;
-        if (init.redirect === 'error' && status >= 300 && status < 400) {
-          res.resume();
-          reject(new Error('Provider redirect rejected'));
-          return;
+        try {
+          const status = res.statusCode ?? 500;
+          if (init.redirect === 'error' && status >= 300 && status < 400) {
+            res.resume();
+            reject(new Error('Provider redirect rejected'));
+            return;
+          }
+          const respHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined) continue;
+            if (Array.isArray(v)) for (const item of v) respHeaders.append(k, item);
+            else respHeaders.set(k, v);
+          }
+          const isNullBody = status === 101 || status === 204 || status === 205 || status === 304;
+          if (isNullBody) res.resume();
+          const webBody = isNullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+          resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
+        } catch (err) {
+          res.destroy();
+          reject(err);
         }
-        const respHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (v === undefined) continue;
-          if (Array.isArray(v)) for (const item of v) respHeaders.append(k, item);
-          else respHeaders.set(k, v);
-        }
-        const webBody = status === 204 || status === 304 ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
-        resolve(new Response(webBody, { status, statusText: res.statusMessage ?? '', headers: respHeaders }));
       });
       req.on('error', reject);
       if (bodyBuf) req.write(bodyBuf);

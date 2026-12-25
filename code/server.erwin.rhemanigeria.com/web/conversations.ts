@@ -140,7 +140,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
               const byomTimer = setTimeout(() => byomCtl.abort(), byomAttemptMs);
               const byomSignal = AbortSignal.any([leaseCtl.signal, byomCtl.signal]);
               try {
-                const pinned = await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true });
+                const pinned = await assertByomHostAllowed(wl.endpoint, { allowPrivateEndpoints: !deps.production && deps.byom.allowPrivateEndpoints === true, requireHttps: deps.production === true, signal: byomSignal });
                 // Recheck flag, key active status, and whitelist immediately before dispatch.
                 const stillEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('byom').catch(() => false) : false;
                 const stillActive = stillEnabled ? await deps.byom.store.getActiveKeyWithEnvelope(op.ownerId).catch(() => null) : null;
@@ -151,6 +151,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
                   throw new Error('byom_state_changed');
                 }
                 const apiKey = decryptApiKey(stillActive!.envelope, deps.byom.vaultKey, { accountId: op.ownerId, endpoint: stillActive!.key.endpoint });
+                if (apiKey.length < 12) throw new Error('byom_legacy_short_key');
                 const byomPolicy: EgressPolicy = {
                   approvedEndpoints: [currentWl.endpoint],
                   // Strict per-destination approval: never inherit default gateway classes.
