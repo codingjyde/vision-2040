@@ -1,8 +1,0 @@
-{
-    "id": "website",
-    "name": "Erwin",
-    "description": "Erwin web application",
-    "url": "https://example.com",
-    "hostname": "erwin.rhemanigeria.com",
-    "port": 8080
-}
