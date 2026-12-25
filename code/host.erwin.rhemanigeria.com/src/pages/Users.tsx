@@ -6,32 +6,6 @@ import { Dialog, PageHead, StatusBadge } from '../components/ui';
 interface RoleRow { role: string; workstream: string; documentType: string; }
 const emptyRoleRow = (): RoleRow => ({ role: '', workstream: '', documentType: '' });
 
-function ConfirmDialog({ kind, user, onCancel, onConfirm, busy, error }: {
-  kind: 'suspend' | 'reinstate'; user: HostUser;
-  onCancel: () => void; onConfirm: (reason: string) => void; busy: boolean; error: string | null;
-}) {
-  const [reason, setReason] = useState('');
-  const verb = kind === 'suspend' ? 'Suspend' : 'Reinstate';
-  return (
-    <Dialog titleId="confirm-heading" title={`${verb} ${user.googleEmail}?`} onClose={onCancel} busy={busy}>
-      <p className="note">{verb === 'Suspend'
-        ? 'This revokes all active sessions for this user immediately.'
-        : 'This restores access for this user.'}</p>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onConfirm(reason.trim()); }}>
-        <div>
-          <label htmlFor="action-reason">Reason (required)</label>
-          <textarea id="action-reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
-        </div>
-        {error ? <p role="alert" className="form-error">{error}</p> : null}
-        <div className="form-actions">
-          <button className="button" type="submit" disabled={busy || !reason.trim()}>{verb}</button>
-          <button className="button secondary" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
 const DEFAULT_PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50] as const;
 
@@ -49,9 +23,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
   const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: 'suspend' | 'reinstate'; user: HostUser } | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
 
@@ -113,19 +84,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
       setCursorStack((prev) => prev.slice(0, targetIdx));
       void load(currentFilters(), targetCursor, pageSize);
     }
-  }
-
-  async function doConfirm(reason: string) {
-    if (!confirm) return;
-    setActionBusy(true); setActionError(null);
-    try {
-      if (confirm.kind === 'suspend') await api.suspendUser(confirm.user.id, reason);
-      else await api.reinstateUser(confirm.user.id, reason);
-      setConfirm(null);
-      await load(currentFilters(), cursor);
-    } catch (e) {
-      setActionError(e instanceof ApiError ? e.message : 'The action did not complete.');
-    } finally { setActionBusy(false); }
   }
 
   const derived = users.map((u) => deriveUserStatus(u));
@@ -251,32 +209,13 @@ export function UsersPage({ api }: { api: ApiClient }) {
                         <td className="col-tight"><StatusBadge status={st} /></td>
                         <td className="col-tight mono-cell">{lastCol}</td>
                         <td className="col-tight numeric">
-                          <div className="controls users-actions">
-                            <button
-                              className="button secondary small"
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
-                            >
-                              Details
-                            </button>
-                            {user.active ? (
-                              <button
-                                className="button secondary small users-suspend-btn"
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); setActionError(null); setConfirm({ kind: 'suspend', user }); }}
-                              >
-                                Suspend
-                              </button>
-                            ) : (
-                              <button
-                                className="button secondary small"
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); setActionError(null); setConfirm({ kind: 'reinstate', user }); }}
-                              >
-                                Reinstate
-                              </button>
-                            )}
-                          </div>
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
+                          >
+                            Details
+                          </button>
                         </td>
                       </tr>
                     );
@@ -358,11 +297,6 @@ export function UsersPage({ api }: { api: ApiClient }) {
             setInviteOpen(false); setInvitedEmail(email); void load(currentFilters(), cursor);
           }} />
         </Dialog>
-      ) : null}
-
-      {confirm ? (
-        <ConfirmDialog kind={confirm.kind} user={confirm.user} busy={actionBusy} error={actionError}
-          onCancel={() => setConfirm(null)} onConfirm={(reason) => void doConfirm(reason)} />
       ) : null}
     </div>
   );

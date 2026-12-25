@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { UsersPage } from './Users';
-import { ApiError, type ApiClient, type HostUser } from '../api/client';
+import { type ApiClient, type HostUser } from '../api/client';
 
 const user: HostUser = {
   id: 'u1', googleEmail: 'ada@example.org', active: true, createdAt: '2026-01-02T10:00:00Z',
@@ -77,17 +77,11 @@ describe('UsersPage', () => {
     expect(await screen.findByText('Invited new@example.org.')).toBeInTheDocument();
   });
 
-  it('suspend requires confirmation and reason, and surfaces the self-lockout error', async () => {
-    const api = stubApi({
-      suspendUser: vi.fn(async () => { throw new ApiError('forbidden', 'Cannot suspend your own account', 403); }),
-    });
-    render(<UsersPage api={api} />);
+  it('shows a Details link per row without inline Suspend or Reinstate buttons', async () => {
+    render(<UsersPage api={stubApi()} />);
     await screen.findByText('ada@example.org');
-    await userEvent.click(screen.getAllByRole('button', { name: 'Suspend' })[0]!);
-    expect(await screen.findByText(/Suspend ada@example.org/)).toBeInTheDocument();
-    expect(api.suspendUser).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByLabelText(/Reason \(required\)/), 'Testing');
-    await userEvent.click(screen.getAllByRole('button', { name: 'Suspend' }).at(-1)!);
-    expect(await screen.findByText('Cannot suspend your own account')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reinstate' })).not.toBeInTheDocument();
   });
 });
