@@ -135,6 +135,15 @@ which documents Erwin may use.
    policy/BYOM (staying read-only otherwise); and use keyboard shortcuts
    (`Ctrl/Cmd+K` to focus search, `Ctrl/Cmd+Shift+O` for a new conversation,
    and `Esc` to stop an active generation).
+8. **Given** a grounded or completed Erwin reply, **When** the user uses Wave
+   3 controls, **Then** inline numeric citation markers (`[1]`, `[2]`) and
+   citation chips open an access-checked source preview side panel backed by
+   `GET /api/sources/:documentId` (showing an unavailable message if access is
+   missing or revoked), and non-withheld replies offer a **Create Decision
+   Draft** action (gated by the `decision_drafts` feature flag) that opens a
+   form pre-filled with the reply text, requires an explicit workstream and
+   document type, calls `POST /api/conversations/:id/decision-drafts`, and
+   links to the resulting Task in the Tasks queue.
 5. **Given** a multi-turn conversation, **When** the user sends a follow-up
    request, **Then** the worker sends a stable, append-only prompt prefix
    (static system instruction, followed by permission-checked prior turns

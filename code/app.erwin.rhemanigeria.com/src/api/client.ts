@@ -38,6 +38,16 @@ export interface Citation {
   locator: string | null;
 }
 
+export interface SourcePreview {
+  documentId: string;
+  title: string;
+  status: string | null;
+  version: string | null;
+  path: string;
+  locator: string | null;
+  historical?: boolean;
+}
+
 export interface ConversationGroup {
   id: string;
   ownerId: string;
@@ -213,6 +223,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<ConversationAttachmentMeta>(`/api/conversations/${encodeURIComponent(id)}/attachments`, { method: 'POST', body: JSON.stringify(payload) }),
     deleteAttachment: (id: string, attachmentId: string) =>
       request<void>(`/api/conversations/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' }),
+    getSource: (citation: Citation) => request<SourcePreview>(sourceUrl(citation)),
+    createDecisionDraft: (
+      conversationId: string,
+      payload: { requestId: string; workstream: string; documentType: string; title: string; content: string; idempotencyKey: string },
+    ) => request<{ draft: { id: string; state: string }; taskId: string | null; status: string; excludedFromRetrieval: boolean }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/decision-drafts`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
     createConversation: (title = '') => request<Conversation>('/api/conversations', {
       method: 'POST', body: JSON.stringify({ title }),
     }),
