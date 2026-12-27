@@ -5,7 +5,7 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release interface contracts |
-| Version | 1.0.7 |
+| Version | 1.0.8 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
 | Last Updated | 2026-12-27 |
@@ -24,7 +24,9 @@ These are the same-origin application and worker contracts for the [implementati
 | GET /conversations/:id and GET /tasks/:id | Render an owned conversation or an assigned Task with a collapsible authorised conversation projection. `GET /api/conversations/:id` returns `{ conversation, requests, responses }` so the full request/response timeline renders on reload. Desktop can open the same conversation in an overlay. Mobile opens the page. | Scope is checked again for each conversation, Task and source. |
 | POST /api/conversations | Create a private conversation, return 201 with its ID. | Server assigns the owner. |
 | POST /api/conversations/:id/requests | Accept text, an idempotency key and optional `webSearch?: boolean` opt-in. Return Request and Response with authorised citations, optional `webSources` and serving model, or 202 with an operation ID while queued. | Owner-only. Persist no generated answer on provider failure. Include a clear category and preserve any existing draft or Task state. External web tools remain off unless opted in, feature-flagged on and configured. |
+| PATCH /api/conversations/:id | Update conversation metadata (`title` and/or `groupId`). Title is trimmed and bounded to 120 characters. Return the updated conversation. | Owner-only, CSRF-protected, blocked during maintenance. |
 | GET /api/operations/:id | Return status, wait information or the result of a previously accepted Request. | Only the owning account can resolve the operation. Filter citations and fragments under current permission using the same response filter as `GET /api/conversations/:id`. |
+| POST /api/operations/:id/cancel | Cancel an active (`queued` or `running`) operation. Return `200` with `{ id, status: 'failed', errorCategory: 'cancelled' }`, or `409` if already terminal (`completed` or `failed`). | Owner-only, CSRF-protected. Sets a durable cancelled state so the worker aborts its active provider call and cannot overwrite a cancelled operation with a completed response. Emits `response.failed` with `data: { errorCategory: 'cancelled' }`. |
 | GET /api/conversations/:id/export and DELETE /api/conversations/:id | Export owned Messages and visible sources, or delete the user's conversation and return 204. | Owner-only. Preserve document provenance references and required audit data under the data model. |
 | GET /api/sources/:documentId | Accept version and locator. Resolve approved current source or explicitly entitled historical source. | Access-checked source gateway. A URL alone grants no access. |
 | POST /api/conversations/:id/decision-drafts | Accept originating Request ID, confirmed draft content or proposal ID, and idempotency key. Return a draft and current approval status or Task ID. | Enabled after the retrieval gate. Server derives workstream, classification, allowed path and chain with the scoped policy. |
@@ -94,3 +96,4 @@ Ordinary job payloads reference records by ID. Do not include raw conversation, 
 | 1.0.5 | Raised hosted gateway per-attempt timeout from `10,000 ms` to `30,000 ms` within the `50,000 ms` total request budget. |
 | 1.0.6 | Raised per-attempt timeout to `60,000 ms`, total request budget to `90,000 ms`, and default worker job lease to `120 s`; recorded metadata-only `response.delta` streaming behaviour. |
 | 1.0.7 | Switched `response.delta` to token-by-token text streaming (`{ sequence, chars, text }`, Option B) with live Markdown rendering and clear-on-failure behaviour; documented the mid-stream revocation trade-off and chunk splitting for PostgreSQL `NOTIFY`. |
+| 1.0.8 | Added Wave 1 contracts: `POST /api/operations/:id/cancel`, `PATCH /api/conversations/:id` title validation and best-effort auto-titling after the first reply, retry/regenerate, edit-and-resend / copy-to-composer, fenced code-block language header and copy button, and streaming cursor / non-fighting scroll UX. |

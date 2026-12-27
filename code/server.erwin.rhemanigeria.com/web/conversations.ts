@@ -164,7 +164,21 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
   const leaseMs = job.leaseExpiresAt ? Date.parse(job.leaseExpiresAt) : NaN;
   const deadline = Number.isFinite(leaseMs) ? Math.min(Date.now() + DEFAULT_TOTAL_BUDGET_MS, leaseMs) : Date.now() + DEFAULT_TOTAL_BUDGET_MS;
   const leaseCtl = new AbortController();
+  let cancelledByUser = false;
   const leaseTimer = setTimeout(() => leaseCtl.abort(), Math.max(0, deadline - Date.now()));
+  const checkCancelled = async (): Promise<boolean> => {
+    try {
+      const current = await deps.store.getOperationById(operationId);
+      if (current && current.status === 'failed' && current.errorCategory === 'cancelled') {
+        cancelledByUser = true;
+        leaseCtl.abort();
+        return true;
+      }
+    } catch { /* ignore transient poll failure */ }
+    return false;
+  };
+  const cancelPollTimer = setInterval(() => { void checkCancelled(); }, 500);
+  cancelPollTimer.unref?.();
   try {
     const gen = await deps.getGeneration?.();
     if (!gen || !deps.agent || !deps.loadBinding) throw new Error('retrieval unavailable');
@@ -332,6 +346,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       answer = await deps.agent.answer(text, hits, answerOpts);
       servingTier = hits.length === 0 && answer.servingModel === 'none' ? 'none' : 'default';
     }
+    if (cancelledByUser || await checkCancelled()) return;
     const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, webSources: answer.webSources ?? [], degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
     const settlementAudit = (servingTier === 'trusted' || servingTier === 'unverified')
       ? { actorAccountId: op.ownerId, action: 'byom.used', subjectType: 'response', correlationId: requestId, detail: { servingModel: resp.servingModel, tier: servingTier, whitelistRevision } }
@@ -351,11 +366,42 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       }
     }
     publishSafe(deps.eventBus, makeEvent('response.completed', { accountId: op.ownerId, conversationId, requestId, operationId }));
+    // Best-effort concise auto-title after the first completed reply (never blocks or fails the main answer).
+    // Derived solely from the user prompt so revoked cited answers never leak into conversation titles,
+    // and written conditionally so a concurrent manual rename is never overwritten.
+    const originalTitle = conv.title;
+    const trimmedTitle = originalTitle.trim();
+    const rawFallback = text.trim().length > 60 ? `${text.trim().slice(0, 57).trimEnd()}…` : text.trim();
+    if ((!trimmedTitle || trimmedTitle === text.trim() || trimmedTitle === rawFallback) && deps.agent) {
+      void (async () => {
+        const allResponses = await deps.store.listResponses(conversationId, op.ownerId).catch(() => []);
+        if (allResponses.length !== 1) return;
+        const titleCtl = new AbortController();
+        const titleTimer = setTimeout(() => titleCtl.abort(), 15_000);
+        try {
+          const titleAnswer = await deps.agent!.answer(
+            `Create a concise 3 to 6 word title summarising this user prompt. Return ONLY the title text without quotes or trailing punctuation.\n\nPrompt: ${text.slice(0, 500)}`,
+            [],
+            { synthetic, allowUngroundedChat: true, questionClass: deps.questionClass ?? 'team', signal: titleCtl.signal, deadline: Date.now() + 15_000 },
+          );
+          const cleaned = titleAnswer.text.trim().replace(/^["'`]+|["'`]+$/g, '').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').slice(0, 80).trim();
+          if (cleaned && titleAnswer.servingModel !== 'none') {
+            if (deps.store.updateConversationTitleIfMatches) {
+              await deps.store.updateConversationTitleIfMatches(conversationId, op.ownerId, originalTitle, cleaned);
+            }
+          }
+        } catch { /* best-effort only */ } finally {
+          clearTimeout(titleTimer);
+        }
+      })();
+    }
   } catch (e) {
+    if (cancelledByUser || await checkCancelled()) return;
     await deps.store.updateOperation(operationId, { status: 'failed', errorCategory: e instanceof Error ? 'provider_unavailable' : 'internal' }, job.attemptToken ? { attemptToken: job.attemptToken, jobStore: deps.jobs } : undefined);
     publishSafe(deps.eventBus, makeEvent('response.failed', { accountId: op.ownerId, conversationId, requestId, operationId }));
     throw e; // no answer persisted on provider failure
   } finally {
+    clearInterval(cancelPollTimer);
     clearTimeout(leaseTimer);
   }
 }

@@ -23,6 +23,7 @@ interface PendingRequest {
 }
 
 function failureMessageFor(category: string | undefined): string {
+  if (category === 'cancelled') return 'Generation stopped.';
   if (category === 'provider_unavailable' || category === 'unavailable') {
     return 'Erwin could not answer this request. Please try again.';
   }
@@ -94,7 +95,7 @@ function safeHttpUrl(raw: string): string | null {
   }
 }
 
-export function ResponseBubble({ response }: { response: ResponseRecord }) {
+export function ResponseBubble({ response, onRegenerate, disabled }: { response: ResponseRecord; onRegenerate?: () => void; disabled?: boolean }) {
   const withheldText = response.servingModel === 'none'
     ? 'No authorised source evidence was found for this question.'
     : 'This response is withheld because you no longer have access to its cited sources.';
@@ -144,6 +145,11 @@ export function ResponseBubble({ response }: { response: ResponseRecord }) {
             {response.degraded ? ' · Degraded response' : ''}
           </p>
           {response.text && !response.withheld ? <CopyButton text={response.text} label="Copy response" /> : null}
+          {onRegenerate ? (
+            <button type="button" className="chat-action-btn" onClick={onRegenerate} disabled={disabled}>
+              Regenerate
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -163,6 +169,12 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [updatingGroup, setUpdatingGroup] = useState(false);
+  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [cancellingOpId, setCancellingOpId] = useState<string | null>(null);
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
   const [savedRequests, setSavedRequests] = useState<RequestRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
@@ -354,7 +366,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     // SSE events carry server ids: match by operationId, then server requestId.
     const found = pendingRef.current.find((p) => (event.operationId && p.operationId === event.operationId)
       || (event.requestId && p.serverRequestId === event.requestId));
-    if (!found) return;
+    if (!found || found.failed) return;
     const target = found.id;
     if (event.type === 'request.queued') {
       setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'queued' as PendingPhase } : p));
@@ -432,7 +444,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     if (!mounted.current) return;
     try {
       const operation = await api.getOperation(operationId);
-      if (!mounted.current) return;
+      if (!mounted.current || !pollingRef.current.has(requestId)) return;
       if (operation.status === 'completed' && operation.response) {
         pollingRef.current.delete(requestId);
         promoteCompletedRequest(requestId, operation.response as ResponseRecord);
@@ -461,16 +473,17 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
   }
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    const text = draft.trim();
+  async function sendPromptText(rawText: string, replacePendingId?: string): Promise<void> {
+    const text = rawText.trim();
     if (!text || composerDisabled) return;
     setSending(true);
     setError(null);
     const requestId = crypto.randomUUID();
-    setPending((current) => [...current, { id: requestId, text, operationId: null, phase: 'queued' }]);
+    setPending((current) => {
+      const base = replacePendingId ? current.filter((p) => p.id !== replacePendingId) : current;
+      return [...base, { id: requestId, text, operationId: null, phase: 'queued' }];
+    });
     setScrollToBottomSeq((n) => n + 1);
-    setDraft('');
     try {
       const accepted = await api.sendRequest(
         conversationId,
@@ -481,7 +494,6 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       if (!mounted.current) return;
       if (accepted.operationId) {
         setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
-        // Bounded status poll runs regardless of SSE state; stops on terminal.
         if (!pollingRef.current.has(requestId)) {
           pollingRef.current.add(requestId);
           void poll(accepted.operationId, requestId, 0);
@@ -491,14 +503,75 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       }
     } catch (e) {
       setPending((current) => current.filter((p) => p.id !== requestId));
-      // Never accept then drop the text: restore the draft on any failure
-      // (including a rejected submit) so the user can retry.
       restoreDraft(text);
       if (e instanceof ApiError && TRANSIENT_CATEGORIES.has(e.category)) setOutage(true);
       setError(errorMessage(e));
     } finally {
       setSending(false);
     }
+  }
+
+  async function stopActiveGeneration(): Promise<void> {
+    if (!api.cancelOperation) return;
+    const active = [...pendingRef.current].reverse().find((p) => !p.failed && p.operationId);
+    if (!active?.operationId || cancellingOpId === active.operationId) return;
+    const opId = active.operationId;
+    setCancellingOpId(opId);
+    try {
+      await api.cancelOperation(opId);
+      pollingRef.current.delete(active.id);
+      if (mounted.current) {
+        markFailed(active.id, 'Generation stopped.');
+      }
+    } catch (e) {
+      if (mounted.current && !(e instanceof ApiError && e.status === 409)) {
+        setError(errorMessage(e));
+      }
+    } finally {
+      if (mounted.current) setCancellingOpId(null);
+    }
+  }
+
+  async function saveConversationTitle(event?: React.FormEvent): Promise<void> {
+    event?.preventDefault();
+    const next = titleDraft.trim();
+    if (!next || !api.updateConversation) return;
+    if (next.length > 120) { setError('Title must be at most 120 characters.'); return; }
+    setSavingTitle(true);
+    setError(null);
+    try {
+      const updated = await api.updateConversation(conversationId, { title: next });
+      if (!mounted.current) return;
+      setConversation(updated);
+      setAllConversations((current) => current.map((c) => (c.id === updated.id ? updated : c)));
+      setRenamingTitle(false);
+    } catch (e) {
+      if (mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+    } finally {
+      if (mounted.current) setSavingTitle(false);
+    }
+  }
+
+  function copyToComposer(text: string): void {
+    setDraft(text);
+    document.getElementById('composer')?.focus();
+  }
+
+  async function submitEditAndResend(event: React.FormEvent): Promise<void> {
+    event.preventDefault();
+    const text = editDraft.trim();
+    if (!text || composerDisabled) return;
+    setEditingRequestId(null);
+    setEditDraft('');
+    await sendPromptText(text);
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || composerDisabled) return;
+    setDraft('');
+    await sendPromptText(text);
   }
 
   async function exportConversation() {
@@ -660,7 +733,36 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                   <span className="chat-sep" aria-hidden="true">/</span>
                 </>
               ) : null}
-              <h1>{conversation?.title || 'Conversation'}</h1>
+              {renamingTitle ? (
+                <form className="chat-rename-form" onSubmit={(e) => void saveConversationTitle(e)}>
+                  <label htmlFor="chat-rename-input" className="skip-link">Conversation title</label>
+                  <input
+                    id="chat-rename-input"
+                    type="text"
+                    className="chat-rename-input"
+                    maxLength={120}
+                    value={titleDraft}
+                    disabled={savingTitle}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Escape') { setRenamingTitle(false); setTitleDraft(conversation?.title ?? ''); } }}
+                    autoFocus
+                  />
+                  <button className="button secondary chat-head-btn" type="submit" disabled={savingTitle || !titleDraft.trim()}>Save</button>
+                  <button className="button secondary chat-head-btn" type="button" disabled={savingTitle} onClick={() => setRenamingTitle(false)}>Cancel</button>
+                </form>
+              ) : (
+                <>
+                  <h1>{conversation?.title || 'Conversation'}</h1>
+                  <button
+                    type="button"
+                    className="chat-action-btn"
+                    aria-label="Rename conversation"
+                    onClick={() => { setTitleDraft(conversation?.title ?? ''); setRenamingTitle(true); }}
+                  >
+                    Rename
+                  </button>
+                </>
+              )}
             </div>
             <div className="chat-head-actions">
               {groups.length > 0 ? (
@@ -707,12 +809,36 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                     return (
                       <div key={req.id} className="chat-turn">
                         <div className="pending-request">
-                          <div className="chat-user-wrap">
-                            <p className="request chat-user-msg">{req.text}</p>
-                            <CopyButton text={req.text} label="Copy request" />
-                          </div>
+                          {editingRequestId === req.id ? (
+                            <form className="chat-edit-form" onSubmit={(e) => void submitEditAndResend(e)}>
+                              <textarea
+                                rows={2}
+                                aria-label="Edit prompt"
+                                value={editDraft}
+                                onChange={(e) => setEditDraft(e.target.value)}
+                                disabled={composerDisabled}
+                                autoFocus
+                              />
+                              <div className="chat-edit-actions">
+                                <button type="submit" className="button chat-head-btn" disabled={composerDisabled || !editDraft.trim()}>Send edited</button>
+                                <button type="button" className="button secondary chat-head-btn" onClick={() => setEditingRequestId(null)}>Cancel</button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="chat-user-wrap">
+                              <div className="chat-user-actions">
+                                <button type="button" className="chat-action-btn" onClick={() => copyToComposer(req.text)}>Use</button>
+                                <button type="button" className="chat-action-btn" onClick={() => { setEditingRequestId(req.id); setEditDraft(req.text); }}>Edit</button>
+                                <CopyButton text={req.text} label="Copy request" />
+                              </div>
+                              <p className="request chat-user-msg">{req.text}</p>
+                            </div>
+                          )}
                           {req.status === 'failed' && !resp ? (
-                            <p className="note pending-status" role="alert">{failureMessageFor(req.errorCategory ?? undefined)}</p>
+                            <div className="chat-failed-row">
+                              <p className="note pending-status" role="alert">{failureMessageFor(req.errorCategory ?? undefined)}</p>
+                              <button type="button" className="chat-action-btn" disabled={composerDisabled} onClick={() => void sendPromptText(req.text)}>Retry</button>
+                            </div>
                           ) : (req.status === 'queued' || req.status === 'running') && !resp ? (
                             <p className="note pending-status">
                               <Avatar state={req.status === 'running' ? 'thinking' : 'idle'} size={20} />
@@ -720,7 +846,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                             </p>
                           ) : null}
                         </div>
-                        {resp ? <ResponseBubble response={resp} /> : null}
+                        {resp ? <ResponseBubble response={resp} onRegenerate={() => void sendPromptText(req.text)} disabled={composerDisabled} /> : null}
                       </div>
                     );
                   });
@@ -740,14 +866,18 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                     <CopyButton text={p.text} label="Copy request" />
                   </div>
                   {p.failed ? (
-                    <p className="note pending-status" role="alert">{p.failureMessage ?? 'This request failed. Please try again.'}</p>
+                    <div className="chat-failed-row">
+                      <p className="note pending-status" role="alert">{p.failureMessage ?? 'This request failed. Please try again.'}</p>
+                      <button type="button" className="chat-action-btn" disabled={composerDisabled} onClick={() => void sendPromptText(p.text, p.id)}>Retry</button>
+                    </div>
                   ) : p.streamText ? (
                     <div className="response chat-response" aria-live="polite">
                       <Avatar state="streaming" size={32} />
                       <div className="reply chat-reply">
                         <p className="byline chat-byline"><span>Erwin</span></p>
-                        <div className="chat-reply-text">
+                        <div className="chat-reply-text chat-streaming-text">
                           <Markdown text={p.streamText} />
+                          <span className="chat-stream-cursor" aria-hidden="true" />
                         </div>
                       </div>
                     </div>
@@ -817,17 +947,32 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                     <span className="note conv-grounding">Enter sends · Shift + Enter for new line</span>
                   ) : null;
                 })()}
-                <button
-                  className="conv-send-btn"
-                  type="submit"
-                  aria-label="Send"
-                  disabled={composerDisabled || !draft.trim()}
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="m5 12 7-7 7 7" />
-                    <path d="M12 19V5" />
-                  </svg>
-                </button>
+                {pending.some((p) => !p.failed && Boolean(p.operationId)) ? (
+                  <button
+                    className="conv-send-btn conv-stop-btn"
+                    type="button"
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                    disabled={cancellingOpId !== null}
+                    onClick={() => void stopActiveGeneration()}
+                  >
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                      <rect x="4" y="4" width="16" height="16" rx="2" />
+                    </svg>
+                  </button>
+                ) : (
+                  <button
+                    className="conv-send-btn"
+                    type="submit"
+                    aria-label="Send"
+                    disabled={composerDisabled || !draft.trim()}
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m5 12 7-7 7 7" />
+                      <path d="M12 19V5" />
+                    </svg>
+                  </button>
+                )}
               </div>
             </div>
           </form>
