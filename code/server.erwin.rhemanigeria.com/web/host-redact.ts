@@ -29,7 +29,7 @@ function stripExtra(value: unknown): unknown {
 
 export const PUBLIC_FEATURE_KEYS = [
   'conversations_enabled', 'sse_realtime', 'streaming_responses', 'decision_drafts',
-  'tasks_approvals', 'knowledge_capture', 'byom', 'notifications_email', 'pdf_ocr', 'maintenance_mode',
+  'tasks_approvals', 'knowledge_capture', 'byom', 'web_search', 'notifications_email', 'pdf_ocr', 'maintenance_mode',
 ] as const;
 
 export function isPublicFeatureKey(key: string): boolean {

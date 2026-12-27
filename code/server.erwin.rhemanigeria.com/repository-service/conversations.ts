@@ -23,8 +23,9 @@ function normalizeGroupIdPatch(groupId: unknown): string | null {
   return requireUuid(groupId.trim(), 'groupId');
 }
 export interface CitedSource { documentId: string; workstream?: string | null; classification?: string | null }
-export interface RequestRecord { id: string; conversationId: string; ownerId?: string; idempotencyKey: string; text: string; createdAt: string; sources?: string[] }
-export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
+export interface WebSourceRecord { title: string; url: string; snippet?: string }
+export interface RequestRecord { id: string; conversationId: string; ownerId?: string; idempotencyKey: string; text: string; createdAt: string; sources?: string[]; webSearch?: boolean }
+export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; webSources?: WebSourceRecord[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
 export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string; operationKey?: string }
 export interface WriteFence { attemptToken?: string; jobStore?: JobStore }
 export interface SettlementAudit { actorAccountId: string; action: string; subjectType: string; correlationId: string; detail: unknown }
@@ -37,8 +38,8 @@ export function assertNonTerminalTransition(current: OperationRecord['status'], 
 export interface ConversationStore {
   create(ownerId: string, title: string): Promise<Conversation>;
   getOwned(id: string, ownerId: string): Promise<Conversation>;
-  createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]): Promise<{ request: RequestRecord; replay: boolean }>;
-  submitRequest?(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }): Promise<{ request: RequestRecord; replay: boolean; operation: OperationRecord }>;
+  createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[], webSearch?: boolean): Promise<{ request: RequestRecord; replay: boolean }>;
+  submitRequest?(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[]; webSearch?: boolean }): Promise<{ request: RequestRecord; replay: boolean; operation: OperationRecord }>;
   completeResponse?(operationId: string, response: ResponseRecord, fence?: WriteFence, audit?: SettlementAudit): Promise<void>;
   getRequestById(requestId: string): Promise<RequestRecord | null>;
   listOwned(ownerId: string): Promise<Conversation[]>;
@@ -51,6 +52,7 @@ export interface ConversationStore {
   operationForRequest?(requestId: string): Promise<OperationRecord | null>;
   updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence): Promise<void>;
   listResponses(conversationId: string, ownerId: string): Promise<ResponseRecord[]>;
+  listRequests?(conversationId: string, ownerId: string): Promise<(RequestRecord & { status?: OperationRecord['status']; errorCategory?: string | null })[]>;
   deleteConversation(id: string, ownerId: string): Promise<void>;
   listGroups(ownerId: string): Promise<ConversationGroup[]>;
   createGroup(ownerId: string, name: string): Promise<ConversationGroup>;
@@ -66,18 +68,18 @@ export class InMemoryConversationStore implements ConversationStore {
   operations = new Map<string, OperationRecord>();
   async create(ownerId: string, title: string): Promise<Conversation> { const c: Conversation = { id: randomUUID(), ownerId, title, groupId: null, createdAt: new Date().toISOString() }; this.conversations.set(c.id, c); return { ...c, groupId: null }; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const c = this.conversations.get(id); if (!c || c.ownerId !== ownerId) throw notFound('Conversation not found'); return { ...c, groupId: c.groupId ?? null }; }
-  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
+  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[], webSearch?: boolean) {
     await this.getOwned(conversationId, ownerId);
     for (const r of this.requests.values()) if (r.conversationId === conversationId && r.idempotencyKey === idempotencyKey) return { request: r, replay: true };
-    const req: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}) };
+    const req: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}), ...(webSearch ? { webSearch: true } : {}) };
     this.requests.set(req.id, req); return { request: req, replay: false };
   }
-  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[]; webSearch?: boolean }) {
     requireUuid(args.conversationId, 'conversationId');
     const key = `answer:${args.conversationId}:${args.idempotencyKey}`;
     for (const r of this.requests.values()) if (r.conversationId === args.conversationId && r.idempotencyKey === args.idempotencyKey) { const op = [...this.operations.values()].find((o) => o.requestId === r.id); if (op) return { request: r, replay: true, operation: op }; }
     await this.getOwned(args.conversationId, args.ownerId);
-    const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}) };
+    const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}), ...(args.webSearch ? { webSearch: true } : {}) };
     const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued', operationKey: key };
     this.requests.set(req.id, req); this.operations.set(op.id, op); return { request: req, replay: false, operation: op };
   }
@@ -104,6 +106,14 @@ export class InMemoryConversationStore implements ConversationStore {
   async operationForRequest(requestId: string) { return [...this.operations.values()].find((o) => o.requestId === requestId) ?? null; }
   async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) { await this.checkFence(id, fence); const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); assertNonTerminalTransition(o.status, patch.status); Object.assign(o, patch); }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); return [...this.responses.values()].filter((r) => r.conversationId === conversationId); }
+  async listRequests(conversationId: string, ownerId: string) {
+    await this.getOwned(conversationId, ownerId);
+    const reqs = [...this.requests.values()].filter((r) => r.conversationId === conversationId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return reqs.map((req) => {
+      const op = [...this.operations.values()].find((o) => o.requestId === req.id);
+      return { ...req, ...(op ? { status: op.status, errorCategory: op.errorCategory ?? null } : {}) };
+    });
+  }
   async deleteConversation(id: string, ownerId: string) {
     await this.getOwned(id, ownerId);
     this.conversations.delete(id);
@@ -177,8 +187,21 @@ const str = (v: unknown): string => typeof v === 'string' ? v : '';
 const mapConversation = (r: Row): Conversation => ({ id: str(r.id), ownerId: str(r.owner_id), title: str(r.title), groupId: typeof r.group_id === 'string' && r.group_id ? r.group_id : null, createdAt: ts(r.created_at) });
 const mapConversationGroup = (r: Row): ConversationGroup => ({ id: str(r.id), ownerId: str(r.owner_id), name: str(r.name), createdAt: ts(r.created_at), updatedAt: ts(r.updated_at) });
 const citationDocumentIds = (v: unknown): string[] => { if (!Array.isArray(v)) return []; const ids: string[] = []; for (const c of v) { if (typeof c === 'string') ids.push(c); else if (c && typeof c === 'object' && typeof (c as { documentId?: unknown }).documentId === 'string') ids.push((c as { documentId: string }).documentId); } return [...new Set(ids)]; };
-const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), ...(typeof r.owner_id === 'string' ? { ownerId: str(r.owner_id) } : {}), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at), sources: citationDocumentIds(r.citations ?? r.response_citations) });
-const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], degraded: r.degraded === true, createdAt: ts(r.created_at), servingTier: (typeof r.serving_tier === 'string' && r.serving_tier ? r.serving_tier as NonNullable<ResponseRecord['servingTier']> : null), whitelistRevision: typeof r.whitelist_revision === 'string' && r.whitelist_revision ? r.whitelist_revision : null });
+const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), ...(typeof r.owner_id === 'string' ? { ownerId: str(r.owner_id) } : {}), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at), sources: citationDocumentIds(r.citations ?? r.response_citations), ...(r.web_search === true ? { webSearch: true } : {}) });
+const mapWebSources = (v: unknown): WebSourceRecord[] => {
+  if (!Array.isArray(v)) return [];
+  const out: WebSourceRecord[] = [];
+  for (const item of v) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.url !== 'string' || !rec.url) continue;
+    const title = typeof rec.title === 'string' && rec.title ? rec.title : rec.url;
+    const snippet = typeof rec.snippet === 'string' && rec.snippet ? rec.snippet : undefined;
+    out.push({ title, url: rec.url, ...(snippet ? { snippet } : {}) });
+  }
+  return out;
+};
+const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], webSources: mapWebSources(r.web_sources), degraded: r.degraded === true, createdAt: ts(r.created_at), servingTier: (typeof r.serving_tier === 'string' && r.serving_tier ? r.serving_tier as NonNullable<ResponseRecord['servingTier']> : null), whitelistRevision: typeof r.whitelist_revision === 'string' && r.whitelist_revision ? r.whitelist_revision : null });
 const mapOperation = (r: Row): OperationRecord => {
   const op: OperationRecord = { id: str(r.id), ownerId: str(r.owner_id), conversationId: str(r.conversation_id), requestId: str(r.request_id), status: (r.status as OperationRecord['status']) ?? 'queued' };
   if (typeof r.error_category === 'string' && r.error_category) op.errorCategory = r.error_category;
@@ -189,13 +212,13 @@ export class PgConversationStore implements ConversationStore {
   constructor(private readonly pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }> }) {}
   async create(ownerId: string, title: string) { const id = randomUUID(); await this.pool.query('INSERT INTO conversations (id, owner_id, title) VALUES ($1,$2,$3)', [id, ownerId, title]); return { id, ownerId, title, groupId: null, createdAt: new Date().toISOString() }; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Conversation not found'); return mapConversation(rows[0]); }
-  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
+  async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[], webSearch?: boolean) {
     await this.getOwned(conversationId, ownerId);
     const { rows } = await this.pool.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [conversationId, idempotencyKey]);
     if (rows[0]) return { request: mapRequest(rows[0]), replay: true };
-    const request: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}) };
+    const request: RequestRecord = { id: randomUUID(), conversationId, ownerId, idempotencyKey, text, createdAt: new Date().toISOString(), ...(sources ? { sources } : {}), ...(webSearch ? { webSearch: true } : {}) };
     try {
-      await this.pool.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations) VALUES ($1,$2,$3,$4,$5)', [request.id, conversationId, idempotencyKey, text, JSON.stringify(sources ?? [])]);
+      await this.pool.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations, web_search) VALUES ($1,$2,$3,$4,$5,$6)', [request.id, conversationId, idempotencyKey, text, JSON.stringify(sources ?? []), webSearch === true]);
     } catch (e) {
       if ((e as { code?: string }).code === '23505') {
         const again = await this.pool.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [conversationId, idempotencyKey]);
@@ -205,10 +228,10 @@ export class PgConversationStore implements ConversationStore {
     }
     return { request, replay: false };
   }
-  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[] }) {
+  async submitRequest(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[]; webSearch?: boolean }) {
     requireUuid(args.conversationId, 'conversationId');
     const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
-    if (typeof connect !== 'function') { const { request, replay } = await this.createRequest(args.conversationId, args.ownerId, args.idempotencyKey, args.text, args.sources); const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: request.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` }; await this.createOperation(op); return { request, replay, operation: op }; }
+    if (typeof connect !== 'function') { const { request, replay } = await this.createRequest(args.conversationId, args.ownerId, args.idempotencyKey, args.text, args.sources, args.webSearch); const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: request.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` }; await this.createOperation(op); return { request, replay, operation: op }; }
     const tx = await connect.call(this.pool);
     try {
       await tx.query('BEGIN');
@@ -216,9 +239,9 @@ export class PgConversationStore implements ConversationStore {
       if (!owned.rows[0]) throw notFound('Conversation not found');
       const existing = await tx.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [args.conversationId, args.idempotencyKey]);
       if (existing.rows[0]) { const req = mapRequest(existing.rows[0]); const ops = await tx.query('SELECT * FROM operations WHERE request_id=$1', [req.id]); await tx.query('COMMIT'); return { request: req, replay: true, operation: ops.rows[0] ? mapOperation(ops.rows[0]) : { id: '', ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued' as const } }; }
-      const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}) };
+      const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}), ...(args.webSearch ? { webSearch: true } : {}) };
       const op: OperationRecord = { id: randomUUID(), ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued', operationKey: `answer:${args.conversationId}:${args.idempotencyKey}` };
-      await tx.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations) VALUES ($1,$2,$3,$4,$5)', [req.id, args.conversationId, args.idempotencyKey, args.text, JSON.stringify(args.sources ?? [])]);
+      await tx.query('INSERT INTO requests (id, conversation_id, idempotency_key, text, citations, web_search) VALUES ($1,$2,$3,$4,$5,$6)', [req.id, args.conversationId, args.idempotencyKey, args.text, JSON.stringify(args.sources ?? []), args.webSearch === true]);
       await tx.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5)', [op.id, op.ownerId, op.conversationId, op.requestId, op.status]);
       await tx.query('INSERT INTO worker_jobs (id, operation_key, kind, payload, status, attempt_token, claimed_by, lease_expires_at, attempts, max_attempts, available_at, correlation_id) VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,0,3,NULL,$6)', [randomUUID(), op.operationKey, 'answer-request', JSON.stringify({ conversationId: args.conversationId, requestId: req.id, operationId: op.id }), 'pending', args.correlationId]);
       await tx.query('COMMIT'); return { request: req, replay: false, operation: op };
@@ -256,7 +279,7 @@ export class PgConversationStore implements ConversationStore {
       const settleJob = async () => { if (fence?.attemptToken) { const settled = await tx.query("UPDATE worker_jobs SET status='completed', lease_expires_at=NULL, attempt_token=NULL, updated_at=now() WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if ((settled.rowCount ?? 0) !== 1) throw conflict('Stale attempt token: job lease is no longer active'); } };
       const existing = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
       if (existing.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, existing.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
-      const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), response.degraded, response.servingTier ?? null, response.whitelistRevision ?? null]);
+      const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), JSON.stringify(response.webSources ?? []), response.degraded, response.servingTier ?? null, response.whitelistRevision ?? null]);
       if (!ins.rows[0]) {
         const winner = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
         if (winner.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, winner.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
@@ -275,7 +298,7 @@ export class PgConversationStore implements ConversationStore {
       await tx.query('COMMIT');
     } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
   }
-  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (request_id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), r.degraded, r.servingTier ?? null, r.whitelistRevision ?? null]); }
+  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (request_id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), JSON.stringify(r.webSources ?? []), r.degraded, r.servingTier ?? null, r.whitelistRevision ?? null]); }
   async responseForRequest(requestId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE request_id=$1', [requestId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async responseById(responseId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE id=$1', [responseId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async createOperation(o: OperationRecord) { await this.pool.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [o.id, o.ownerId, o.conversationId, o.requestId, o.status]); }
@@ -297,6 +320,22 @@ export class PgConversationStore implements ConversationStore {
     if (res.rowCount === 0) { const { rows: ex } = await this.pool.query('SELECT id FROM operations WHERE id=$1', [id]); throw ex[0] ? conflict(`Operation is already terminal and cannot move to ${next}`) : notFound('Operation not found'); }
   }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
+  async listRequests(conversationId: string, ownerId: string) {
+    await this.getOwned(conversationId, ownerId);
+    const { rows } = await this.pool.query(
+      `SELECT r.*, o.status AS op_status, o.error_category AS op_error_category
+       FROM requests r
+       LEFT JOIN operations o ON o.request_id = r.id
+       WHERE r.conversation_id = $1
+       ORDER BY r.created_at, r.id`,
+      [conversationId],
+    );
+    return rows.map((r) => ({
+      ...mapRequest(r),
+      ...(typeof r.op_status === 'string' && r.op_status ? { status: r.op_status as OperationRecord['status'] } : {}),
+      errorCategory: typeof r.op_error_category === 'string' && r.op_error_category ? r.op_error_category : null,
+    }));
+  }
   async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }
   async listGroups(ownerId: string): Promise<ConversationGroup[]> {
     const { rows } = await this.pool.query('SELECT * FROM conversation_groups WHERE owner_id=$1 ORDER BY lower(name), id', [ownerId]);

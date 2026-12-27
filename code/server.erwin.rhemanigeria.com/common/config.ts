@@ -36,12 +36,18 @@ export interface Config {
   openrouterApiKey: string | undefined;
   openrouterFallbackModel: string | undefined;
   openrouterEgressContentClasses: string[];
+  allowUngroundedChat: boolean;
+  webSearchProvider: 'brave' | 'tavily' | undefined;
+  webSearchApiKey: string | undefined;
+  webSearchBaseUrl: string | undefined;
+  webSearchMaxCallsPerTurn: number;
+  webSearchTimeoutMs: number;
 }
 
 export const DEFAULT_OAUTH_ALLOWED_ORIGINS = [
   'https://erwin.rhemanigeria.com', 'https://host.erwin.rhemanigeria.com',
-  'http://127.0.0.1:20400', 'http://127.0.0.1:20401', 'http://127.0.0.1:20403',
-  'http://localhost:20400', 'http://localhost:20401', 'http://localhost:20403',
+  'http://127.0.0.1:20400', 'http://127.0.0.1:20401', 'http://127.0.0.1:20402', 'http://127.0.0.1:20403',
+  'http://localhost:20400', 'http://localhost:20401', 'http://localhost:20402', 'http://localhost:20403',
 ];
 
 function isValidIpv4(value: string): boolean {
@@ -128,6 +134,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw validationError('OPENROUTER_BASE_URL must use HTTPS in production');
     }
   }
+  const rawWebSearchProvider = env.WEB_SEARCH_PROVIDER?.trim().toLowerCase() || undefined;
+  if (rawWebSearchProvider && rawWebSearchProvider !== 'brave' && rawWebSearchProvider !== 'tavily') {
+    throw validationError('WEB_SEARCH_PROVIDER must be brave or tavily when set');
+  }
+  const webSearchProvider = rawWebSearchProvider as 'brave' | 'tavily' | undefined;
+  if (env.WEB_SEARCH_BASE_URL) {
+    requireHttpUrl(env.WEB_SEARCH_BASE_URL, 'WEB_SEARCH_BASE_URL');
+    if (production && new URL(env.WEB_SEARCH_BASE_URL).protocol !== 'https:') {
+      throw validationError('WEB_SEARCH_BASE_URL must use HTTPS in production');
+    }
+  }
+  const webSearchMaxCallsPerTurn = Number(env.WEB_SEARCH_MAX_CALLS_PER_TURN ?? 3);
+  if (!Number.isInteger(webSearchMaxCallsPerTurn) || webSearchMaxCallsPerTurn < 1 || webSearchMaxCallsPerTurn > 10) {
+    throw validationError('Invalid WEB_SEARCH_MAX_CALLS_PER_TURN (must be an integer between 1 and 10)');
+  }
+  const webSearchTimeoutMs = Number(env.WEB_SEARCH_TIMEOUT_MS ?? 8000);
+  if (!Number.isInteger(webSearchTimeoutMs) || webSearchTimeoutMs < 500 || webSearchTimeoutMs > 30000) {
+    throw validationError('Invalid WEB_SEARCH_TIMEOUT_MS (must be an integer between 500 and 30000)');
+  }
   const demoMode = env.ERWIN_DEMO_MODE === '1';
   if (demoMode && production) throw validationError('ERWIN_DEMO_MODE is forbidden in production');
   if (env.FIXTURE_MODE === 'true' && production) throw validationError('FIXTURE_MODE is forbidden in production');
@@ -174,5 +199,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
     openrouterFallbackModel: env.OPENROUTER_FALLBACK_MODEL || undefined,
     openrouterEgressContentClasses: (env.OPENROUTER_EGRESS_CONTENT_CLASSES ?? '').split(',').map((s) => s.trim()).filter((s) => s && s !== 'restricted'),
+    allowUngroundedChat: !production && env.ALLOW_UNGROUNDED_CHAT === 'true',
+    webSearchProvider,
+    webSearchApiKey: env.WEB_SEARCH_API_KEY || undefined,
+    webSearchBaseUrl: env.WEB_SEARCH_BASE_URL || undefined,
+    webSearchMaxCallsPerTurn,
+    webSearchTimeoutMs,
   };
 }

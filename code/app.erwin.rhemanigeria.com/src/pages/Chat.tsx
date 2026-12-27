@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, type ApiClient, type Conversation, type ConversationGroup, type ResponseRecord } from '../api/client';
+import { ApiError, formatModelLabel, type ApiClient, type Conversation, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
+import { Markdown } from '../components/Markdown';
 import { navigate } from '../router';
 import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
 import { reconcilePendingOperations } from '../realtime/reconcile';
@@ -15,6 +16,8 @@ interface PendingRequest {
   operationId: string | null;
   serverRequestId?: string;
   phase: PendingPhase;
+  streamText?: string;
+  lastDeltaSeq?: number;
   failed?: boolean;
   failureMessage?: string;
 }
@@ -44,34 +47,124 @@ export function chatErrorMessage(e: unknown): string {
 }
 const errorMessage = chatErrorMessage;
 
-export function ResponseBubble({ response }: { response: ResponseRecord }) {
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API unavailable (non-secure context or denied).
+    }
+  }
   return (
-    <div className="response">
-      <Avatar state="idle" />
-      <div className="reply">
-        <p className="byline">Erwin</p>
-        <p>{response.text}</p>
-        <p className="note" style={{ marginTop: '0.5rem' }}>
-          Serving model: {response.servingModel}
-          {response.degraded ? ' · Degraded response' : ''}
+    <button
+      type="button"
+      className={`chat-copy-btn${copied ? ' is-copied' : ''}`}
+      aria-label={copied ? 'Copied' : label}
+      title={copied ? 'Copied' : label}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? (
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+function safeHttpUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.username || u.password) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function ResponseBubble({ response }: { response: ResponseRecord }) {
+  const withheldText = response.servingModel === 'none'
+    ? 'No authorised source evidence was found for this question.'
+    : 'This response is withheld because you no longer have access to its cited sources.';
+  const displayText = response.withheld || response.text === null ? withheldText : response.text;
+  return (
+    <div className="response chat-response" data-response-id={response.id}>
+      <Avatar state="idle" size={32} />
+      <div className="reply chat-reply">
+        <p className="byline chat-byline">
+          <span>Erwin</span>
+          {response.createdAt ? <span className="chat-time">{formatClock(response.createdAt)}</span> : null}
         </p>
+        {response.withheld || response.text === null ? (
+          <p className="chat-reply-text note">{displayText}</p>
+        ) : (
+          <div className="chat-reply-text">
+            <Markdown text={response.text} />
+          </div>
+        )}
         {response.citations.length > 0 ? (
-          <p>
+          <div className="chat-sources">
+            <span className="note chat-sources-label">Sources:</span>
             {response.citations.map((citation) => (
               <CitationChip key={`${citation.documentId}-${citation.version ?? ''}`} citation={citation} />
             ))}
-          </p>
+          </div>
         ) : null}
+        {response.webSources && response.webSources.length > 0 ? (
+          <div className="chat-sources chat-web-sources">
+            <span className="note chat-sources-label">External web sources</span>
+            {response.webSources.map((source) => {
+              const safeUrl = safeHttpUrl(source.url);
+              if (!safeUrl) return null;
+              return (
+                <span key={safeUrl} className="citation-chip web-source-chip">
+                  <a href={safeUrl} target="_blank" rel="noreferrer noopener">
+                    {source.title || safeUrl}
+                  </a>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+        <div className="chat-response-foot">
+          <p className="note chat-model-note">
+            Serving model: {response.servingModel}
+            {response.degraded ? ' · Degraded response' : ''}
+          </p>
+          {response.text && !response.withheld ? <CopyButton text={response.text} label="Copy response" /> : null}
+        </div>
       </div>
     </div>
   );
 }
 
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient; conversationId: string; tasksUpdated?: boolean }) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [allConversations, setAllConversations] = useState<Conversation[]>([]);
   const [groups, setGroups] = useState<ConversationGroup[]>([]);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [updatingGroup, setUpdatingGroup] = useState(false);
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
+  const [savedRequests, setSavedRequests] = useState<RequestRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [outage, setOutage] = useState(false);
@@ -80,14 +173,17 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const reconcileRef = useRef(reconcileAfterReconnect);
   useEffect(() => { reconcileRef.current = reconcileAfterReconnect; });
   const [draft, setDraft] = useState('');
+  const [webSearchOptIn, setWebSearchOptIn] = useState(false);
   const [sending, setSending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sseAvailable, setSseAvailable] = useState(false);
   const [features, setFeatures] = useState<Record<string, boolean> | null>(null); // null = not yet loaded: fail-closed
   const [featuresError, setFeaturesError] = useState(false);
+  const [configuredModel, setConfiguredModel] = useState<string | null>(null);
   const maintenance = features?.maintenance_mode === true; // composer stays disabled while features === null
   const conversationsEnabled = features?.conversations_enabled === true;
   const sseEnabled = features?.sse_realtime === true;
+  const webSearchFlagEnabled = features?.web_search === true;
   const composerDisabled = maintenance || !conversationsEnabled || sending;
   const sseAvailableRef = useRef(false);
   const connectionStateRef = useRef<'connecting' | 'open' | 'closed'>('connecting');
@@ -100,7 +196,40 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   useEffect(() => { pollRef.current = poll; });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
+  const chatBodyRef = useRef<HTMLDivElement | null>(null);
+  const [scrollToBottomSeq, setScrollToBottomSeq] = useState(0);
+  const [scrollToResponse, setScrollToResponse] = useState<{ id: string; seq: number } | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (scrollToBottomSeq === 0) return;
+    const frame = requestAnimationFrame(() => {
+      const el = chatBodyRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [scrollToBottomSeq]);
+  useEffect(() => {
+    if (!scrollToResponse) return;
+    const frame = requestAnimationFrame(() => {
+      const container = chatBodyRef.current;
+      if (!container) return;
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(scrollToResponse.id) : scrollToResponse.id.replace(/"/g, '\\"');
+      const el = container.querySelector<HTMLElement>(`[data-response-id="${escaped}"]`);
+      if (!el) return;
+      const containerRect = container.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const elTopInScroll = container.scrollTop + (elRect.top - containerRect.top);
+      const padding = 24;
+      if (elRect.height >= container.clientHeight - padding) {
+        container.scrollTop = Math.max(0, elTopInScroll - padding);
+      } else if (elRect.bottom > containerRect.bottom) {
+        container.scrollTop = Math.max(0, elTopInScroll + elRect.height - container.clientHeight + padding);
+      } else if (elRect.top < containerRect.top) {
+        container.scrollTop = Math.max(0, elTopInScroll - padding);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [scrollToResponse]);
 
   useEffect(() => {
     mounted.current = true;
@@ -108,13 +237,19 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     void (async () => {
       try {
         const data = await api.getConversation(conversationId);
-        if (!cancelled && mounted.current) { setConversation(data.conversation); setResponses(data.responses); }
+        if (!cancelled && mounted.current) {
+          setConversation(data.conversation);
+          setResponses(data.responses);
+          setSavedRequests(data.requests ?? []);
+        }
       } catch (e) {
         if (!cancelled && mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
       }
     })();
     void api.getFeatures?.().then((d) => { if (mounted.current) setFeatures(Object.fromEntries(d.features.map((f) => [f.key, f.enabled]))); }).catch(() => { if (mounted.current) setFeaturesError(true); }); // keep features null (fail-closed) on error
     void api.listConversationGroups?.().then((d) => { if (!cancelled && mounted.current) setGroups(d.groups); }).catch(() => undefined);
+    void api.listConversations?.().then((d) => { if (!cancelled && mounted.current) setAllConversations(d.conversations); }).catch(() => undefined);
+    void api.getMe?.().then((me) => { if (!cancelled && mounted.current && me.chatModel) setConfiguredModel(me.chatModel); }).catch(() => undefined);
     const pendingTimers = timers.current;
     return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
   }, [api, conversationId]);
@@ -133,8 +268,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
         if (operation.status === 'completed' && operation.response) {
           if (expectFailure) { pollingRef.current.delete(requestId); markFailed(requestId, failureMessageFor(operation.errorCategory)); return; }
           pollingRef.current.delete(requestId);
-          setPending((current) => current.filter((p) => p.id !== requestId));
-          setResponses((current) => (current.some((r) => r.id === operation.response?.id) ? current : [...current, operation.response as ResponseRecord]));
+          promoteCompletedRequest(requestId, operation.response as ResponseRecord);
           return;
         }
         if (operation.status === 'failed') {
@@ -176,6 +310,20 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   // A failed request keeps its text in the composer so it can be retried
   // without retyping. The server assigns a new idempotency key per submit
   // unless one is supplied, so retrying sends the same draft afresh.
+  function promoteCompletedRequest(pendingId: string, response: ResponseRecord): void {
+    const completed = pendingRef.current.find((p) => p.id === pendingId);
+    if (completed) {
+      setSavedRequests((current) => (
+        current.some((r) => r.id === response.requestId)
+          ? current
+          : [...current, { id: response.requestId, conversationId, text: completed.text, idempotencyKey: completed.id, createdAt: response.createdAt }]
+      ));
+    }
+    setPending((current) => current.filter((p) => p.id !== pendingId));
+    setResponses((current) => (current.some((r) => r.id === response.id) ? current : [...current, response]));
+    setScrollToResponse((prev) => ({ id: response.id, seq: (prev?.seq ?? 0) + 1 }));
+  }
+
   function restoreDraft(text: string): void {
     setDraft((current) => current || text);
   }
@@ -183,7 +331,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   function markFailed(requestId: string, message: string): void {
     const failed = pendingRef.current.find((p) => p.id === requestId);
     if (failed) restoreDraft(failed.text);
-    setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: message } : p));
+    setPending((current) => current.map((p) => p.id === requestId ? { ...p, failed: true, failureMessage: message, streamText: undefined, lastDeltaSeq: undefined } : p));
   }
 
   async function reconcileAfterReconnect(): Promise<void> {
@@ -194,8 +342,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     if (fresh) { setConversation(fresh.conversation); setResponses(fresh.responses); }
     for (const outcome of outcomes) {
       if (outcome.kind === 'completed') {
-        setPending((current) => current.filter((p) => p.id !== outcome.pendingId));
-        setResponses((current) => (current.some((r) => r.id === outcome.response.id) ? current : [...current, outcome.response]));
+        promoteCompletedRequest(outcome.pendingId, outcome.response);
       } else if (outcome.kind === 'failed') {
         markFailed(outcome.pendingId, failureMessageFor(outcome.operation.errorCategory));
       }
@@ -214,8 +361,20 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     } else if (event.type === 'request.thinking') {
       setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'thinking' as PendingPhase } : p));
     } else if (event.type === 'response.delta') {
-      // Metadata only ({sequence, chars}): signal streaming, never render text.
-      setPending((current) => current.map((p) => p.id === target ? { ...p, phase: 'streaming' as PendingPhase } : p));
+      const deltaText = typeof event.data?.text === 'string' ? event.data.text : '';
+      const deltaSeq = typeof event.data?.sequence === 'number' ? event.data.sequence : undefined;
+      setPending((current) => current.map((p) => {
+        if (p.id !== target) return p;
+        if (deltaSeq !== undefined && p.lastDeltaSeq !== undefined && deltaSeq <= p.lastDeltaSeq) {
+          return { ...p, phase: 'streaming' as PendingPhase };
+        }
+        return {
+          ...p,
+          phase: 'streaming' as PendingPhase,
+          ...(deltaText ? { streamText: (p.streamText ?? '') + deltaText } : {}),
+          ...(deltaSeq !== undefined ? { lastDeltaSeq: deltaSeq } : {}),
+        };
+      }));
     } else if (event.type === 'response.completed') {
       const opId = event.operationId ?? found.operationId;
       if (opId) void completeFromOperation(target, opId);
@@ -276,8 +435,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       if (!mounted.current) return;
       if (operation.status === 'completed' && operation.response) {
         pollingRef.current.delete(requestId);
-        setPending((current) => current.filter((p) => p.id !== requestId));
-        setResponses((current) => (current.some((r) => r.id === operation.response?.id) ? current : [...current, operation.response as ResponseRecord]));
+        promoteCompletedRequest(requestId, operation.response as ResponseRecord);
         return;
       }
       if (operation.status === 'failed') {
@@ -311,9 +469,15 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     setError(null);
     const requestId = crypto.randomUUID();
     setPending((current) => [...current, { id: requestId, text, operationId: null, phase: 'queued' }]);
+    setScrollToBottomSeq((n) => n + 1);
     setDraft('');
     try {
-      const accepted = await api.sendRequest(conversationId, text);
+      const accepted = await api.sendRequest(
+        conversationId,
+        text,
+        undefined,
+        webSearchFlagEnabled && webSearchOptIn ? { webSearch: true } : undefined,
+      );
       if (!mounted.current) return;
       if (accepted.operationId) {
         setPending((current) => current.map((p) => p.id === requestId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
@@ -375,72 +539,241 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
   }
 
+  const currentGroup = conversation?.groupId ? groups.find((g) => g.id === conversation.groupId) ?? null : null;
+  const searchQuery = sidebarSearch.trim().toLowerCase();
+  const startedConversations = allConversations.filter((c) => c.title.trim().length > 0);
+  const visibleSidebar = searchQuery
+    ? startedConversations.filter((c) => c.title.toLowerCase().includes(searchQuery))
+    : startedConversations;
+  const groupIds = new Set(groups.map((g) => g.id));
+  const ungroupedSidebar = visibleSidebar.filter((c) => !c.groupId || !groupIds.has(c.groupId));
+
+  function toggleGroup(groupId: string) {
+    setCollapsedGroups((cur) => ({ ...cur, [groupId]: !cur[groupId] }));
+  }
+
   return (
     <AppShell current="conversations" tasksUpdated={tasksUpdated}>
-      <div className="panel advisor-panel">
-        <h1>{conversation?.title || 'Conversation'}</h1>
-        <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+      <div className="conv-shell">
+        <aside className="conv-sidebar" aria-label="Conversations sidebar">
+          <div className="conv-search-wrap">
+            <svg className="conv-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              className="conv-search"
+              aria-label="Search conversations"
+              placeholder="Search conversations"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+            />
+          </div>
+
           {groups.length > 0 ? (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontWeight: 500 }}>
-              <span>Group</span>
-              <select
-                className="conv-move-select"
-                aria-label="Conversation group"
-                value={conversation?.groupId ?? ''}
-                disabled={updatingGroup}
-                onChange={(e) => void moveToGroup(e.target.value)}
-              >
-                <option value="">Ungrouped Conversations</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-            </label>
+            <section className="conv-side-group" aria-labelledby="chat-groups-heading">
+              <div className="conv-side-head">
+                <h2 id="chat-groups-heading">Conversation Groups</h2>
+              </div>
+              <div className="conv-groups-list">
+                {groups.map((g) => {
+                  const items = visibleSidebar.filter((c) => c.groupId === g.id);
+                  const isCollapsed = collapsedGroups[g.id] === true;
+                  return (
+                    <div key={g.id} className="conv-group-card">
+                      <button
+                        type="button"
+                        className="conv-group-toggle"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleGroup(g.id)}
+                      >
+                        <span aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                        <span className="conv-group-name">{g.name}</span>
+                        <span className="conv-group-count">{items.length}</span>
+                      </button>
+                      {!isCollapsed && items.length > 0 ? (
+                        <ul className="conv-list">
+                          {items.map((c) => (
+                            <li key={c.id}>
+                              <a
+                                className={`conv-list-link${c.id === conversationId ? ' is-active' : ''}`}
+                                href={`/conversations/${encodeURIComponent(c.id)}`}
+                                aria-current={c.id === conversationId ? 'page' : undefined}
+                                onClick={(e) => { e.preventDefault(); navigate(`/conversations/${encodeURIComponent(c.id)}`); }}
+                              >
+                                {c.title}
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           ) : null}
-          <button className="button secondary" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
-          {confirmingDelete ? (
-            <>
-              <button className="button" type="button" onClick={() => void deleteConversation()}>Confirm delete</button>
-              <button className="button secondary" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
-            </>
-          ) : (
-            <button className="button secondary" type="button" onClick={() => setConfirmingDelete(true)}>Delete conversation</button>
-          )}
-        </p>
-        {error ? <p role="alert" style={{ marginTop: '1rem' }}>{error}</p> : null}
-        {outage ? <p role="alert" style={{ marginTop: '1rem' }}>Connection lost. Retrying; your draft is kept. If this persists, please try again shortly.</p> : null}
-        {featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Could not load feature status. Features are disabled until this loads.</p> : null}
-        {maintenance && !featuresError ? <p role="alert" style={{ marginTop: '1rem' }}>Maintenance mode: the app is read-only. Mutations are blocked.</p> : null}
-        {!conversationsEnabled ? <p role="alert" style={{ marginTop: '1rem' }}>New requests are disabled.</p> : null}
-        <div className="thread" style={{ marginTop: '1.5rem' }} aria-live="polite">
-          {pending.map((p) => (
-            <div key={p.id} className="pending-request">
-              <p className="request">{p.text}</p>
-              {p.failed ? (
-                <p className="note pending-status" role="alert">{p.failureMessage ?? 'This request failed. Please try again.'}</p>
+
+          <section className="conv-side-group" aria-labelledby="chat-ungrouped-heading">
+            <div className="conv-side-head">
+              <h2 id="chat-ungrouped-heading">Ungrouped Conversations</h2>
+              <button
+                type="button"
+                className="conv-side-plus"
+                aria-label="Start new conversation"
+                onClick={() => navigate('/conversations')}
+              >
+                +
+              </button>
+            </div>
+            {ungroupedSidebar.length > 0 ? (
+              <ul className="conv-list">
+                {ungroupedSidebar.map((c) => (
+                  <li key={c.id}>
+                    <a
+                      className={`conv-list-link${c.id === conversationId ? ' is-active' : ''}`}
+                      href={`/conversations/${encodeURIComponent(c.id)}`}
+                      aria-current={c.id === conversationId ? 'page' : undefined}
+                      onClick={(e) => { e.preventDefault(); navigate(`/conversations/${encodeURIComponent(c.id)}`); }}
+                    >
+                      {c.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="conv-empty-box">
+                <p className="conv-empty-title">No conversations yet</p>
+                <p className="note">Your recent conversations will appear here.</p>
+              </div>
+            )}
+          </section>
+        </aside>
+
+        <section className="conv-main chat-main">
+          <div className="chat-head">
+            <div className="chat-breadcrumb">
+              {currentGroup ? (
+                <>
+                  <span className="chat-group-pill">{currentGroup.name}</span>
+                  <span className="chat-sep" aria-hidden="true">/</span>
+                </>
+              ) : null}
+              <h1>{conversation?.title || 'Conversation'}</h1>
+            </div>
+            <div className="chat-head-actions">
+              {groups.length > 0 ? (
+                <select
+                  className="chat-move-btn"
+                  aria-label="Conversation group"
+                  value={conversation?.groupId ?? ''}
+                  disabled={updatingGroup}
+                  onChange={(e) => void moveToGroup(e.target.value)}
+                >
+                  <option value="">Ungrouped Conversations</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              ) : null}
+              <button className="button secondary chat-head-btn" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
+              {confirmingDelete ? (
+                <>
+                  <button className="button chat-head-btn" type="button" onClick={() => void deleteConversation()}>Confirm delete</button>
+                  <button className="button secondary chat-head-btn" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+                </>
               ) : (
-              <p className="note pending-status">
-                <Avatar state={p.phase === 'thinking' ? 'thinking' : p.phase === 'streaming' ? 'streaming' : 'idle'} size={20} />
-                {p.phase === 'queued' ? 'Queued — waiting for Erwin…'
-                  : p.phase === 'thinking' ? 'Erwin is thinking…'
-                  : 'Erwin is writing a response…'}
-              </p>
+                <button className="button secondary chat-head-btn" type="button" onClick={() => setConfirmingDelete(true)}>Delete conversation</button>
               )}
             </div>
-          ))}
-          {responses.map((r) => <ResponseBubble key={r.id} response={r} />)}
-          {pending.filter((p) => !p.failed && p.phase === 'queued').length > 0 && sseAvailable
-            ? <p className="note">Connected — updates arrive live.</p> : null}
-          {responses.length === 0 && pending.length === 0 ? (
-            <p className="note">No messages yet. Ask Erwin a question below.</p>
-          ) : null}
-        </div>
-        <form className="compose" style={{ marginTop: '1.5rem' }} onSubmit={(e) => void submit(e)}>
-          <label htmlFor="composer">Ask Erwin</label>
-          <div className="fields">
+          </div>
+
+          <div className="chat-body" ref={chatBodyRef}>
+            {error ? <p role="alert" className="chat-notice">{error}</p> : null}
+            {outage ? <p role="alert" className="chat-notice">Connection lost. Retrying; your draft is kept. If this persists, please try again shortly.</p> : null}
+            {featuresError ? <p role="alert" className="chat-notice">Could not load feature status. Features are disabled until this loads.</p> : null}
+            {maintenance && !featuresError ? <p role="alert" className="chat-notice">Maintenance mode: the app is read-only. Mutations are blocked.</p> : null}
+            {!conversationsEnabled ? <p role="alert" className="chat-notice">New requests are disabled.</p> : null}
+
+            <div className="thread chat-thread" aria-live="polite">
+              {(() => {
+                const responseByReq = new Map(responses.map((r) => [r.requestId, r]));
+                const pendingReqIds = new Set(pending.map((p) => p.serverRequestId).filter((v): v is string => !!v));
+                const historical = savedRequests
+                  .filter((req) => !pendingReqIds.has(req.id))
+                  .map((req) => {
+                    const resp = responseByReq.get(req.id);
+                    return (
+                      <div key={req.id} className="chat-turn">
+                        <div className="pending-request">
+                          <div className="chat-user-wrap">
+                            <p className="request chat-user-msg">{req.text}</p>
+                            <CopyButton text={req.text} label="Copy request" />
+                          </div>
+                          {req.status === 'failed' && !resp ? (
+                            <p className="note pending-status" role="alert">{failureMessageFor(req.errorCategory ?? undefined)}</p>
+                          ) : (req.status === 'queued' || req.status === 'running') && !resp ? (
+                            <p className="note pending-status">
+                              <Avatar state={req.status === 'running' ? 'thinking' : 'idle'} size={20} />
+                              {req.status === 'queued' ? 'Queued — waiting for Erwin…' : 'Erwin is thinking…'}
+                            </p>
+                          ) : null}
+                        </div>
+                        {resp ? <ResponseBubble response={resp} /> : null}
+                      </div>
+                    );
+                  });
+                const savedReqIds = new Set(savedRequests.map((r) => r.id));
+                const orphanResponses = responses.filter((r) => !savedReqIds.has(r.requestId));
+                return (
+                  <>
+                    {historical}
+                    {orphanResponses.map((r) => <ResponseBubble key={r.id} response={r} />)}
+                  </>
+                );
+              })()}
+              {pending.map((p) => (
+                <div key={p.id} className="pending-request">
+                  <div className="chat-user-wrap">
+                    <p className="request chat-user-msg">{p.text}</p>
+                    <CopyButton text={p.text} label="Copy request" />
+                  </div>
+                  {p.failed ? (
+                    <p className="note pending-status" role="alert">{p.failureMessage ?? 'This request failed. Please try again.'}</p>
+                  ) : p.streamText ? (
+                    <div className="response chat-response" aria-live="polite">
+                      <Avatar state="streaming" size={32} />
+                      <div className="reply chat-reply">
+                        <p className="byline chat-byline"><span>Erwin</span></p>
+                        <div className="chat-reply-text">
+                          <Markdown text={p.streamText} />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="note pending-status">
+                      <Avatar state={p.phase === 'thinking' ? 'thinking' : p.phase === 'streaming' ? 'streaming' : 'idle'} size={20} />
+                      {p.phase === 'queued' ? 'Queued — waiting for Erwin…'
+                        : p.phase === 'thinking' ? 'Erwin is thinking…'
+                        : 'Erwin is writing a response…'}
+                    </p>
+                  )}
+                </div>
+              ))}
+              {pending.filter((p) => !p.failed && p.phase === 'queued').length > 0 && sseAvailable
+                ? <p className="note">Connected — updates arrive live.</p> : null}
+              {savedRequests.length === 0 && responses.length === 0 && pending.length === 0 ? (
+                <p className="note chat-empty">No messages yet. Ask Erwin a question below.</p>
+              ) : null}
+            </div>
+          </div>
+
+          <form className="conv-composer" onSubmit={(e) => void submit(e)}>
+            <label htmlFor="composer" className="skip-link">Ask Erwin</label>
             <textarea
               id="composer"
-              rows={3}
+              rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -452,10 +785,53 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               disabled={composerDisabled}
               placeholder="Ask about Vision 2040…"
             />
-            <button className="button" type="submit" disabled={composerDisabled || !draft.trim()}>Send</button>
-          </div>
-          <p className="note">Enter sends. Shift + Enter adds a new line.</p>
-        </form>
+            <div className="conv-composer-foot">
+              {(() => {
+                const latestServedModel = [...responses].reverse().find((r) => r.servingModel && r.servingModel !== 'none')?.servingModel ?? null;
+                const rawModel = latestServedModel ?? configuredModel;
+                const modelLabel = formatModelLabel(rawModel);
+                return modelLabel ? (
+                  <span className="conv-model-pill" title={rawModel ?? modelLabel} aria-label={`Model: ${modelLabel}`}>
+                    <span className="conv-model-dot" aria-hidden="true" />
+                    {modelLabel}
+                  </span>
+                ) : (
+                  <span className="note conv-grounding">Enter sends. Shift + Enter adds a new line.</span>
+                );
+              })()}
+              <div className="conv-composer-right">
+                {webSearchFlagEnabled ? (
+                  <label className="conv-web-toggle">
+                    <input
+                      type="checkbox"
+                      checked={webSearchOptIn}
+                      onChange={(e) => setWebSearchOptIn(e.target.checked)}
+                      disabled={composerDisabled}
+                    />
+                    <span>Web search</span>
+                  </label>
+                ) : null}
+                {(() => {
+                  const latestServedModel = [...responses].reverse().find((r) => r.servingModel && r.servingModel !== 'none')?.servingModel ?? null;
+                  return formatModelLabel(latestServedModel ?? configuredModel) ? (
+                    <span className="note conv-grounding">Enter sends · Shift + Enter for new line</span>
+                  ) : null;
+                })()}
+                <button
+                  className="conv-send-btn"
+                  type="submit"
+                  aria-label="Send"
+                  disabled={composerDisabled || !draft.trim()}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m5 12 7-7 7 7" />
+                    <path d="M12 19V5" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
       </div>
     </AppShell>
   );

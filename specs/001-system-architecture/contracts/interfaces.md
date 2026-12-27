@@ -5,10 +5,10 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release interface contracts |
-| Version | 1.0.1 |
+| Version | 1.0.7 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
-| Last Updated | 2026-12-23 |
+| Last Updated | 2026-12-27 |
 | Supersedes | None |
 
 These are the same-origin application and worker contracts for the [implementation plan](../plan.md). All protected routes resolve the current session, acting account and permission scope on the server. Apply request validation, anti-forgery checks for authenticated mutations, and no-store caching for private content. The API returns a correlation ID and an error category. Use an indistinguishable unavailable result for inaccessible and missing resources.
@@ -19,19 +19,55 @@ These are the same-origin application and worker contracts for the [implementati
 |---|---|---|
 | GET /auth/google and GET /auth/google/callback | Authorisation redirect and callback. Establish the server session after the verified and active account binding, then redirect to the Dashboard. | One-use state and nonce, PKCE and verified Google token claims. |
 | POST /auth/logout | Revoke the session and return 204. | Current session and anti-forgery check. |
-| GET /api/me | Return the current signed-in user's minimal profile (`id`, `email`, `displayName`, `roles`, `workstreams`, `active`) for the app shell header and UI gating. Returns `401` when unauthenticated or suspended. | Authenticated session only. Never return session tokens, OAuth issuer subjects, secrets, or other users' data. Set `Cache-Control: no-store`. |
+| GET /api/me | Return the current signed-in user's minimal profile (`id`, `email`, `displayName`, `avatarUrl`, `roles`, `workstreams`, `active`, `chatModel`) for the app shell header, read-only composer model badge and UI gating. Returns `401` when unauthenticated or suspended. | Authenticated session only. Never return session tokens, OAuth issuer subjects, secrets, or other users' data. Set `Cache-Control: no-store`. |
 | GET /dashboard, GET /conversations, GET /tasks | Server-rendered views with shared tabs. The Dashboard reads authorised decisions and blockers, the fifteen approved goal targets and model status. | Each page limits records to the current account and action. |
-| GET /conversations/:id and GET /tasks/:id | Render an owned conversation or an assigned Task with a collapsible authorised conversation projection. Desktop can open the same conversation in an overlay. Mobile opens the page. | Scope is checked again for each conversation, Task and source. |
+| GET /conversations/:id and GET /tasks/:id | Render an owned conversation or an assigned Task with a collapsible authorised conversation projection. `GET /api/conversations/:id` returns `{ conversation, requests, responses }` so the full request/response timeline renders on reload. Desktop can open the same conversation in an overlay. Mobile opens the page. | Scope is checked again for each conversation, Task and source. |
 | POST /api/conversations | Create a private conversation, return 201 with its ID. | Server assigns the owner. |
-| POST /api/conversations/:id/requests | Accept text and an idempotency key. Return Request and Response with authorised citations and serving model, or 202 with an operation ID while queued. | Owner-only. Persist no generated answer on provider failure. Include a clear category and preserve any existing draft or Task state. |
-| GET /api/operations/:id | Return status, wait information or the result of a previously accepted Request. | Only the owning account can resolve the operation. Filter citations and fragments under current permission. |
+| POST /api/conversations/:id/requests | Accept text, an idempotency key and optional `webSearch?: boolean` opt-in. Return Request and Response with authorised citations, optional `webSources` and serving model, or 202 with an operation ID while queued. | Owner-only. Persist no generated answer on provider failure. Include a clear category and preserve any existing draft or Task state. External web tools remain off unless opted in, feature-flagged on and configured. |
+| GET /api/operations/:id | Return status, wait information or the result of a previously accepted Request. | Only the owning account can resolve the operation. Filter citations and fragments under current permission using the same response filter as `GET /api/conversations/:id`. |
 | GET /api/conversations/:id/export and DELETE /api/conversations/:id | Export owned Messages and visible sources, or delete the user's conversation and return 204. | Owner-only. Preserve document provenance references and required audit data under the data model. |
 | GET /api/sources/:documentId | Accept version and locator. Resolve approved current source or explicitly entitled historical source. | Access-checked source gateway. A URL alone grants no access. |
 | POST /api/conversations/:id/decision-drafts | Accept originating Request ID, confirmed draft content or proposal ID, and idempotency key. Return a draft and current approval status or Task ID. | Enabled after the retrieval gate. Server derives workstream, classification, allowed path and chain with the scoped policy. |
 | POST /api/tasks/:id/decisions | Accept expected draft revision, the step's permitted decision, a review comment and idempotency key. Return the resulting Task state. | Human action by the eligible assignee on the current revision. Stale revisions conflict. The requester or editor cannot approve. |
 | GET /health/live and GET /health/ready | Return minimal process and dependency health. | Keep dependency details and correlation logs on the operator surface. |
 
-A citation carries document ID, title, status, version and a supported locator. Its link resolves through the service. A Response carries text, authorised citations, serving model and any degraded status or source limitation. Pending and rejected changes stay outside approved retrieval. Error categories and retries follow FR-046.
+A citation carries document ID, title, status, version and a supported locator. Its link resolves through the service. A Response carries text, authorised citations, serving model and any degraded status or source limitation. When a response is withheld or contains no text, the UI displays explicit status copy (`No authorised source evidence was found for this question.` when `servingModel === 'none'`, otherwise `This response is withheld because you no longer have access to its cited sources.`). Pending and rejected changes stay outside approved retrieval. Error categories and retries follow FR-046.
+
+> **Non-production development flag (`ALLOW_UNGROUNDED_CHAT`)**: When `NODE_ENV !== 'production'` and `ALLOW_UNGROUNDED_CHAT=true`, the worker may call the configured chat gateway with zero retrieved passages, and both `GET /api/conversations/:id` and `GET /api/operations/:id` permit zero-citation responses whose `servingModel !== 'none'` even when no active index generation exists. Authentication (`binding`) remains required. In production this flag is always forced to `false`.
+
+## Prompt assembly and prefix stability
+
+When answering a request in a conversation, the worker constructs model messages in a **stable, append-only prefix order** so hosted model providers can apply automatic prefix caching:
+
+1. **System message**: static Erwin instructions with no timestamps, request IDs or changing source passages. Use a constant system instruction across turns in a conversation so the prefix stays byte-identical.
+2. **Prior conversation turns (oldest to newest)**: completed prior `(user, assistant)` pairs from the same conversation, excluding the current request. Every prior response passes through `filterResponsesForAccount` before inclusion so revoked or unreadable sources are never re-sent to the model. If a prior response is withheld, omit that response from history. Bound history to a configurable recent window (default: up to 20 turns / 24,000 characters) while keeping complete turns in chronological order.
+3. **Current user message**: the current request text, followed by any retrieved source passages when grounded.
+
+Do not share cached prefixes across users or permission scopes. Egress validation checks the most restrictive content class across retrieved passages and the question class.
+
+The hosted gateway applies a **60,000 ms** per-attempt timeout inside a shared **90,000 ms** total request budget, backed by a **120 s** worker job lease, so longer responses have a full minute to complete while retaining headroom for fallback and settlement. When the provider supports streaming, the gateway requests `stream: true` and emits token-by-token `response.delta` events (`{ sequence, chars, text }`) over the authenticated, conversation-scoped SSE stream (splitting oversized chunks so PostgreSQL `NOTIFY` stays below its 8,000-byte limit). The UI displays partial text live and swaps to the persisted response on `response.completed` (or clears partial text on `response.failed`). Final persisted responses still pass `filterResponsesForAccount`. Because tokens are emitted live (Option B decision, 2026-12-27), a permission revocation occurring mid-stream cannot retract tokens already sent before completion.
+
+## Controlled internet tool calling (`web_search` and `fetch_url`)
+
+Tool calling is strictly opt-in and **fail-closed**. The worker attaches external web tools only when **all three** conditions hold:
+
+1. The `web_search` feature flag is enabled (`false` by default).
+2. A server-side search provider is configured (`WEB_SEARCH_PROVIDER` and `WEB_SEARCH_API_KEY`; `WEB_SEARCH_BASE_URL` optional, HTTPS required in production).
+3. The user explicitly opts in on that request (`webSearch: true` in `POST /api/conversations/:id/requests`, defaulting to `false`).
+
+### Tool contract and bounded loop
+
+- `web_search({ query, maxResults? })`: queries the configured provider API and returns structured `{ title, url, snippet }[]`.
+- `fetch_url({ url })`: fetches a single `http:` or `https:` URL (HTTPS only in production), enforces SSRF protection (blocking loopback, RFC 1918, CGNAT, link-local, cloud metadata, and private/multicast IPv6 addresses, re-validating every redirect hop with pinned IP fetch), caps response size (256 KiB before extraction, 8,000 characters returned to the model), strips scripts/styles/tags to plain text, and frames returned content explicitly as untrusted external web data.
+- The worker runs a bounded tool-calling loop capped at `WEB_SEARCH_MAX_CALLS_PER_TURN` (default `3`, hard server cap) sharing the job `deadline` and `AbortSignal`.
+- To preserve provider prefix caching, the system prompt stays **static** and tool calls plus `role: 'tool'` results are appended after the current user message.
+
+### Egress, audit and citation separation
+
+- Before dispatching any external search query, verify `isContentClassEgressEligible` on the active content class; never transmit `restricted` content classes.
+- Emit structured audit events (`web_search.called`, `web_fetch.called`) containing query hash, domain and status only. Never log API keys or full sensitive prompts.
+- Store and return external web citations separately as `webSources: { title: string; url: string; snippet?: string }[]`. Never mix external URLs into repository `citations` (`documentId`-based Git citations).
+- `filterResponsesForAccount` continues to enforce document-level permissions on repository `citations`; external `webSources` are returned only on readable (non-withheld) responses.
 
 ## Worker inputs and effects
 
@@ -52,3 +88,9 @@ Ordinary job payloads reference records by ID. Do not include raw conversation, 
 |---|---|
 | 1.0.0 | Defined the first-release web, repository and background job contracts. |
 | 1.0.1 | Added `GET /api/me` current-user profile contract. |
+| 1.0.2 | Added `chatModel` and `avatarUrl` to `GET /api/me`, `{ conversation, requests, responses }` on `GET /api/conversations/:id`, withheld/empty-evidence display copy, and documented the non-production `ALLOW_UNGROUNDED_CHAT` flag across agent, conversations and operations routes. |
+| 1.0.3 | Added multi-turn prompt assembly contract with stable, append-only prefix ordering and permission-filtered history. |
+| 1.0.4 | Added opt-in controlled internet tool-calling contract (`web_search`, `fetch_url`), egress/SSRF rules, audit events and separate `webSources` representation. |
+| 1.0.5 | Raised hosted gateway per-attempt timeout from `10,000 ms` to `30,000 ms` within the `50,000 ms` total request budget. |
+| 1.0.6 | Raised per-attempt timeout to `60,000 ms`, total request budget to `90,000 ms`, and default worker job lease to `120 s`; recorded metadata-only `response.delta` streaming behaviour. |
+| 1.0.7 | Switched `response.delta` to token-by-token text streaming (`{ sequence, chars, text }`, Option B) with live Markdown rendering and clear-on-failure behaviour; documented the mid-stream revocation trade-off and chunk splitting for PostgreSQL `NOTIFY`. |

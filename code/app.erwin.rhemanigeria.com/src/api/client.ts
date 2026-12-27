@@ -60,21 +60,38 @@ export interface RequestRecord {
   idempotencyKey: string;
   text: string;
   createdAt: string;
+  status?: 'queued' | 'running' | 'completed' | 'failed';
+  errorCategory?: string | null;
+}
+
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet?: string;
 }
 
 export interface ResponseRecord {
   id: string;
   requestId: string;
   conversationId: string;
-  text: string;
+  text: string | null;
   servingModel: string;
   citations: Citation[];
+  webSources?: WebSource[];
   degraded: boolean;
+  withheld?: boolean;
   createdAt: string;
 }
 
 export interface FeatureFlag { key: string; enabled: boolean }
-export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; }
+export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; chatModel?: string | null; }
+
+export function formatModelLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'none') return null;
+  return trimmed.startsWith('private/') ? trimmed.slice('private/'.length) : trimmed;
+}
 
 export interface Operation {
   id: string;
@@ -163,7 +180,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   return {
     getMe: () => request<Me>('/api/me'),
     listConversations: () => request<{ conversations: Conversation[] }>('/api/conversations'),
-    getConversation: (id: string) => request<{ conversation: Conversation; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}`),
+    getConversation: (id: string) => request<{ conversation: Conversation; requests?: RequestRecord[]; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}`),
     createConversation: (title = '') => request<Conversation>('/api/conversations', {
       method: 'POST', body: JSON.stringify({ title }),
     }),
@@ -183,11 +200,15 @@ export function createApiClient(options: ApiClientOptions = {}) {
       `/api/conversation-groups/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
-    sendRequest: (conversationId: string, text: string, idempotencyKey?: string) => {
+    sendRequest: (conversationId: string, text: string, idempotencyKey?: string, opts?: { webSearch?: boolean }) => {
       const key = idempotencyKey ?? crypto.randomUUID();
       return request<{ status: string; operationId: string | null; requestId: string; replay?: boolean }>(
         `/api/conversations/${encodeURIComponent(conversationId)}/requests`,
-        { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ text, idempotencyKey: key }) },
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': key },
+          body: JSON.stringify({ text, idempotencyKey: key, ...(opts?.webSearch ? { webSearch: true } : {}) }),
+        },
       );
     },
     getOperation: (id: string) => request<Operation>(`/api/operations/${encodeURIComponent(id)}`),

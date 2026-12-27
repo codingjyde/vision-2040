@@ -19,7 +19,8 @@ async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import(
 import type { JobStore } from '../worker/jobs.js';
 import { searchIndex, canRead } from '../retrieval/search.js';
 import type { IndexGeneration } from '../retrieval/generations.js';
-import { ErwinAgent } from '../agents/agent.js';
+import { ErwinAgent, type HistoryMessage, type WebToolsRunner } from '../agents/agent.js';
+import { createWebToolExecutor, WEB_TOOLS } from '../agents/tools/web.js';
 import { publishSafe, makeEvent, type EventBus } from '../common/events.js';
 import { assertNotMaintenance } from '../repository-service/maintenance.js';
 import { HttpGateway, type EgressPolicy } from '../agents/gateway.js';
@@ -29,9 +30,85 @@ import { recordAudit, type AuditStore } from '../common/audit.js';
 import type { AccessPolicy, ServerBinding } from '../repository-service/authorisation.js';
 import { resolveSessionAccount, type IdentityStore, type SessionRecord } from '../repository-service/identity.js';
 import { filterResponsesForAccount, responseToView } from './response-filter.js';
+const MAX_HISTORY_TURNS = 20;
+const MAX_HISTORY_CHARS = 24_000;
+
+async function loadAuthorisedHistory(
+  deps: ConversationDeps,
+  conversationId: string,
+  ownerId: string,
+  currentRequestId: string,
+  binding: ServerBinding,
+  generation: IndexGeneration | null,
+): Promise<{ history: HistoryMessage[]; contentClasses: string[]; classificationUnknown: boolean }> {
+  if (!deps.store.listRequests) return { history: [], contentClasses: [], classificationUnknown: false };
+  const [requests, responses] = await Promise.all([
+    deps.store.listRequests(conversationId, ownerId),
+    deps.store.listResponses(conversationId, ownerId),
+  ]);
+  const priorResponses = responses.filter((r) => r.requestId !== currentRequestId);
+  if (priorResponses.length === 0) return { history: [], contentClasses: [], classificationUnknown: false };
+  const projected = await filterResponsesForAccount(
+    { policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never, allowUngroundedChat: deps.allowUngroundedChat === true },
+    binding,
+    generation,
+    priorResponses,
+    deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined,
+  );
+  const responseByRequest = new Map<string, { text: string; classes: string[]; unknown: boolean }>();
+  for (const r of projected) {
+    if ('withheld' in r && r.withheld) continue;
+    if (!r.text || r.servingModel === 'none') continue;
+    const classes: string[] = [];
+    let unknown = false;
+    const citations = Array.isArray(r.citations) ? r.citations : [];
+    for (const c of citations) {
+      const rec = c as { documentId?: unknown; classification?: unknown };
+      const hasRecClass = typeof rec.classification === 'string' && rec.classification.length > 0;
+      const docClass = typeof rec.documentId === 'string' && rec.documentId
+        ? generation?.documents.get(rec.documentId)?.classification
+        : undefined;
+      const hasDocClass = typeof docClass === 'string' && docClass.length > 0;
+      // Check both live generation classification and stored citation classification
+      // so a document reclassified to restricted cannot bypass egress checks.
+      if (hasDocClass) classes.push(docClass);
+      if (hasRecClass) classes.push(rec.classification as string);
+      if (!hasDocClass && !hasRecClass) unknown = true;
+    }
+    responseByRequest.set(r.requestId, { text: r.text, classes, unknown });
+  }
+  const pairs: { user: string; assistant: string; classes: string[]; unknown: boolean }[] = [];
+  for (const req of requests) {
+    if (req.id === currentRequestId) continue;
+    const entry = responseByRequest.get(req.id);
+    if (entry === undefined) continue;
+    pairs.push({ user: req.text, assistant: entry.text, classes: entry.classes, unknown: entry.unknown });
+  }
+  const selected: { user: string; assistant: string; classes: string[]; unknown: boolean }[] = [];
+  let totalChars = 0;
+  for (let i = pairs.length - 1; i >= 0 && selected.length < MAX_HISTORY_TURNS; i--) {
+    const p = pairs[i]!;
+    const turnChars = p.user.length + p.assistant.length;
+    if (selected.length > 0 && totalChars + turnChars > MAX_HISTORY_CHARS) break;
+    selected.push(p);
+    totalChars += turnChars;
+  }
+  selected.reverse();
+  const history: HistoryMessage[] = [];
+  const classSet = new Set<string>();
+  let classificationUnknown = false;
+  for (const p of selected) {
+    history.push({ role: 'user', content: p.user });
+    history.push({ role: 'assistant', content: p.assistant });
+    for (const cls of p.classes) classSet.add(cls);
+    if (p.unknown) classificationUnknown = true;
+  }
+  return { history, contentClasses: [...classSet], classificationUnknown };
+}
+
 async function projectedResponses(deps: ConversationDeps, accountId: string, conversationId: string, responses: import('../repository-service/conversations.js').ResponseRecord[]) {
   const binding = deps.loadBinding ? await deps.loadBinding(accountId) : null;
-  return filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never }, binding, (await deps.getGeneration?.()) ?? null, responses, deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined);
+  return filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never, allowUngroundedChat: deps.allowUngroundedChat === true }, binding, (await deps.getGeneration?.()) ?? null, responses, deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined);
 }
 
 export interface ConversationDeps {
@@ -45,6 +122,7 @@ export interface ConversationDeps {
   embeddings?: Map<string, number[]>;
   // Normal answers are Approved/Released only; drafts require an explicit draft context.
   allowDraft?: boolean;
+  allowUngroundedChat?: boolean;
   syntheticOnly?: boolean; // fixture/test mode only; never hardcoded in production paths
   egressPolicy?: EgressPolicy; gatewayEndpoint?: string; gatewayModel?: string;
   questionClass?: string; // Access Class of the question itself for egress checks
@@ -54,6 +132,7 @@ export interface ConversationDeps {
   featureFlags?: FeatureFlagService | undefined;
   production?: boolean;
   byom?: { store: ByomStore; vaultKey?: Buffer | undefined; audit?: AuditStore | undefined; embedModel?: string | undefined; allowPrivateEndpoints?: boolean };
+  webSearch?: { provider: 'brave' | 'tavily'; apiKey: string; baseUrl?: string | undefined; maxCallsPerTurn: number; timeoutMs: number; audit?: AuditStore | undefined; fetchFn?: typeof fetch | undefined };
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export function sessionAccountResolver(store: IdentityStore) {
@@ -118,7 +197,55 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, questionClass: deps.questionClass ?? 'team', signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: (meta: { sequence: number; chars: number }) => publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: meta.sequence, chars: meta.chars } })) };
+    const loadedHistory = await loadAuthorisedHistory(deps, conversationId, op.ownerId, requestId, binding, gen).catch(() => ({ history: [] as HistoryMessage[], contentClasses: [] as string[], classificationUnknown: true }));
+    const history = loadedHistory.history;
+    let webTools: WebToolsRunner | undefined;
+    if (stored.webSearch === true && !loadedHistory.classificationUnknown && deps.webSearch?.provider && deps.webSearch.apiKey && deps.egressPolicy) {
+      const webSearchEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('web_search').catch(() => false) : false;
+      if (webSearchEnabled) {
+        const questionClass = deps.questionClass ?? 'team';
+        const contentClasses = [...new Set([questionClass, ...loadedHistory.contentClasses, ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0)])];
+        const allEligible = contentClasses.every((cls) => isContentClassEgressEligible(deps.egressPolicy!, cls));
+        if (allEligible) {
+          const execute = createWebToolExecutor({
+            provider: deps.webSearch.provider,
+            apiKey: deps.webSearch.apiKey,
+            ...(deps.webSearch.baseUrl ? { baseUrl: deps.webSearch.baseUrl } : {}),
+            maxCallsPerTurn: deps.webSearch.maxCallsPerTurn,
+            timeoutMs: deps.webSearch.timeoutMs,
+            production: deps.production === true,
+            egressPolicy: deps.egressPolicy,
+            contentClasses,
+            ...(deps.webSearch.audit ? { audit: deps.webSearch.audit } : {}),
+            actorAccountId: op.ownerId,
+            correlationId: requestId,
+            ...(deps.webSearch.fetchFn ? { fetchFn: deps.webSearch.fetchFn } : {}),
+            signal: leaseCtl.signal,
+            deadline,
+          });
+          webTools = {
+            execute,
+            maxCallsPerTurn: deps.webSearch.maxCallsPerTurn,
+            definitions: WEB_TOOLS,
+          };
+        }
+      }
+    }
+    let emittedSeq = 0;
+    const emitDelta = (meta: { sequence: number; chars: number; text?: string }) => {
+      const text = typeof meta.text === 'string' ? meta.text : '';
+      if (!text) {
+        publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: emittedSeq++, chars: meta.chars } }));
+        return;
+      }
+      // Keep pg_notify payloads comfortably below PostgreSQL's 8,000-byte limit.
+      const MAX_DELTA_CHARS = 1500;
+      for (let offset = 0; offset < text.length; offset += MAX_DELTA_CHARS) {
+        const slice = text.slice(offset, offset + MAX_DELTA_CHARS);
+        publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: emittedSeq++, chars: slice.length, text: slice } }));
+      }
+    };
+    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, questionClass: deps.questionClass ?? 'team', allowUngroundedChat: deps.allowUngroundedChat === true, history, ...(webTools ? { webTools } : {}), signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: emitDelta };
     let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
     let servingTier: 'default' | 'trusted' | 'unverified' | 'none' = 'default';
     let whitelistRevision: string | null = null;
@@ -203,9 +330,9 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
     }
     if (!answer) {
       answer = await deps.agent.answer(text, hits, answerOpts);
-      servingTier = hits.length === 0 ? 'none' : 'default';
+      servingTier = hits.length === 0 && answer.servingModel === 'none' ? 'none' : 'default';
     }
-    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
+    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, webSources: answer.webSources ?? [], degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
     const settlementAudit = (servingTier === 'trusted' || servingTier === 'unverified')
       ? { actorAccountId: op.ownerId, action: 'byom.used', subjectType: 'response', correlationId: requestId, detail: { servingModel: resp.servingModel, tier: servingTier, whitelistRevision } }
       : answer.fallbackUsed
@@ -265,7 +392,11 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const account = await deps.requireAccount(req);
     const { id } = req.params as { id: string };
     const conv = await deps.store.getOwned(id, account.id); // owner-only
-    return reply.send({ conversation: conv, responses: await projectedResponses(deps, account.id, id, await deps.store.listResponses(id, account.id)) });
+    const [responses, requests] = await Promise.all([
+      deps.store.listResponses(id, account.id),
+      deps.store.listRequests ? deps.store.listRequests(id, account.id) : Promise.resolve([]),
+    ]);
+    return reply.send({ conversation: conv, requests, responses: await projectedResponses(deps, account.id, id, responses) });
   });
   app.post('/api/conversations', async (req, reply) => {
     privateHeaders(req, reply);
@@ -332,18 +463,19 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const body = (req.body ?? {}) as Record<string, unknown>;
     const headerKey = req.headers['idempotency-key']; const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : (typeof headerKey === 'string' ? headerKey : undefined);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const webSearch = body.webSearch === true;
     if (!idempotencyKey || !text) throw validationError('idempotencyKey and text are required');
     const { id } = req.params as { id: string };
     await assertNotMaintenance(deps);
     if (deps.featureFlags && !(await deps.featureFlags.isEnabled('conversations_enabled'))) throw unavailable('Conversations are disabled');
     if (deps.store.submitRequest) {
-      const { request, replay, operation } = await deps.store.submitRequest({ conversationId: id, ownerId: account.id, idempotencyKey, text, correlationId: req.id });
+      const { request, replay, operation } = await deps.store.submitRequest({ conversationId: id, ownerId: account.id, idempotencyKey, text, correlationId: req.id, ...(webSearch ? { webSearch: true } : {}) });
       if (replay) return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId: request.id, replay: true });
       await enqueueJobForSubmitted(deps, operation);
       publishSafe(deps.eventBus, makeEvent('request.queued', { accountId: account.id, conversationId: id, requestId: request.id, operationId: operation.id }));
       return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId: request.id });
     }
-    const { request, replay } = await deps.store.createRequest(id, account.id, idempotencyKey, text);
+    const { request, replay } = await deps.store.createRequest(id, account.id, idempotencyKey, text, undefined, webSearch);
     if (replay) {
       const existing = await deps.jobs.findByOperationKey(`answer:${id}:${idempotencyKey}`);
       const prev = existing ? await deps.store.getOperationById(existing.payload.operationId as string) : null;

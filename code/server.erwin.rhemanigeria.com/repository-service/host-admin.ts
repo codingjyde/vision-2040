@@ -38,9 +38,12 @@ function cleanErrorInput(input: Omit<ErrorEvent, 'id' | 'occurredAt'>): Record<s
 }
 import { redactHostPayload } from '../web/host-redact.js';
 
-export interface HostRoleGrant { id: string; role: string; workstream: string | null; documentType: string | null; active: boolean; }
+export interface HostRoleGrant {
+  id: string; role: string; workstream: string | null; documentType: string | null; active: boolean;
+  grantedBy?: string | null; grantedByLabel?: string | null; grantedAt?: string | null;
+}
 export interface HostUser {
-  id: string; googleEmail: string; active: boolean; createdAt: string;
+  id: string; googleEmail: string; displayName?: string | null; avatarUrl?: string | null; active: boolean; createdAt: string;
   lastLoginAt: string | null; lastActiveAt: string | null;
   suspendedAt: string | null; suspensionReason: string | null;
   roles: HostRoleGrant[];
@@ -83,6 +86,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
   { key: 'tasks_approvals', enabled: true, description: 'Allow approve, reject and comment actions on assigned Tasks.', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
   { key: 'knowledge_capture', enabled: false, description: 'Enable conversation-to-draft capture suggestion cards (FR-043).', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
   { key: 'byom', enabled: false, description: 'Enable Bring Your Own Model gateway access (FR-028).', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
+  { key: 'web_search', enabled: false, description: 'Enable opt-in controlled internet access (web_search and fetch_url tools).', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
   { key: 'notifications_email', enabled: false, description: 'Enable outbound ZeptoMail urgent, digest and escalation emails.', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
   { key: 'pdf_ocr', enabled: true, description: 'Enable local OCR fallback during background PDF indexing.', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
   { key: 'maintenance_mode', enabled: false, description: 'Show a read-only banner in the main app and block mutations.', updatedAt: new Date(0).toISOString(), updatedByAccountId: null },
@@ -199,6 +203,7 @@ export class InMemoryHostAdminStore implements HostAdminStore {
     if (opts.status === 'suspended') items = items.filter((u) => !u.active);
     if (opts.search) { const q = opts.search.toLowerCase(); items = items.filter((u) => u.id.toLowerCase().includes(q) || u.googleEmail.toLowerCase().includes(q)); }
     if (opts.role) items = items.filter((u) => u.roles.some((r) => r.active && r.role === opts.role));
+    items.sort((a, b) => a.googleEmail.localeCompare(b.googleEmail) || a.id.localeCompare(b.id));
     const total = items.length;
     const { items: page, nextCursor } = paginate(structuredClone(items), opts.limit, opts.cursor);
     for (const u of page) u.roles = u.roles.filter((r) => r.active);
@@ -345,12 +350,40 @@ export class PgHostAdminStore implements HostAdminStore {
   }
 
   private toUser(r: Row, roles: HostRoleGrant[] = []): HostUser {
-    return { id: s(r, 'id'), googleEmail: s(r, 'google_email'), active: r.active as boolean, createdAt: ts(r, 'created_at') ?? '',
-      lastLoginAt: ts(r, 'last_login_at'), lastActiveAt: ts(r, 'last_active_at'), suspendedAt: ts(r, 'suspended_at'), suspensionReason: bn(r, 'suspension_reason'), roles };
+    return {
+      id: s(r, 'id'),
+      googleEmail: s(r, 'google_email'),
+      displayName: bn(r, 'display_name'),
+      avatarUrl: bn(r, 'avatar_url'),
+      active: r.active as boolean,
+      createdAt: ts(r, 'created_at') ?? '',
+      lastLoginAt: ts(r, 'last_login_at'),
+      lastActiveAt: ts(r, 'last_active_at'),
+      suspendedAt: ts(r, 'suspended_at'),
+      suspensionReason: bn(r, 'suspension_reason'),
+      roles,
+    };
   }
   private async rolesFor(accountId: string): Promise<HostRoleGrant[]> {
-    const { rows } = await this.pool.query<Row>('SELECT id, role, workstream, document_type, active FROM role_grants WHERE account_id = $1 AND active ORDER BY role', [accountId]);
-    return rows.map((r) => ({ id: s(r, 'id'), role: s(r, 'role'), workstream: bn(r, 'workstream'), documentType: bn(r, 'document_type'), active: r.active as boolean }));
+    const { rows } = await this.pool.query<Row>(
+      `SELECT g.id, g.role, g.workstream, g.document_type, g.active, g.granted_by, g.granted_at,
+              COALESCE(NULLIF(ga.display_name, ''), ga.google_email, g.granted_by) AS granted_by_label
+       FROM role_grants g
+       LEFT JOIN accounts ga ON ga.id = g.granted_by
+       WHERE g.account_id = $1 AND g.active
+       ORDER BY g.role`,
+      [accountId],
+    );
+    return rows.map((r) => ({
+      id: s(r, 'id'),
+      role: s(r, 'role'),
+      workstream: bn(r, 'workstream'),
+      documentType: bn(r, 'document_type'),
+      active: r.active as boolean,
+      grantedBy: bn(r, 'granted_by'),
+      grantedByLabel: bn(r, 'granted_by_label'),
+      grantedAt: ts(r, 'granted_at'),
+    }));
   }
 
   async listUsers(opts: ListUsersOptions) {
@@ -365,9 +398,9 @@ export class PgHostAdminStore implements HostAdminStore {
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     if (opts.role) {
       params.push(opts.role);
-      rows = (await this.pool.query<Row>(`SELECT DISTINCT a.* FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = $${params.length} ${whereSql} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
+      rows = (await this.pool.query<Row>(`SELECT DISTINCT a.* FROM accounts a JOIN role_grants g ON g.account_id = a.id AND g.active AND g.role = $${params.length} ${whereSql} ORDER BY a.google_email, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
     } else {
-      rows = (await this.pool.query<Row>(`SELECT a.* FROM accounts a ${whereSql} ORDER BY a.created_at, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
+      rows = (await this.pool.query<Row>(`SELECT a.* FROM accounts a ${whereSql} ORDER BY a.google_email, a.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, limit + 1, offset])).rows;
     }
     const hasMore = rows.length > limit; if (hasMore) rows = rows.slice(0, limit);
     const users: HostUser[] = [];
@@ -399,7 +432,7 @@ export class PgHostAdminStore implements HostAdminStore {
     const [memberships, docGrants, sessions] = await Promise.all([
       this.pool.query<Row>('SELECT workstream, active FROM memberships WHERE account_id = $1 AND active ORDER BY workstream', [id]),
       this.pool.query<Row>('SELECT id, document_path, active FROM document_read_grants WHERE account_id = $1 AND active ORDER BY document_path', [id]),
-      this.pool.query<Row>('SELECT COUNT(*) AS n FROM sessions WHERE account_id = $1 AND revoked_at IS NULL', [id]),
+      this.pool.query<Row>('SELECT COUNT(*) AS n FROM sessions WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > now()', [id]),
     ]);
     return { ...this.toUser(rows[0], await this.rolesFor(id)),
       memberships: memberships.rows.map((r) => ({ workstream: s(r, 'workstream'), active: r.active as boolean })),

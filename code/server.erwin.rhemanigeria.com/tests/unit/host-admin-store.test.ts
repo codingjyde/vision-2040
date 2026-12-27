@@ -16,14 +16,14 @@ test('config hostAdminEnabled defaults false and parses true', () => {
 });
 
 test('seed defaults match contract table', () => {
-  const expected: Record<string, boolean> = { conversations_enabled: true, sse_realtime: true, streaming_responses: true, decision_drafts: false, tasks_approvals: true, knowledge_capture: false, byom: false, notifications_email: false, pdf_ocr: true, maintenance_mode: false };
-  assert.equal(DEFAULT_FEATURE_FLAGS.length, 10);
+  const expected: Record<string, boolean> = { conversations_enabled: true, sse_realtime: true, streaming_responses: true, decision_drafts: false, tasks_approvals: true, knowledge_capture: false, byom: false, web_search: false, notifications_email: false, pdf_ocr: true, maintenance_mode: false };
+  assert.equal(DEFAULT_FEATURE_FLAGS.length, 11);
   for (const f of DEFAULT_FEATURE_FLAGS) assert.equal(f.enabled, expected[f.key], f.key);
 });
 
 test('feature flags: list, toggle, unknown key fails closed', async () => {
   const store = new InMemoryHostAdminStore();
-  assert.equal((await store.listFeatureFlags()).length, 10);
+  assert.equal((await store.listFeatureFlags()).length, 11);
   assert.equal((await store.getFeatureFlag('byom'))?.enabled, false);
   assert.equal((await store.setFeatureFlag('byom', true, 'admin-1')).enabled, true);
   assert.equal((await store.getFeatureFlag('byom'))?.updatedByAccountId, 'admin-1');
@@ -86,7 +86,7 @@ test('redactHostPayload strips host-sensitive keys and public keys list', () => 
   const out = redactHostPayload({ csrf_token: 'x', sessionId: 'y', prompt: 'p', nested: { api_key: 'k', safe: 'v' }, authorization: 'Bearer x' }) as Record<string, unknown>;
   assert.equal(out.csrf_token, '[redacted]'); assert.equal(out.sessionId, '[redacted]'); assert.equal(out.prompt, '[redacted]'); assert.equal(out.authorization, '[redacted]');
   assert.deepEqual((out.nested as Record<string, unknown>).api_key, '[redacted]'); assert.equal((out.nested as Record<string, unknown>).safe, 'v');
-  assert.equal(PUBLIC_FEATURE_KEYS.length, 10); assert.ok(isPublicFeatureKey('maintenance_mode')); assert.ok(!isPublicFeatureKey('internal_flag'));
+  assert.equal(PUBLIC_FEATURE_KEYS.length, 11); assert.ok(isPublicFeatureKey('maintenance_mode')); assert.ok(isPublicFeatureKey('web_search')); assert.ok(!isPublicFeatureKey('internal_flag'));
 });
 
 test('camelCase and substring redaction', () => {

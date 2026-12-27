@@ -166,20 +166,66 @@ function isDisallowedIpv4(ip: string): boolean {
   return false;
 }
 
+function expandIpv6(ip: string): number[] | null {
+  let addr = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  const zoneIdx = addr.indexOf('%');
+  if (zoneIdx >= 0) addr = addr.slice(0, zoneIdx);
+  const parts = addr.split('::');
+  if (parts.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1 || isIP(tok) !== 4) return null;
+        const octs = tok.split('.').map(Number);
+        out.push(((octs[0]! << 8) | octs[1]!) >>> 0);
+        out.push(((octs[2]! << 8) | octs[3]!) >>> 0);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const left = parseSide(parts[0]!);
+  const right = parts.length === 2 ? parseSide(parts[1]!) : [];
+  if (!left || !right) return null;
+  if (parts.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 0) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function hextetsToIpv4(hi: number, lo: number): string {
+  return `${(hi >>> 8) & 0xff}.${hi & 0xff}.${(lo >>> 8) & 0xff}.${lo & 0xff}`;
+}
+
 export function isDisallowedIp(rawIp: string): boolean {
   const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, '');
   const fam = isIP(ip);
   if (fam === 4) return isDisallowedIpv4(ip);
   if (fam === 6) {
-    if (ip === '::' || ip === '::1') return true;
-    if (ip.startsWith('::ffff:')) {
-      const rest = ip.slice('::ffff:'.length);
-      if (isIP(rest) === 4) return isDisallowedIpv4(rest);
-      return true;
+    const h = expandIpv6(ip);
+    if (!h) return true;
+    const isZeroPrefix = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+    // Unspecified (::) and loopback (::1)
+    if (isZeroPrefix && h[5] === 0 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+    // IPv4-mapped (::ffff:0:0/96)
+    if (isZeroPrefix && h[5] === 0xffff) return isDisallowedIpv4(hextetsToIpv4(h[6]!, h[7]!));
+    // Deprecated IPv4-compatible (::/96)
+    if (isZeroPrefix && h[5] === 0) return true;
+    // NAT64 well-known prefix (64:ff9b::/96) and local-use prefix (64:ff9b:1::/48)
+    if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+      return isDisallowedIpv4(hextetsToIpv4(h[6]!, h[7]!));
     }
-    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // unique local fc00::/7
-    if (/^fe[89ab]/.test(ip)) return true; // link-local fe80::/10
-    if (ip.startsWith('ff')) return true; // multicast
+    if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 1) return true;
+    // Unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
+    if ((h[0]! & 0xfe00) === 0xfc00) return true;
+    if ((h[0]! & 0xffc0) === 0xfe80) return true;
+    if ((h[0]! & 0xff00) === 0xff00) return true;
     return false;
   }
   return false;

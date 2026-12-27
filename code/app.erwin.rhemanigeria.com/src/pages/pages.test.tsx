@@ -210,6 +210,26 @@ describe('Response bubble and citation chip', () => {
     expect(screen.getByText(/Degraded response/)).toBeInTheDocument();
     expect(screen.getByText(/Serving model: model-x/)).toBeInTheDocument();
   });
+
+  it('renders external web sources separately with safe link attributes', () => {
+    render(
+      <ResponseBubble
+        response={{
+          ...sampleResponse,
+          webSources: [
+            { title: 'Rhema Global', url: 'https://example.org/rhema' },
+            { title: 'Unsafe JS', url: 'javascript:alert(1)' },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('External web sources')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'Rhema Global' });
+    expect(link).toHaveAttribute('href', 'https://example.org/rhema');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(screen.queryByRole('link', { name: 'Unsafe JS' })).not.toBeInTheDocument();
+  });
 });
 
 describe('Chat view', () => {
@@ -294,5 +314,30 @@ describe('Chat view', () => {
     const select = await screen.findByLabelText('Conversation group');
     await user.selectOptions(select, 'g1');
     expect(api.updateConversation).toHaveBeenCalledWith('c1', { groupId: 'g1' });
+  });
+
+  it('shows web search toggle only when enabled by feature flag and defaults to off', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<ChatView api={fakeApi()} conversationId="c1" />);
+    await screen.findByLabelText('Ask Erwin');
+    expect(screen.queryByRole('checkbox', { name: 'Web search' })).not.toBeInTheDocument();
+    unmount();
+
+    const api = fakeApi({
+      getFeatures: vi.fn(async () => ({
+        features: [
+          { key: 'conversations_enabled', enabled: true },
+          { key: 'sse_realtime', enabled: true },
+          { key: 'maintenance_mode', enabled: false },
+          { key: 'web_search', enabled: true },
+        ],
+      })),
+    });
+    render(<ChatView api={api} conversationId="c1" />);
+    const toggle = await screen.findByRole('checkbox', { name: 'Web search' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await user.type(screen.getByLabelText('Ask Erwin'), 'Search latest{Enter}');
+    expect(api.sendRequest).toHaveBeenCalledWith('c1', 'Search latest', undefined, { webSearch: true });
   });
 });

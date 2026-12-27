@@ -5,10 +5,10 @@
 | Field | Detail |
 |---|---|
 | Document | Host DevOps Admin API Specification |
-| Version | 1.0.0 |
+| Version | 1.0.5 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
-| Last Updated | 2026-12-23 |
+| Last Updated | 2026-12-27 |
 | Supersedes | None |
 
 ## Purpose
@@ -48,8 +48,8 @@ All endpoints return `application/json` and use standard error envelopes (`{ err
 
 | Method | Path | Purpose | Notes |
 |---|---|---|---|
-| `GET` | `/api/host/users` | List every user account | Supports `?status=active\|suspended`, `?search=`, `?role=`, pagination. Returns `id`, `google_email`, `active`, `created_at` (sign-up date), `last_login_at`, `last_active_at`, `suspended_at`, active role summary. |
-| `GET` | `/api/host/users/:id` | Get full profile for one user | Includes current memberships, active role grants, document read grants, and active session count (never session tokens). |
+| `GET` | `/api/host/users` | List every user account | Supports `?status=active\|suspended`, `?search=`, `?role=`, pagination. Sorted by `google_email, id`. Returns `id`, `google_email`, `displayName` (empty in UI if null/unset), `active`, `created_at` (sign-up date), `last_login_at`, `last_active_at`, `suspended_at`, active role summary. UI splits Name and Email into separate columns with compact row height. |
+| `GET` | `/api/host/users/:id` | Get full profile for one user | Includes current memberships, active role grants (sorted by All Workstreams, workstream code, role name, then grant date ascending), document read grants, and unexpired active session count (`expires_at > now()`, never session tokens). UI hides `Suspended at` and `Suspension reason` for active users, renders Google avatar, uses Title Case section headings and proper-case role labels, shows `Granted by` (falling back to `System`) with a grant-details dialogue, and uses a single Grant Role form with required Role and Workstream dropdowns plus an optional Document Type dropdown. |
 | `POST` | `/api/host/users/invite` | Invite a new user by email | Body: `{ googleEmail, displayName?, workstreams, roles, reason }`. Creates a pending account with `subject = null` and `email_verified = false`. On first Google OIDC sign-in with `email_verified = true` matching `googleEmail`, the server permanently binds `issuer` + `subject`. Writes `audit_events`. |
 | `POST` | `/api/host/users/:id/suspend` | Suspend a user | Body: `{ reason }`. Sets `active = false`, `suspended_at = now()`, `suspension_reason`, revokes all active sessions immediately, and writes `audit_events`. |
 | `POST` | `/api/host/users/:id/reinstate` | Reinstate a suspended user | Body: `{ reason }`. Sets `active = true`, clears `suspended_at`/`suspension_reason`, and writes `audit_events`. |
@@ -106,6 +106,7 @@ Default seed keys:
 | `tasks_approvals` | `true` | Allow approve, reject and comment actions on assigned Tasks. |
 | `knowledge_capture` | `false` | Enable conversation-to-draft capture suggestion cards (`FR-043`). |
 | `byom` | `false` | Enable Bring Your Own Model gateway access (`FR-028`). |
+| `web_search` | `false` | Enable opt-in controlled internet access (`web_search` and `fetch_url` tools). |
 | `notifications_email` | `false` | Enable outbound ZeptoMail urgent, digest and escalation emails. |
 | `pdf_ocr` | `true` | Enable local OCR fallback during background PDF indexing. |
 | `maintenance_mode` | `false` | Show a read-only banner in the main app and block mutations. |
@@ -117,6 +118,7 @@ Security controls (authentication, CSRF, access policy enforcement, and audit lo
 - **Fail closed**: If `HOST_ADMIN_ENABLED` is unset or `false`, none of `/api/host/*` are registered.
 - **No self-lockout**: Prevent a `host_admin` from suspending their own account or revoking their own `host_admin` grant if they are the last active `host_admin`.
 - **Rate limiting**: Apply stricter per-admin rate limits on preview and error-export routes.
+- **Session expiry return-to-page**: After session expiry, `host.erwin.rhemanigeria.com` preserves the validated relative path and query string across sign-in and redirects back to the last viewed page.
 - **Response headers**: Include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
 
 ## Open Questions
@@ -132,3 +134,5 @@ Security controls (authentication, CSRF, access policy enforcement, and audit lo
 | 1.0.1 | Added `feature_flags` table and `/api/host/features` toggle endpoints. |
 | 1.0.2 | Added default feature flag seed keys and security boundary rule. |
 | 1.0.3 | Added `POST /api/host/users/invite` for invite-by-email with first-login `issuer` + `subject` binding. |
+| 1.0.4 | Documented email sorting, split Name/Email columns, unexpired session filtering, `Granted by` (`System` fallback) and grant-details dialogue, role grant sorting, single Grant Role form, proper-case labels, hidden suspension fields for active users, and return-to-page redirect on session expiry. |
+| 1.0.5 | Added `web_search` feature flag seed key (default `false`). |

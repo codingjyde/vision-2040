@@ -95,6 +95,45 @@ which documents Erwin may use.
 2. **Given** a conversation is placed in a group, **When** the user asks a
    request in it, **Then** the answer uses the same access filtering as an
    ungrouped conversation.
+3. **Given** no conversations have been started yet, **When** the user opens
+   the Conversations tab, **Then** the empty workspace displays the `120px`
+   Erwin avatar, `Conversation Groups` and `Ungrouped Conversations` sections
+   without starter cards or a duplicate `+ New Conversation` button.
+4. **Given** an active conversation, **When** the user reads and sends
+   messages, **Then** the header and composer remain pinned with a vertical
+   scroller on the Requests/Responses pane, completed requests remain visible
+   in the timeline immediately without requiring a reload, Erwin responses
+   render as Markdown, the composer displays the active model as a read-only
+   indicator (preferring the latest non-`none` serving model, otherwise
+   `chatModel` from `GET /api/me`), each request and response provides a
+   compact copy-to-clipboard button, the pane auto-scrolls to the bottom
+   when a request is sent, incoming responses stream token-by-token into the
+   active Erwin reply bubble as Markdown (clearing partial text if the request
+   fails), and when a live response completes it scrolls so the whole response
+   is visible (or aligns the beginning of the response at the top of the pane
+   if it is taller than the visible area).
+5. **Given** a multi-turn conversation, **When** the user sends a follow-up
+   request, **Then** the worker sends a stable, append-only prompt prefix
+   (static system instruction, followed by permission-checked prior turns
+   oldest to newest, followed by the current user message and any retrieved
+   passages) so providers can cache the prefix without leaking revoked sources.
+6. **Given** the `web_search` feature flag is enabled and a search provider is
+   configured, **When** the user explicitly opts in to web search for a request,
+   **Then** Erwin may invoke `web_search` and `fetch_url` within the per-turn
+   cap and returns visited/cited pages separately under `webSources`, labelled
+   in the UI as **External web sources** (distinct from approved Vision 2040
+   repository `Sources:`).
+7. **Given** the `web_search` feature flag is disabled, missing, or the search
+   provider is unconfigured, **When** a request is submitted (even with
+   `webSearch: true`), **Then** Erwin fails closed by attaching no external web
+   tools and making no external search or fetch calls.
+8. **Given** `fetch_url` is asked to retrieve a loopback, RFC 1918, link-local,
+   cloud metadata, or private IPv6 target (or a URL that redirects to one),
+   **When** the tool validates the destination and each redirect hop, **Then**
+   the request is blocked before connecting and recorded in the audit log.
+9. **Given** a request whose content class is `restricted` or otherwise not
+   egress-eligible, **When** `web_search` is invoked, **Then** egress is denied
+   before any external query leaves the server.
 
 ---
 

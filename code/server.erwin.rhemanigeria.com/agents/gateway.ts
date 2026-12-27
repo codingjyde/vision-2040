@@ -17,9 +17,29 @@ export interface EgressPolicy {
   providerApprovals?: ProviderApproval[]; // explicit provider+model+class approvals; required for 'restricted'
 }
 export const MAX_STREAM_LINE_BYTES = 64 * 1024;
-export interface DeltaMeta { sequence: number; chars: number }
-export interface ChatRequest { messages: { role: string; content: string }[]; model?: string; contentClass?: string; contentClasses?: string[]; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
-export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean }
+export interface DeltaMeta { sequence: number; chars: number; text?: string }
+export interface ToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+export interface ChatMessage {
+  role: string;
+  content: string | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+export interface ChatRequest { messages: ChatMessage[]; model?: string; tools?: ToolDefinition[]; toolChoice?: 'auto' | 'none' | { type: 'function'; function: { name: string } }; contentClass?: string; contentClasses?: string[]; synthetic?: boolean; signal?: AbortSignal; onDelta?: (meta: DeltaMeta) => void; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
+export interface ChatResult { text: string; servingModel: string; fallbackUsed?: boolean; toolCalls?: ToolCall[] }
 export interface EmbedRequest { inputs: string[]; inputType: 'passage' | 'query'; contentClass?: string; synthetic?: boolean; signal?: AbortSignal; /** Absolute epoch-ms deadline, computed before any queue wait; queue wait counts against it. */ deadline?: number; /** Actual worker lease expiry (epoch ms), if known; the effective deadline is capped at it. */ leaseExpiresAt?: number }
 export interface Gateway { chat(req: ChatRequest): Promise<ChatResult>; embed(req: EmbedRequest): Promise<number[][]> }
 
@@ -49,7 +69,7 @@ export interface QueuedGatewayOptions { fallbackModels?: string[]; externalFallb
 export const MAX_STREAM_TOTAL_BYTES = 1024 * 1024;
 export const MAX_JSON_FALLBACK_BYTES = 1024 * 1024;
 export const DEFAULT_MODEL_COOLDOWN_MS = 90_000;
-export const DEFAULT_TOTAL_BUDGET_MS = 50_000;
+export const DEFAULT_TOTAL_BUDGET_MS = 90_000;
 class CooledAfterQueueError extends Error {}
 class QueueTimeoutError extends AppError { constructor(message = 'Provider timeout') { super('provider_unavailable', message); } }
 class QueueFullError extends AppError { constructor() { super('rate_limited', 'Gateway queue full'); } }
@@ -306,10 +326,24 @@ export function isContentClassEgressEligible(policy: EgressPolicy, contentClass:
 }
 export function egressEligibleClasses(policy: EgressPolicy): string[] { return [...policy.approvedContentClasses]; }
 
-function parseNonStreamingChat(data: { choices?: { message?: { content?: string } }[]; model?: string } | undefined, model: string): ChatResult {
-  const text = data?.choices?.[0]?.message?.content;
-  if (typeof text !== 'string') throw new AppError('provider_unavailable', 'Provider returned no chat text');
-  return { text, servingModel: data?.model ?? model };
+function parseToolCalls(raw: unknown): ToolCall[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ToolCall[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const fn = rec.function as Record<string, unknown> | undefined;
+    if (typeof rec.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') continue;
+    out.push({ id: rec.id, type: 'function', function: { name: fn.name, arguments: fn.arguments } });
+  }
+  return out.length > 0 ? out : undefined;
+}
+function parseNonStreamingChat(data: { choices?: { message?: { content?: string | null; tool_calls?: unknown } }[]; model?: string } | undefined, model: string): ChatResult {
+  const message = data?.choices?.[0]?.message;
+  const toolCalls = parseToolCalls(message?.tool_calls);
+  const text = typeof message?.content === 'string' ? message.content : '';
+  if (typeof message?.content !== 'string' && !toolCalls) throw new AppError('provider_unavailable', 'Provider returned no chat text');
+  return { text, servingModel: data?.model ?? model, ...(toolCalls ? { toolCalls } : {}) };
 }
 
 // Production OpenAI-compatible gateway (chat + embeddings) over fetch.
@@ -364,12 +398,19 @@ export class HttpGateway implements Gateway {
   async chat(req: ChatRequest): Promise<ChatResult> {
     const model = req.model ?? this.opts.chatModel;
     if (this.opts.egressPolicy) validateEgress(this.opts.egressPolicy, { endpoint: this.opts.endpoint ?? this.opts.baseUrl, model, ...(req.contentClass ? { contentClass: req.contentClass } : {}), ...(req.synthetic !== undefined ? { synthetic: req.synthetic } : {}) });
-    // Streaming only when a delta callback is present and the
-    // streaming_responses flag allows it. Without either, ask for JSON.
-    if (!req.onDelta || !(await this.streamingAllowed())) {
-      const data = await this.post<{ choices?: { message?: { content?: string } }[]; model?: string }>('/chat/completions', { model, messages: req.messages }, req.signal);
+    const hasTools = Boolean(req.tools && req.tools.length > 0);
+    const body: Record<string, unknown> = { model, messages: req.messages };
+    if (hasTools) {
+      body.tools = req.tools;
+      if (req.toolChoice !== undefined) body.tool_choice = req.toolChoice;
+    }
+    // Streaming only when a delta callback is present, no tool definitions are
+    // attached (tool rounds use non-streaming JSON for safety), and the
+    // streaming_responses flag allows it.
+    if (hasTools || !req.onDelta || !(await this.streamingAllowed())) {
+      const data = await this.post<{ choices?: { message?: { content?: string | null; tool_calls?: unknown } }[]; model?: string }>('/chat/completions', body, req.signal);
       const result = parseNonStreamingChat(data, model);
-      if (req.onDelta) req.onDelta({ sequence: 0, chars: result.text.length });
+      if (req.onDelta && !result.toolCalls && result.text) req.onDelta({ sequence: 0, chars: result.text.length, text: result.text });
       return result;
     }
     return this.chatStreaming(req, model);
@@ -448,7 +489,7 @@ export class HttpGateway implements Gateway {
       accumulated += content;
       if (accumulated.length > MAX_STREAM_TOTAL_BYTES) fail();
       sequence += 1;
-      req.onDelta!({ sequence: sequence - 1, chars: content.length });
+      req.onDelta!({ sequence: sequence - 1, chars: content.length, text: content });
     };
 
     try {

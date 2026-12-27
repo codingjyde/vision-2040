@@ -33,7 +33,7 @@ import { registerEventRoutes } from './web/events.js';
 import { registerHostAdminRoutes, registerPublicFeatureRoutes, hostErrorHandler, hostNotFoundHandler, recordHostErrorEvent } from './web/host-admin.js';
 import { PgHostAdminStore } from './repository-service/host-admin.js';
 import { FeatureFlagService } from './repository-service/feature-flags.js';
-import { PgAuditStore } from './common/audit.js';
+import { PgAuditStore, type AuditStore } from './common/audit.js';
 import { PgEventBus, InMemoryEventBus, type EventBus } from './common/events.js';
 import { PgApprovalStore } from './repository-service/approval.js';
 import { LocalGitWrite } from './repository-service/decision-draft.js';
@@ -120,12 +120,12 @@ function buildGateway(config: Config): Gateway | null {
           apiKey: config.openrouterApiKey,
         }
       : undefined;
-    return new QueuedGateway(http, new RateGate(), 50, 10000, { fallbackModels: config.fallbackModels, ...(externalFallback ? { externalFallback } : {}), egressPolicy, endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
+    return new QueuedGateway(http, new RateGate(), 50, 60000, { fallbackModels: config.fallbackModels, ...(externalFallback ? { externalFallback } : {}), egressPolicy, endpoint: config.providerBaseUrl, ...(config.embedProviderBaseUrl ? { embedEndpoint: config.embedProviderBaseUrl } : {}), embedModel: config.embedModel, ...(eventBusRef ? { eventBus: eventBusRef } : {}) });
   }
   return null;
 }
 
-function attachAgent(deps: ConversationDeps, config: Config, agent: ErwinAgent | undefined, gateway: Gateway | undefined, egress: EgressPolicy | undefined): ConversationDeps {
+function attachAgent(deps: ConversationDeps, config: Config, agent: ErwinAgent | undefined, gateway: Gateway | undefined, egress: EgressPolicy | undefined, audit?: AuditStore | undefined): ConversationDeps {
   if (agent) deps.agent = agent;
   if (gateway) deps.gateway = gateway as NonNullable<ConversationDeps['gateway']>;
   if (egress) {
@@ -135,6 +135,17 @@ function attachAgent(deps: ConversationDeps, config: Config, agent: ErwinAgent |
     if (config.chatModel) deps.gatewayModel = config.chatModel;
   }
   deps.syntheticOnly = config.syntheticOnly;
+  deps.allowUngroundedChat = config.allowUngroundedChat;
+  if (config.webSearchProvider && config.webSearchApiKey) {
+    deps.webSearch = {
+      provider: config.webSearchProvider,
+      apiKey: config.webSearchApiKey,
+      ...(config.webSearchBaseUrl ? { baseUrl: config.webSearchBaseUrl } : {}),
+      maxCallsPerTurn: config.webSearchMaxCallsPerTurn,
+      timeoutMs: config.webSearchTimeoutMs,
+      ...(audit ? { audit } : {}),
+    };
+  }
   return deps;
 }
 function agentDeps(config: Config): { agent?: ErwinAgent; gateway?: Gateway; egress?: EgressPolicy } {
@@ -193,7 +204,7 @@ async function startWeb(config: Config) {
   if (pool) (app as unknown as { bindingStore: PgBindingStore }).bindingStore = new PgBindingStore(pool);
   if (pool) {
     const meIdentityStore = new PgIdentityStore(pool);
-    registerMeRoutes(app, { identityStore: meIdentityStore, requireAccount: sessionAccountResolver(meIdentityStore), loadBinding: (id) => new PgBindingStore(pool).loadBinding(id) });
+    registerMeRoutes(app, { identityStore: meIdentityStore, requireAccount: sessionAccountResolver(meIdentityStore), loadBinding: (id) => new PgBindingStore(pool).loadBinding(id), chatModel: config.chatModel });
   }
   if (config.gitRemote) {
     const boundary = new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore());
@@ -212,7 +223,7 @@ async function startWeb(config: Config) {
         getGeneration: async () => { try { return await pgGenerations.loadActive(); } catch { return null; } },
         loadBinding: (id) => new PgBindingStore(pool).loadBinding(id),
         requireAccount: sessionAccountResolver(new PgIdentityStore(pool)),
-      }, config, agent, gateway, egress);
+      }, config, agent, gateway, egress, new PgAuditStore(pool));
       registerConversationRoutes(app, { ...deps, production: config.nodeEnv === 'production' });
       // Chunk 3 routes share the approved policy. Approver resolution and
       // the GitHub publish boundary are not yet bound in production, so
@@ -348,7 +359,7 @@ async function startWorker(config: Config) {
     getGeneration: () => cachedGeneration,
     loadBinding,
     requireAccount: async () => { throw new AppError('unauthenticated', 'Worker has no HTTP account context'); },
-  }, config, agent, gateway, egress);
+  }, config, agent, gateway, egress, pool ? new PgAuditStore(pool) : undefined);
   const workerGitRead = pool && config.gitRemote && pgGenerations ? new GitReadBoundary(new LocalGitRunner(), config.gitRepoRoot, pool ? new PgAuditStore(pool) : new InMemoryAuditStore()) : undefined;
   const reconcileState = workerGitRead ? new ReconcileState(generationStore, { gitReader: workerGitRead, authoritativeRef: config.gitAuthoritativeRef, publisher: async (gen) => { if (!pgGenerations) throw new Error('PgGenerationStore unavailable'); await pgGenerations.publishGeneration(gen); },
     headResolver: async (commit) => {
