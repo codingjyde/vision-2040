@@ -84,6 +84,33 @@ export interface ResponseRecord {
 }
 
 export interface FeatureFlag { key: string; enabled: boolean }
+export interface ConversationCompaction {
+  id: string;
+  conversationId: string;
+  throughRequestId: string;
+  summaryText: string;
+  servingModel: string;
+  sourceDocumentIds: string[];
+  createdAt: string;
+}
+
+export interface ContextUsage {
+  usedChars: number;
+  maxChars: number;
+  ratio: number;
+  turnCount: number;
+}
+
+export interface ConversationAttachmentMeta {
+  id: string;
+  conversationId: string;
+  filename: string;
+  mimeType: string;
+  byteSize: number;
+  classification: 'team' | 'workstream';
+  createdAt: string;
+}
+
 export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; chatModel?: string | null; }
 
 export function formatModelLabel(raw: string | null | undefined): string | null {
@@ -180,7 +207,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
   return {
     getMe: () => request<Me>('/api/me'),
     listConversations: () => request<{ conversations: Conversation[] }>('/api/conversations'),
-    getConversation: (id: string) => request<{ conversation: Conversation; requests?: RequestRecord[]; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}`),
+    getConversation: (id: string) => request<{ conversation: Conversation; requests?: RequestRecord[]; responses: ResponseRecord[]; compaction?: ConversationCompaction | null; contextUsage?: ContextUsage | null; attachments?: ConversationAttachmentMeta[] }>(`/api/conversations/${encodeURIComponent(id)}`),
+    compactConversation: (id: string) => request<{ compaction: ConversationCompaction; contextUsage: ContextUsage }>(`/api/conversations/${encodeURIComponent(id)}/compact`, { method: 'POST' }),
+    uploadAttachment: (id: string, payload: { filename: string; mimeType?: string; content: string; classification: 'team' | 'workstream' }) =>
+      request<ConversationAttachmentMeta>(`/api/conversations/${encodeURIComponent(id)}/attachments`, { method: 'POST', body: JSON.stringify(payload) }),
+    deleteAttachment: (id: string, attachmentId: string) =>
+      request<void>(`/api/conversations/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' }),
     createConversation: (title = '') => request<Conversation>('/api/conversations', {
       method: 'POST', body: JSON.stringify({ title }),
     }),
