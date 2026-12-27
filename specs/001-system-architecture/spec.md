@@ -122,6 +122,19 @@ which documents Erwin may use.
    history), rename the conversation inline (with best-effort concise
    auto-titling after the first reply), and copy fenced code blocks via a
    header bar showing the optional language label.
+7. **Given** a long or power-user conversation session, **When** the user uses
+   Wave 2 controls, **Then** they can run `/compact` to create a compaction
+   checkpoint (shown as a timeline divider while keeping full history intact)
+   and see a live context-usage indicator; open a keyboard-navigable
+   slash-command menu (`/compact`, `/web`, `/new`, `/export`, `/help`) by
+   typing `/` in the composer; toggle opt-in web search when the `web_search`
+   feature flag is enabled; attach UTF-8 text files or pasted snippets via
+   drag-and-drop or paste with an explicit `team` or `workstream`
+   classification (and remove them before or after sending); view timestamps on
+   both requests and responses; see a model switcher when permitted by
+   policy/BYOM (staying read-only otherwise); and use keyboard shortcuts
+   (`Ctrl/Cmd+K` to focus search, `Ctrl/Cmd+Shift+O` for a new conversation,
+   and `Esc` to stop an active generation).
 5. **Given** a multi-turn conversation, **When** the user sends a follow-up
    request, **Then** the worker sends a stable, append-only prompt prefix
    (static system instruction, followed by permission-checked prior turns

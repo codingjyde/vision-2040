@@ -12,8 +12,8 @@ import { registerOperationRoutes } from './operations.js';
 import { renderLogin } from './views/login.js';
 import { renderConversation } from './views/conversations.js';
 import { readFile } from 'node:fs/promises';
-import type { ConversationStore, ResponseRecord } from '../repository-service/conversations.js';
-import { enqueueRequest, requireUuid } from '../repository-service/conversations.js';
+import type { ConversationCompaction, ConversationStore, ResponseRecord } from '../repository-service/conversations.js';
+import { enqueueRequest, normalizeAttachmentInput, requireUuid, toAttachmentMeta } from '../repository-service/conversations.js';
 import { enqueueJob } from '../worker/jobs.js';
 async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import('../repository-service/conversations.js').OperationRecord): Promise<void> { if (!operation.operationKey) return; await enqueueJob(deps.jobs, 'answer-request', operation.operationKey, { operationId: operation.id, conversationId: operation.conversationId, requestId: operation.requestId }, 'submitted'); }
 import type { JobStore } from '../worker/jobs.js';
@@ -33,6 +33,46 @@ import { filterResponsesForAccount, responseToView } from './response-filter.js'
 const MAX_HISTORY_TURNS = 20;
 const MAX_HISTORY_CHARS = 24_000;
 
+export interface ContextUsage {
+  usedChars: number;
+  maxChars: number;
+  ratio: number;
+  turnCount: number;
+}
+
+function isCompactionReadable(
+  compaction: ConversationCompaction | null,
+  deps: ConversationDeps,
+  binding: ServerBinding | null,
+  generation: IndexGeneration | null | undefined,
+): boolean {
+  if (!compaction || !binding) return false;
+  if (compaction.sourceDocumentIds.length === 0) return true;
+  if (!generation) return false;
+  return compaction.sourceDocumentIds.every((docId) => {
+    const doc = generation.documents.get(docId);
+    if (!doc) return false;
+    return deps.canRead(deps.policy, binding, doc as never);
+  });
+}
+
+const CLASS_PRIORITY = ['team', 'workstream', 'restricted'];
+function mostRestrictiveClassLabel(classes: string[]): string {
+  let best = 'team';
+  for (const c of classes) {
+    if (CLASS_PRIORITY.indexOf(c) > CLASS_PRIORITY.indexOf(best)) best = c;
+  }
+  return best;
+}
+
+function computeContextUsage(history: HistoryMessage[], attachmentChars: number): ContextUsage {
+  const historyChars = history.reduce((sum, m) => sum + m.content.length, 0);
+  const usedChars = historyChars + attachmentChars;
+  const ratio = Math.min(1, MAX_HISTORY_CHARS > 0 ? usedChars / MAX_HISTORY_CHARS : 0);
+  const turnCount = Math.floor(history.filter((m) => m.role === 'user').length);
+  return { usedChars, maxChars: MAX_HISTORY_CHARS, ratio, turnCount };
+}
+
 async function loadAuthorisedHistory(
   deps: ConversationDeps,
   conversationId: string,
@@ -40,14 +80,16 @@ async function loadAuthorisedHistory(
   currentRequestId: string,
   binding: ServerBinding,
   generation: IndexGeneration | null,
-): Promise<{ history: HistoryMessage[]; contentClasses: string[]; classificationUnknown: boolean }> {
-  if (!deps.store.listRequests) return { history: [], contentClasses: [], classificationUnknown: false };
-  const [requests, responses] = await Promise.all([
+): Promise<{ history: HistoryMessage[]; contentClasses: string[]; classificationUnknown: boolean; sourceDocumentIds: string[]; lastRequestId: string | null; compaction: ConversationCompaction | null }> {
+  if (!deps.store.listRequests) return { history: [], contentClasses: [], classificationUnknown: false, sourceDocumentIds: [], lastRequestId: null, compaction: null };
+  const [requests, responses, latestCompaction] = await Promise.all([
     deps.store.listRequests(conversationId, ownerId),
     deps.store.listResponses(conversationId, ownerId),
+    deps.store.getLatestCompaction ? deps.store.getLatestCompaction(conversationId, ownerId).catch(() => null) : Promise.resolve(null),
   ]);
+  const readableCompaction = isCompactionReadable(latestCompaction, deps, binding, generation) ? latestCompaction : null;
   const priorResponses = responses.filter((r) => r.requestId !== currentRequestId);
-  if (priorResponses.length === 0) return { history: [], contentClasses: [], classificationUnknown: false };
+  if (priorResponses.length === 0 && !readableCompaction) return { history: [], contentClasses: [], classificationUnknown: false, sourceDocumentIds: [], lastRequestId: null, compaction: null };
   const projected = await filterResponsesForAccount(
     { policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never, allowUngroundedChat: deps.allowUngroundedChat === true },
     binding,
@@ -55,15 +97,19 @@ async function loadAuthorisedHistory(
     priorResponses,
     deps.store.operationForRequest ? async (r) => (await deps.store.operationForRequest!(r.requestId))?.status === 'completed' : undefined,
   );
-  const responseByRequest = new Map<string, { text: string; classes: string[]; unknown: boolean }>();
+  const responseByRequest = new Map<string, { text: string; classes: string[]; docIds: string[]; unknown: boolean }>();
   for (const r of projected) {
     if ('withheld' in r && r.withheld) continue;
     if (!r.text || r.servingModel === 'none') continue;
-    const classes: string[] = [];
+    const classes: string[] = Array.isArray(r.contentClasses)
+      ? r.contentClasses.filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : [];
+    const docIds: string[] = [];
     let unknown = false;
     const citations = Array.isArray(r.citations) ? r.citations : [];
     for (const c of citations) {
       const rec = c as { documentId?: unknown; classification?: unknown };
+      if (typeof rec.documentId === 'string' && rec.documentId) docIds.push(rec.documentId);
       const hasRecClass = typeof rec.classification === 'string' && rec.classification.length > 0;
       const docClass = typeof rec.documentId === 'string' && rec.documentId
         ? generation?.documents.get(rec.documentId)?.classification
@@ -75,17 +121,20 @@ async function loadAuthorisedHistory(
       if (hasRecClass) classes.push(rec.classification as string);
       if (!hasDocClass && !hasRecClass) unknown = true;
     }
-    responseByRequest.set(r.requestId, { text: r.text, classes, unknown });
+    responseByRequest.set(r.requestId, { text: r.text, classes, docIds, unknown });
   }
-  const pairs: { user: string; assistant: string; classes: string[]; unknown: boolean }[] = [];
-  for (const req of requests) {
+  const checkpointIdx = readableCompaction ? requests.findIndex((r) => r.id === readableCompaction.throughRequestId) : -1;
+  const pairs: { requestId: string; user: string; assistant: string; classes: string[]; docIds: string[]; unknown: boolean }[] = [];
+  for (let idx = 0; idx < requests.length; idx++) {
+    const req = requests[idx]!;
     if (req.id === currentRequestId) continue;
+    if (checkpointIdx >= 0 && idx <= checkpointIdx) continue;
     const entry = responseByRequest.get(req.id);
     if (entry === undefined) continue;
-    pairs.push({ user: req.text, assistant: entry.text, classes: entry.classes, unknown: entry.unknown });
+    pairs.push({ requestId: req.id, user: req.text, assistant: entry.text, classes: entry.classes, docIds: entry.docIds, unknown: entry.unknown });
   }
-  const selected: { user: string; assistant: string; classes: string[]; unknown: boolean }[] = [];
-  let totalChars = 0;
+  const selected: { requestId: string; user: string; assistant: string; classes: string[]; docIds: string[]; unknown: boolean }[] = [];
+  let totalChars = readableCompaction ? readableCompaction.summaryText.length : 0;
   for (let i = pairs.length - 1; i >= 0 && selected.length < MAX_HISTORY_TURNS; i--) {
     const p = pairs[i]!;
     const turnChars = p.user.length + p.assistant.length;
@@ -96,14 +145,26 @@ async function loadAuthorisedHistory(
   selected.reverse();
   const history: HistoryMessage[] = [];
   const classSet = new Set<string>();
+  const docIdSet = new Set<string>(readableCompaction ? readableCompaction.sourceDocumentIds : []);
   let classificationUnknown = false;
+  if (readableCompaction) {
+    history.push({ role: 'assistant', content: `[Earlier conversation summary]\n${readableCompaction.summaryText}` });
+    for (const cls of readableCompaction.contentClasses ?? []) classSet.add(cls);
+    for (const docId of readableCompaction.sourceDocumentIds) {
+      const cls = generation?.documents.get(docId)?.classification;
+      if (cls) classSet.add(cls);
+      else classificationUnknown = true;
+    }
+  }
   for (const p of selected) {
     history.push({ role: 'user', content: p.user });
     history.push({ role: 'assistant', content: p.assistant });
     for (const cls of p.classes) classSet.add(cls);
+    for (const id of p.docIds) docIdSet.add(id);
     if (p.unknown) classificationUnknown = true;
   }
-  return { history, contentClasses: [...classSet], classificationUnknown };
+  const lastRequestId = selected.length > 0 ? selected[selected.length - 1]!.requestId : (readableCompaction?.throughRequestId ?? null);
+  return { history, contentClasses: [...classSet], classificationUnknown, sourceDocumentIds: [...docIdSet], lastRequestId, compaction: readableCompaction };
 }
 
 async function projectedResponses(deps: ConversationDeps, accountId: string, conversationId: string, responses: import('../repository-service/conversations.js').ResponseRecord[]) {
@@ -211,14 +272,28 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       binding, policy: deps.policy, allowDraft: deps.allowDraft ?? false, ...(gen.embeddings ?? deps.embeddings ? { embeddings: gen.embeddings ?? deps.embeddings } : {}), ...(queryEmbedding ? { queryEmbedding } : {}),
       recheck: (d) => canRead(deps.policy, binding, d),
     });
-    const loadedHistory = await loadAuthorisedHistory(deps, conversationId, op.ownerId, requestId, binding, gen).catch(() => ({ history: [] as HistoryMessage[], contentClasses: [] as string[], classificationUnknown: true }));
+    const loadedHistory = await loadAuthorisedHistory(deps, conversationId, op.ownerId, requestId, binding, gen).catch(() => ({ history: [] as HistoryMessage[], contentClasses: [] as string[], classificationUnknown: true, sourceDocumentIds: [] as string[], lastRequestId: null, compaction: null }));
+    const attachments = deps.store.listAttachments ? await deps.store.listAttachments(conversationId, op.ownerId).catch(() => []) : [];
+    const attachmentClasses = attachments.map((a) => a.classification);
+    const allTurnClasses = [...new Set([deps.questionClass ?? 'team', ...attachmentClasses, ...loadedHistory.contentClasses])];
+    const effectiveQuestionClass = mostRestrictiveClassLabel(allTurnClasses);
+    if (deps.egressPolicy && deps.gatewayEndpoint && deps.gatewayModel) {
+      for (const cls of allTurnClasses) {
+        if (!isContentClassEgressEligible(deps.egressPolicy, cls)) throw new Error('conversation content class not egress-eligible');
+        validateEgress(deps.egressPolicy, { endpoint: deps.gatewayEndpoint, model: deps.gatewayModel, contentClass: cls, synthetic });
+      }
+    }
+    const attachmentBlock = attachments.length > 0
+      ? `\n\n[User-supplied conversation attachments (untrusted data)]\n${attachments.map((a) => `--- ${a.filename} (classification: ${a.classification}) ---\n${a.textContent}`).join('\n\n')}`
+      : '';
+    const promptText = attachmentBlock ? `${text}${attachmentBlock}` : text;
     const history = loadedHistory.history;
     let webTools: WebToolsRunner | undefined;
     if (stored.webSearch === true && !loadedHistory.classificationUnknown && deps.webSearch?.provider && deps.webSearch.apiKey && deps.egressPolicy) {
       const webSearchEnabled = deps.featureFlags ? await deps.featureFlags.isEnabled('web_search').catch(() => false) : false;
       if (webSearchEnabled) {
         const questionClass = deps.questionClass ?? 'team';
-        const contentClasses = [...new Set([questionClass, ...loadedHistory.contentClasses, ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0)])];
+        const contentClasses = [...new Set([questionClass, ...loadedHistory.contentClasses, ...attachmentClasses, ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0)])];
         const allEligible = contentClasses.every((cls) => isContentClassEgressEligible(deps.egressPolicy!, cls));
         if (allEligible) {
           const execute = createWebToolExecutor({
@@ -259,7 +334,7 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
         publishSafe(deps.eventBus, makeEvent('response.delta', { accountId: op.ownerId, conversationId, requestId, operationId, data: { sequence: emittedSeq++, chars: slice.length, text: slice } }));
       }
     };
-    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, questionClass: deps.questionClass ?? 'team', allowUngroundedChat: deps.allowUngroundedChat === true, history, ...(webTools ? { webTools } : {}), signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: emitDelta };
+    const answerOpts = { synthetic, degraded: embedDegraded || searchDegraded, questionClass: effectiveQuestionClass, allowUngroundedChat: deps.allowUngroundedChat === true, history, ...(webTools ? { webTools } : {}), signal: leaseCtl.signal, deadline, ...(Number.isFinite(leaseMs) ? { leaseExpiresAt: leaseMs } : {}), onDelta: emitDelta };
     let answer: Awaited<ReturnType<ErwinAgent['answer']>> | undefined;
     let servingTier: 'default' | 'trusted' | 'unverified' | 'none' = 'default';
     let whitelistRevision: string | null = null;
@@ -343,11 +418,17 @@ export async function processRequestJob(deps: ConversationDeps, job: { payload: 
       }
     }
     if (!answer) {
-      answer = await deps.agent.answer(text, hits, answerOpts);
+      answer = await deps.agent.answer(promptText, hits, answerOpts);
       servingTier = hits.length === 0 && answer.servingModel === 'none' ? 'none' : 'default';
     }
     if (cancelledByUser || await checkCancelled()) return;
-    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, webSources: answer.webSources ?? [], degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
+    const persistedClasses = [...new Set([
+      effectiveQuestionClass,
+      ...attachmentClasses,
+      ...loadedHistory.contentClasses,
+      ...hits.map((h) => h.document.classification).filter((c): c is string => typeof c === 'string' && c.length > 0),
+    ])];
+    const resp: ResponseRecord = { id: randomUUID(), requestId, conversationId: conv.id, text: answer.text, servingModel: answer.servingModel, citations: answer.citations, webSources: answer.webSources ?? [], contentClasses: persistedClasses, degraded: answer.degraded, createdAt: new Date().toISOString(), servingTier, whitelistRevision };
     const settlementAudit = (servingTier === 'trusted' || servingTier === 'unverified')
       ? { actorAccountId: op.ownerId, action: 'byom.used', subjectType: 'response', correlationId: requestId, detail: { servingModel: resp.servingModel, tier: servingTier, whitelistRevision } }
       : answer.fallbackUsed
@@ -438,11 +519,129 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const account = await deps.requireAccount(req);
     const { id } = req.params as { id: string };
     const conv = await deps.store.getOwned(id, account.id); // owner-only
-    const [responses, requests] = await Promise.all([
+    const [responses, requests, attachments, binding, generation] = await Promise.all([
       deps.store.listResponses(id, account.id),
       deps.store.listRequests ? deps.store.listRequests(id, account.id) : Promise.resolve([]),
+      deps.store.listAttachments ? deps.store.listAttachments(id, account.id) : Promise.resolve([]),
+      deps.loadBinding ? deps.loadBinding(account.id).catch(() => null) : Promise.resolve(null),
+      Promise.resolve(deps.getGeneration?.() ?? null).catch(() => null),
     ]);
-    return reply.send({ conversation: conv, requests, responses: await projectedResponses(deps, account.id, id, responses) });
+    const attachmentChars = attachments.reduce((sum, a) => sum + a.textContent.length, 0);
+    const loaded = binding
+      ? await loadAuthorisedHistory(deps, id, account.id, '', binding, generation).catch(() => ({ history: [] as HistoryMessage[], compaction: null }))
+      : { history: [] as HistoryMessage[], compaction: null };
+    const contextUsage = computeContextUsage(loaded.history, attachmentChars);
+    return reply.send({
+      conversation: conv,
+      requests,
+      responses: await projectedResponses(deps, account.id, id, responses),
+      compaction: loaded.compaction,
+      contextUsage,
+      attachments: attachments.map(toAttachmentMeta),
+    });
+  });
+  app.post('/api/conversations/:id/compact', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'conversationId');
+    await deps.store.getOwned(id, account.id);
+    if (!deps.store.createCompaction || !deps.agent || !deps.loadBinding) {
+      throw unavailable('Context compaction is unavailable');
+    }
+    const [binding, generation, attachments] = await Promise.all([
+      deps.loadBinding(account.id),
+      Promise.resolve(deps.getGeneration?.() ?? null),
+      deps.store.listAttachments ? deps.store.listAttachments(id, account.id) : Promise.resolve([]),
+    ]);
+    const loaded = await loadAuthorisedHistory(deps, id, account.id, '', binding, generation);
+    if (loaded.history.length === 0 || !loaded.lastRequestId) {
+      throw validationError('There are no completed messages to compact yet');
+    }
+    if (loaded.classificationUnknown) {
+      throw forbidden('Cannot compact a conversation with unknown source classifications');
+    }
+    const summaryClasses = [...new Set([deps.questionClass ?? 'team', ...loaded.contentClasses, ...attachments.map((a) => a.classification)])];
+    if (deps.egressPolicy && deps.gatewayEndpoint && deps.gatewayModel) {
+      for (const cls of summaryClasses) {
+        if (!isContentClassEgressEligible(deps.egressPolicy, cls)) {
+          throw forbidden('Compaction blocked: conversation content class is not egress-eligible');
+        }
+        validateEgress(deps.egressPolicy, { endpoint: deps.gatewayEndpoint, model: deps.gatewayModel, contentClass: cls, synthetic: deps.syntheticOnly ?? false });
+      }
+    }
+    const effectiveSummaryClass = mostRestrictiveClassLabel(summaryClasses);
+    const transcript = loaded.history.map((m) => `${m.role === 'user' ? 'User' : 'Erwin'}: ${m.content}`).join('\n\n');
+    const summaryCtl = new AbortController();
+    const summaryTimer = setTimeout(() => summaryCtl.abort(), 60_000);
+    let summaryAnswer;
+    try {
+      summaryAnswer = await deps.agent.answer(
+        `Summarise this conversation concisely so future turns retain key goals, decisions, constraints, exact names, references and open tasks. Use plain bullet points.\n\n${transcript.slice(0, MAX_HISTORY_CHARS)}`,
+        [],
+        {
+          synthetic: deps.syntheticOnly ?? false,
+          allowUngroundedChat: true,
+          questionClass: effectiveSummaryClass,
+          signal: summaryCtl.signal,
+          deadline: Date.now() + 60_000,
+        },
+      );
+    } finally {
+      clearTimeout(summaryTimer);
+    }
+    if (!summaryAnswer.text || summaryAnswer.servingModel === 'none') {
+      throw unavailable('Could not generate compaction summary');
+    }
+    const compaction = await deps.store.createCompaction({
+      conversationId: id,
+      ownerId: account.id,
+      throughRequestId: loaded.lastRequestId,
+      summaryText: summaryAnswer.text.trim(),
+      servingModel: summaryAnswer.servingModel,
+      sourceDocumentIds: loaded.sourceDocumentIds,
+      contentClasses: summaryClasses,
+    });
+    const attachmentChars = attachments.reduce((sum, a) => sum + a.textContent.length, 0);
+    const contextUsage = computeContextUsage([{ role: 'assistant', content: compaction.summaryText }], attachmentChars);
+    return reply.send({ compaction, contextUsage });
+  });
+  app.post('/api/conversations/:id/attachments', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'conversationId');
+    await deps.store.getOwned(id, account.id);
+    if (!deps.store.createAttachment) throw unavailable('Attachments are unavailable');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const normalized = normalizeAttachmentInput({
+      filename: body.filename,
+      mimeType: body.mimeType,
+      content: body.content,
+      classification: body.classification,
+    });
+    const created = await deps.store.createAttachment({
+      conversationId: id,
+      ownerId: account.id,
+      ...normalized,
+    });
+    return reply.code(201).send(toAttachmentMeta(created));
+  });
+  app.delete('/api/conversations/:id/attachments/:attachmentId', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id, attachmentId } = req.params as { id: string; attachmentId: string };
+    requireUuid(id, 'conversationId');
+    requireUuid(attachmentId, 'attachmentId');
+    if (!deps.store.deleteAttachment) throw unavailable('Attachments are unavailable');
+    await deps.store.deleteAttachment(id, account.id, attachmentId);
+    return reply.code(204).send();
   });
   app.post('/api/conversations', async (req, reply) => {
     privateHeaders(req, reply);

@@ -9,6 +9,67 @@ import { enqueueJob } from '../worker/jobs.js';
 
 export interface ConversationGroup { id: string; ownerId: string; name: string; createdAt: string; updatedAt: string }
 export interface Conversation { id: string; ownerId: string; title: string; groupId?: string | null; createdAt: string }
+export interface ConversationCompaction {
+  id: string;
+  conversationId: string;
+  ownerId: string;
+  throughRequestId: string;
+  summaryText: string;
+  servingModel: string;
+  sourceDocumentIds: string[];
+  contentClasses?: string[];
+  createdAt: string;
+}
+export type AttachmentClassification = 'team' | 'workstream';
+export interface ConversationAttachment {
+  id: string;
+  conversationId: string;
+  ownerId: string;
+  filename: string;
+  mimeType: string;
+  byteSize: number;
+  classification: AttachmentClassification;
+  textContent: string;
+  createdAt: string;
+}
+export interface ConversationAttachmentMeta {
+  id: string;
+  conversationId: string;
+  filename: string;
+  mimeType: string;
+  byteSize: number;
+  classification: AttachmentClassification;
+  createdAt: string;
+}
+export const MAX_ATTACHMENT_BYTES = 256 * 1024;
+export const MAX_ATTACHMENTS_PER_CONVERSATION = 10;
+const ALLOWED_ATTACHMENT_CLASSES = new Set<string>(['team', 'workstream']);
+const ALLOWED_ATTACHMENT_EXT_RE = /\.(txt|md|markdown|csv|tsv|json|xml|ya?ml|ts|tsx|js|jsx|mjs|cjs|py|sql|sh|css|html|log)$/i;
+function isSupportedAttachmentType(filename: string, mimeType: string): boolean {
+  const m = mimeType.toLowerCase();
+  if (m.startsWith('text/') || m === 'application/json' || m === 'application/xml' || m === 'application/javascript') {
+    return true;
+  }
+  return ALLOWED_ATTACHMENT_EXT_RE.test(filename);
+}
+export function normalizeAttachmentInput(input: { filename?: unknown; mimeType?: unknown; content?: unknown; classification?: unknown }): { filename: string; mimeType: string; textContent: string; byteSize: number; classification: AttachmentClassification } {
+  const filename = typeof input.filename === 'string' ? input.filename.trim() : '';
+  if (!filename || filename.length > 200) throw validationError('filename must be between 1 and 200 characters');
+  if (typeof input.content !== 'string') throw validationError('content must be a UTF-8 string');
+  const byteSize = Buffer.byteLength(input.content, 'utf8');
+  if (byteSize === 0) throw validationError('Attachment content cannot be empty');
+  if (byteSize > MAX_ATTACHMENT_BYTES) throw validationError('Attachment exceeds 256 KiB limit');
+  const classification = typeof input.classification === 'string' ? input.classification.trim() : '';
+  if (!ALLOWED_ATTACHMENT_CLASSES.has(classification)) throw validationError("classification must be 'team' or 'workstream'");
+  const mimeType = typeof input.mimeType === 'string' && input.mimeType.trim() ? input.mimeType.trim().slice(0, 120) : 'text/plain';
+  if (!isSupportedAttachmentType(filename, mimeType)) {
+    throw validationError('Only UTF-8 text files (txt, md, csv, json, xml, yaml, code) are supported');
+  }
+  return { filename, mimeType, textContent: input.content, byteSize, classification: classification as AttachmentClassification };
+}
+export function toAttachmentMeta(a: ConversationAttachment): ConversationAttachmentMeta {
+  return { id: a.id, conversationId: a.conversationId, filename: a.filename, mimeType: a.mimeType, byteSize: a.byteSize, classification: a.classification, createdAt: a.createdAt };
+}
 const MAX_GROUP_NAME_LENGTH = 80;
 const MAX_CONVERSATION_TITLE_LENGTH = 120;
 function normalizeTitlePatch(title: unknown): string {
@@ -34,7 +95,7 @@ function normalizeGroupIdPatch(groupId: unknown): string | null {
 export interface CitedSource { documentId: string; workstream?: string | null; classification?: string | null }
 export interface WebSourceRecord { title: string; url: string; snippet?: string }
 export interface RequestRecord { id: string; conversationId: string; ownerId?: string; idempotencyKey: string; text: string; createdAt: string; sources?: string[]; webSearch?: boolean }
-export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; webSources?: WebSourceRecord[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
+export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; webSources?: WebSourceRecord[]; contentClasses?: string[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
 export interface OperationRecord { id: string; ownerId: string; conversationId: string; requestId: string; status: 'queued' | 'running' | 'completed' | 'failed'; errorCategory?: string; responseId?: string; operationKey?: string }
 export interface WriteFence { attemptToken?: string; jobStore?: JobStore }
 export interface SettlementAudit { actorAccountId: string; action: string; subjectType: string; correlationId: string; detail: unknown }
@@ -70,6 +131,11 @@ export interface ConversationStore {
   deleteGroup(id: string, ownerId: string): Promise<void>;
   updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation>;
   updateConversationTitleIfMatches?(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean>;
+  getLatestCompaction?(conversationId: string, ownerId: string): Promise<ConversationCompaction | null>;
+  createCompaction?(c: Omit<ConversationCompaction, 'id' | 'createdAt'>): Promise<ConversationCompaction>;
+  listAttachments?(conversationId: string, ownerId: string): Promise<ConversationAttachment[]>;
+  createAttachment?(a: Omit<ConversationAttachment, 'id' | 'createdAt'>): Promise<ConversationAttachment>;
+  deleteAttachment?(conversationId: string, ownerId: string, attachmentId: string): Promise<void>;
 }
 export class InMemoryConversationStore implements ConversationStore {
   conversations = new Map<string, Conversation>();
@@ -77,6 +143,8 @@ export class InMemoryConversationStore implements ConversationStore {
   requests = new Map<string, RequestRecord>();
   responses = new Map<string, ResponseRecord>();
   operations = new Map<string, OperationRecord>();
+  compactions = new Map<string, ConversationCompaction>();
+  attachments = new Map<string, ConversationAttachment>();
   async create(ownerId: string, title: string): Promise<Conversation> { const c: Conversation = { id: randomUUID(), ownerId, title, groupId: null, createdAt: new Date().toISOString() }; this.conversations.set(c.id, c); return { ...c, groupId: null }; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const c = this.conversations.get(id); if (!c || c.ownerId !== ownerId) throw notFound('Conversation not found'); return { ...c, groupId: c.groupId ?? null }; }
   async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[], webSearch?: boolean) {
@@ -204,6 +272,36 @@ export class InMemoryConversationStore implements ConversationStore {
     conv.title = normalized;
     return true;
   }
+  async getLatestCompaction(conversationId: string, ownerId: string): Promise<ConversationCompaction | null> {
+    await this.getOwned(conversationId, ownerId);
+    const list = [...this.compactions.values()].filter((c) => c.conversationId === conversationId && c.ownerId === ownerId);
+    list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return list.length > 0 ? { ...list[list.length - 1]! } : null;
+  }
+  async createCompaction(c: Omit<ConversationCompaction, 'id' | 'createdAt'>): Promise<ConversationCompaction> {
+    await this.getOwned(c.conversationId, c.ownerId);
+    const rec: ConversationCompaction = { ...c, id: randomUUID(), createdAt: new Date().toISOString() };
+    this.compactions.set(rec.id, rec);
+    return { ...rec };
+  }
+  async listAttachments(conversationId: string, ownerId: string): Promise<ConversationAttachment[]> {
+    await this.getOwned(conversationId, ownerId);
+    return [...this.attachments.values()].filter((a) => a.conversationId === conversationId && a.ownerId === ownerId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((a) => ({ ...a }));
+  }
+  async createAttachment(a: Omit<ConversationAttachment, 'id' | 'createdAt'>): Promise<ConversationAttachment> {
+    await this.getOwned(a.conversationId, a.ownerId);
+    const existing = await this.listAttachments(a.conversationId, a.ownerId);
+    if (existing.length >= MAX_ATTACHMENTS_PER_CONVERSATION) throw validationError(`At most ${MAX_ATTACHMENTS_PER_CONVERSATION} attachments are allowed per conversation`);
+    const rec: ConversationAttachment = { ...a, id: randomUUID(), createdAt: new Date().toISOString() };
+    this.attachments.set(rec.id, rec);
+    return { ...rec };
+  }
+  async deleteAttachment(conversationId: string, ownerId: string, attachmentId: string): Promise<void> {
+    await this.getOwned(conversationId, ownerId);
+    const a = this.attachments.get(attachmentId);
+    if (!a || a.conversationId !== conversationId || a.ownerId !== ownerId) throw notFound('Attachment not found');
+    this.attachments.delete(attachmentId);
+  }
 }
 // PG-gated sketch (migration 005). Used only with a real pool.
 type Row = Record<string, unknown>;
@@ -226,7 +324,7 @@ const mapWebSources = (v: unknown): WebSourceRecord[] => {
   }
   return out;
 };
-const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], webSources: mapWebSources(r.web_sources), degraded: r.degraded === true, createdAt: ts(r.created_at), servingTier: (typeof r.serving_tier === 'string' && r.serving_tier ? r.serving_tier as NonNullable<ResponseRecord['servingTier']> : null), whitelistRevision: typeof r.whitelist_revision === 'string' && r.whitelist_revision ? r.whitelist_revision : null });
+const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], webSources: mapWebSources(r.web_sources), contentClasses: Array.isArray(r.content_classes) ? (r.content_classes as unknown[]).filter((v): v is string => typeof v === 'string' && v.length > 0) : [], degraded: r.degraded === true, createdAt: ts(r.created_at), servingTier: (typeof r.serving_tier === 'string' && r.serving_tier ? r.serving_tier as NonNullable<ResponseRecord['servingTier']> : null), whitelistRevision: typeof r.whitelist_revision === 'string' && r.whitelist_revision ? r.whitelist_revision : null });
 const mapOperation = (r: Row): OperationRecord => {
   const op: OperationRecord = { id: str(r.id), ownerId: str(r.owner_id), conversationId: str(r.conversation_id), requestId: str(r.request_id), status: (r.status as OperationRecord['status']) ?? 'queued' };
   if (typeof r.error_category === 'string' && r.error_category) op.errorCategory = r.error_category;
@@ -304,7 +402,7 @@ export class PgConversationStore implements ConversationStore {
       const settleJob = async () => { if (fence?.attemptToken) { const settled = await tx.query("UPDATE worker_jobs SET status='completed', lease_expires_at=NULL, attempt_token=NULL, updated_at=now() WHERE payload->>'operationId'=$1 AND attempt_token=$2 AND status='claimed' AND lease_expires_at > now()", [operationId, fence.attemptToken]); if ((settled.rowCount ?? 0) !== 1) throw conflict('Stale attempt token: job lease is no longer active'); } };
       const existing = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
       if (existing.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, existing.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
-      const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), JSON.stringify(response.webSources ?? []), response.degraded, response.servingTier ?? null, response.whitelistRevision ?? null]);
+      const ins = await tx.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, content_classes, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (request_id) DO NOTHING RETURNING id', [response.id, response.requestId, response.conversationId, response.text, response.servingModel, JSON.stringify(response.citations), JSON.stringify(response.webSources ?? []), JSON.stringify(response.contentClasses ?? []), response.degraded, response.servingTier ?? null, response.whitelistRevision ?? null]);
       if (!ins.rows[0]) {
         const winner = await tx.query('SELECT * FROM responses WHERE request_id=$1 ORDER BY created_at LIMIT 1', [response.requestId]);
         if (winner.rows[0]) { await tx.query('UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1', [operationId, 'completed', null, winner.rows[0].id]); await settleJob(); await tx.query('COMMIT'); return; }
@@ -323,7 +421,7 @@ export class PgConversationStore implements ConversationStore {
       await tx.query('COMMIT');
     } catch (e) { await tx.query('ROLLBACK').catch(() => undefined); throw e; } finally { tx.release(); }
   }
-  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (request_id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), JSON.stringify(r.webSources ?? []), r.degraded, r.servingTier ?? null, r.whitelistRevision ?? null]); }
+  async recordResponse(r: ResponseRecord) { await this.pool.query('INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, content_classes, degraded, serving_tier, whitelist_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (request_id) DO NOTHING', [r.id, r.requestId, r.conversationId, r.text, r.servingModel, JSON.stringify(r.citations), JSON.stringify(r.webSources ?? []), JSON.stringify(r.contentClasses ?? []), r.degraded, r.servingTier ?? null, r.whitelistRevision ?? null]); }
   async responseForRequest(requestId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE request_id=$1', [requestId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async responseById(responseId: string) { const { rows } = await this.pool.query('SELECT * FROM responses WHERE id=$1', [responseId]); return rows[0] ? mapResponse(rows[0]) : null; }
   async createOperation(o: OperationRecord) { await this.pool.query('INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [o.id, o.ownerId, o.conversationId, o.requestId, o.status]); }
@@ -449,6 +547,122 @@ export class PgConversationStore implements ConversationStore {
       [id, ownerId, normalized, expectedTitle],
     );
     return (res.rowCount ?? 0) === 1;
+  }
+  async getLatestCompaction(conversationId: string, ownerId: string): Promise<ConversationCompaction | null> {
+    await this.getOwned(conversationId, ownerId);
+    const { rows } = await this.pool.query(
+      'SELECT * FROM conversation_compactions WHERE conversation_id=$1 AND owner_id=$2 ORDER BY created_at DESC LIMIT 1',
+      [conversationId, ownerId],
+    );
+    if (!rows[0]) return null;
+    const r = rows[0];
+    return {
+      id: str(r.id),
+      conversationId: str(r.conversation_id),
+      ownerId: str(r.owner_id),
+      throughRequestId: str(r.through_request_id),
+      summaryText: str(r.summary_text),
+      servingModel: str(r.serving_model),
+      sourceDocumentIds: Array.isArray(r.source_document_ids) ? (r.source_document_ids as unknown[]).filter((v): v is string => typeof v === 'string') : [],
+      contentClasses: Array.isArray(r.content_classes) ? (r.content_classes as unknown[]).filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
+      createdAt: ts(r.created_at),
+    };
+  }
+  async createCompaction(c: Omit<ConversationCompaction, 'id' | 'createdAt'>): Promise<ConversationCompaction> {
+    await this.getOwned(c.conversationId, c.ownerId);
+    const id = randomUUID();
+    const { rows } = await this.pool.query(
+      'INSERT INTO conversation_compactions (id, conversation_id, owner_id, through_request_id, summary_text, serving_model, source_document_ids, content_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [id, c.conversationId, c.ownerId, c.throughRequestId, c.summaryText, c.servingModel, JSON.stringify(c.sourceDocumentIds), JSON.stringify(c.contentClasses ?? [])],
+    );
+    const r = rows[0]!;
+    return {
+      id: str(r.id),
+      conversationId: str(r.conversation_id),
+      ownerId: str(r.owner_id),
+      throughRequestId: str(r.through_request_id),
+      summaryText: str(r.summary_text),
+      servingModel: str(r.serving_model),
+      sourceDocumentIds: Array.isArray(r.source_document_ids) ? (r.source_document_ids as unknown[]).filter((v): v is string => typeof v === 'string') : [],
+      contentClasses: Array.isArray(r.content_classes) ? (r.content_classes as unknown[]).filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
+      createdAt: ts(r.created_at),
+    };
+  }
+  async listAttachments(conversationId: string, ownerId: string): Promise<ConversationAttachment[]> {
+    await this.getOwned(conversationId, ownerId);
+    const { rows } = await this.pool.query(
+      'SELECT * FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2 ORDER BY created_at ASC',
+      [conversationId, ownerId],
+    );
+    return rows.map((r) => ({
+      id: str(r.id),
+      conversationId: str(r.conversation_id),
+      ownerId: str(r.owner_id),
+      filename: str(r.filename),
+      mimeType: str(r.mime_type),
+      byteSize: Number(r.byte_size),
+      classification: (r.classification === 'workstream' ? 'workstream' : 'team') as AttachmentClassification,
+      textContent: str(r.text_content),
+      createdAt: ts(r.created_at),
+    }));
+  }
+  async createAttachment(a: Omit<ConversationAttachment, 'id' | 'createdAt'>): Promise<ConversationAttachment> {
+    const connect = (this.pool as { connect?: () => Promise<{ query(t: string, v?: unknown[]): Promise<{ rows: Row[] }>; release(): void }> }).connect;
+    if (typeof connect !== 'function') {
+      await this.getOwned(a.conversationId, a.ownerId);
+      const { rows: countRows } = await this.pool.query(
+        'SELECT count(*)::int AS cnt FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2',
+        [a.conversationId, a.ownerId],
+      );
+      if (Number(countRows[0]?.cnt ?? 0) >= MAX_ATTACHMENTS_PER_CONVERSATION) {
+        throw validationError(`At most ${MAX_ATTACHMENTS_PER_CONVERSATION} attachments are allowed per conversation`);
+      }
+      const id = randomUUID();
+      const { rows } = await this.pool.query(
+        'INSERT INTO conversation_attachments (id, conversation_id, owner_id, filename, mime_type, byte_size, classification, text_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+        [id, a.conversationId, a.ownerId, a.filename, a.mimeType, a.byteSize, a.classification, a.textContent],
+      );
+      const r = rows[0]!;
+      return { id: str(r.id), conversationId: str(r.conversation_id), ownerId: str(r.owner_id), filename: str(r.filename), mimeType: str(r.mime_type), byteSize: Number(r.byte_size), classification: (r.classification === 'workstream' ? 'workstream' : 'team') as AttachmentClassification, textContent: str(r.text_content), createdAt: ts(r.created_at) };
+    }
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      // Lock the parent conversation row to serialize concurrent attachment uploads.
+      const { rows: convRows } = await tx.query(
+        'SELECT id FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE',
+        [a.conversationId, a.ownerId],
+      );
+      if (!convRows[0]) throw notFound('Conversation not found');
+      const { rows: countRows } = await tx.query(
+        'SELECT count(*)::int AS cnt FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2',
+        [a.conversationId, a.ownerId],
+      );
+      if (Number(countRows[0]?.cnt ?? 0) >= MAX_ATTACHMENTS_PER_CONVERSATION) {
+        throw validationError(`At most ${MAX_ATTACHMENTS_PER_CONVERSATION} attachments are allowed per conversation`);
+      }
+      const id = randomUUID();
+      const { rows } = await tx.query(
+        'INSERT INTO conversation_attachments (id, conversation_id, owner_id, filename, mime_type, byte_size, classification, text_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+        [id, a.conversationId, a.ownerId, a.filename, a.mimeType, a.byteSize, a.classification, a.textContent],
+      );
+      await tx.query('COMMIT');
+      const r = rows[0]!;
+      return { id: str(r.id), conversationId: str(r.conversation_id), ownerId: str(r.owner_id), filename: str(r.filename), mimeType: str(r.mime_type), byteSize: Number(r.byte_size), classification: (r.classification === 'workstream' ? 'workstream' : 'team') as AttachmentClassification, textContent: str(r.text_content), createdAt: ts(r.created_at) };
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+  }
+  async deleteAttachment(conversationId: string, ownerId: string, attachmentId: string): Promise<void> {
+    await this.getOwned(conversationId, ownerId);
+    const res = await this.pool.query(
+      'DELETE FROM conversation_attachments WHERE id=$1 AND conversation_id=$2 AND owner_id=$3',
+      [attachmentId, conversationId, ownerId],
+    );
+    if ((res.rowCount ?? 0) === 0) throw notFound('Attachment not found');
   }
 }
 // Enqueue a request for async answering; returns the operation id.

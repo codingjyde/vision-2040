@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, formatModelLabel, type ApiClient, type Conversation, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
+import { ApiError, formatModelLabel, type ApiClient, type ContextUsage, type Conversation, type ConversationAttachmentMeta, type ConversationCompaction, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
 import { Markdown } from '../components/Markdown';
+import { SlashMenu, type SlashCommand } from '../components/SlashMenu';
 import { navigate } from '../router';
 import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
 import { reconcilePendingOperations } from '../realtime/reconcile';
@@ -175,6 +176,19 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [cancellingOpId, setCancellingOpId] = useState<string | null>(null);
+  const [compaction, setCompaction] = useState<ConversationCompaction | null>(null);
+  const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
+  const [attachments, setAttachments] = useState<ConversationAttachmentMeta[]>([]);
+  const [attachClass, setAttachClass] = useState<'team' | 'workstream'>('team');
+  const [dragOver, setDragOver] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [helpText, setHelpText] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const activeConvIdRef = useRef(conversationId);
+  useEffect(() => { activeConvIdRef.current = conversationId; }, [conversationId]);
+  const slashOpenRef = useRef(false);
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
   const [savedRequests, setSavedRequests] = useState<RequestRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
@@ -245,6 +259,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
 
   useEffect(() => {
     mounted.current = true;
+    setCompacting(false);
     let cancelled = false;
     void (async () => {
       try {
@@ -253,6 +268,9 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           setConversation(data.conversation);
           setResponses(data.responses);
           setSavedRequests(data.requests ?? []);
+          setCompaction(data.compaction ?? null);
+          setContextUsage(data.contextUsage ?? null);
+          setAttachments(data.attachments ?? []);
         }
       } catch (e) {
         if (!cancelled && mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
@@ -322,6 +340,15 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   // A failed request keeps its text in the composer so it can be retried
   // without retyping. The server assigns a new idempotency key per submit
   // unless one is supplied, so retrying sends the same draft afresh.
+  async function refreshContextUsage(targetConvId: string): Promise<void> {
+    try {
+      const data = await api.getConversation(targetConvId);
+      if (mounted.current && activeConvIdRef.current === targetConvId && data.contextUsage !== undefined) {
+        setContextUsage(data.contextUsage ?? null);
+      }
+    } catch { /* non-fatal */ }
+  }
+
   function promoteCompletedRequest(pendingId: string, response: ResponseRecord): void {
     const completed = pendingRef.current.find((p) => p.id === pendingId);
     if (completed) {
@@ -334,6 +361,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     setPending((current) => current.filter((p) => p.id !== pendingId));
     setResponses((current) => (current.some((r) => r.id === response.id) ? current : [...current, response]));
     setScrollToResponse((prev) => ({ id: response.id, seq: (prev?.seq ?? 0) + 1 }));
+    void refreshContextUsage(conversationId);
   }
 
   function restoreDraft(text: string): void {
@@ -566,11 +594,136 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     await sendPromptText(text);
   }
 
+  async function runCompact(): Promise<void> {
+    if (!api.compactConversation || compacting) return;
+    const targetConvId = conversationId;
+    setCompacting(true);
+    setError(null);
+    setHelpText(null);
+    try {
+      const result = await api.compactConversation(targetConvId);
+      if (!mounted.current || activeConvIdRef.current !== targetConvId) return;
+      setCompaction(result.compaction);
+      setContextUsage(result.contextUsage);
+      setHelpText('Context compacted. Earlier turns remain visible above.');
+    } catch (e) {
+      if (mounted.current && activeConvIdRef.current === targetConvId && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+    } finally {
+      if (mounted.current && activeConvIdRef.current === targetConvId) setCompacting(false);
+    }
+  }
+
+  function isAllowedTextFile(file: File): boolean {
+    if (file.type && (file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml' || file.type === 'application/javascript')) {
+      return true;
+    }
+    return /\.(txt|md|markdown|csv|tsv|json|xml|ya?ml|ts|tsx|js|jsx|mjs|cjs|py|sql|sh|css|html|log)$/i.test(file.name);
+  }
+
+  async function attachFile(file: File): Promise<void> {
+    if (!api.uploadAttachment) return;
+    if (!isAllowedTextFile(file)) { setError('Only UTF-8 text files (txt, md, csv, json, code) are supported.'); return; }
+    if (file.size > 256 * 1024) { setError('Attachment exceeds 256 KiB limit.'); return; }
+    const targetConvId = conversationId;
+    setError(null);
+    try {
+      const content = await file.text();
+      const created = await api.uploadAttachment(targetConvId, {
+        filename: file.name || 'pasted.txt',
+        mimeType: file.type || 'text/plain',
+        content,
+        classification: attachClass,
+      });
+      if (mounted.current && activeConvIdRef.current === targetConvId) {
+        setAttachments((cur) => [...cur, created]);
+        void refreshContextUsage(targetConvId);
+      }
+    } catch (e) {
+      if (mounted.current && activeConvIdRef.current === targetConvId && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+    }
+  }
+
+  async function removeAttachment(attachmentId: string): Promise<void> {
+    if (!api.deleteAttachment) return;
+    const targetConvId = conversationId;
+    setError(null);
+    try {
+      await api.deleteAttachment(targetConvId, attachmentId);
+      if (mounted.current && activeConvIdRef.current === targetConvId) {
+        setAttachments((cur) => cur.filter((a) => a.id !== attachmentId));
+        void refreshContextUsage(targetConvId);
+      }
+    } catch (e) {
+      if (mounted.current && activeConvIdRef.current === targetConvId && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+    }
+  }
+
+  const allSlashCommands: SlashCommand[] = [
+    { id: 'compact', trigger: '/compact', description: 'Summarise earlier turns into a checkpoint', disabled: compacting || maintenance },
+    { id: 'web', trigger: '/web', description: webSearchFlagEnabled ? `Toggle web search (${webSearchOptIn ? 'on' : 'off'})` : 'Web search is disabled by host admin', disabled: !webSearchFlagEnabled },
+    { id: 'new', trigger: '/new', description: 'Start a new conversation' },
+    { id: 'export', trigger: '/export', description: 'Export conversation as JSON' },
+    { id: 'help', trigger: '/help', description: 'Show commands and keyboard shortcuts' },
+  ];
+  const slashQuery = draft.startsWith('/') && !draft.includes('\n') && !draft.includes(' ') ? draft.toLowerCase() : null;
+  const visibleSlashCommands = slashQuery ? allSlashCommands.filter((c) => c.trigger.startsWith(slashQuery)) : [];
+  useEffect(() => { slashOpenRef.current = visibleSlashCommands.length > 0; }, [visibleSlashCommands.length]);
+
+  function executeSlashCommand(cmd: SlashCommand): void {
+    setDraft('');
+    setSlashIndex(0);
+    if (cmd.id === 'compact') { void runCompact(); return; }
+    if (cmd.id === 'web') {
+      if (webSearchFlagEnabled) {
+        setWebSearchOptIn((v) => !v);
+        setHelpText(`Web search turned ${!webSearchOptIn ? 'on' : 'off'} for the next message.`);
+      }
+      return;
+    }
+    if (cmd.id === 'new') { navigate('/'); return; }
+    if (cmd.id === 'export') { void exportConversation(); return; }
+    if (cmd.id === 'help') {
+      setHelpText('Commands: /compact, /web, /new, /export, /help · Shortcuts: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat, Esc stop generation.');
+    }
+  }
+
+  const stopRef = useRef(stopActiveGeneration);
+  useEffect(() => { stopRef.current = stopActiveGeneration; });
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        navigate('/');
+      } else if (e.key === 'Escape') {
+        if (e.defaultPrevented || slashOpenRef.current) return;
+        if (pendingRef.current.some((p) => !p.failed && p.operationId)) {
+          void stopRef.current();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || composerDisabled) return;
+    if (!text) return;
+    const exactCmd = allSlashCommands.find((c) => c.trigger === text.toLowerCase());
+    if (exactCmd) {
+      if (exactCmd.disabled) {
+        setHelpText(`${exactCmd.trigger} is currently unavailable: ${exactCmd.description}.`);
+        return;
+      }
+      executeSlashCommand(exactCmd);
+      return;
+    }
+    if (composerDisabled) return;
     setDraft('');
+    setHelpText(null);
     await sendPromptText(text);
   }
 
@@ -635,6 +788,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               <path d="m21 21-4.3-4.3" />
             </svg>
             <input
+              ref={searchInputRef}
               type="search"
               className="conv-search"
               aria-label="Search conversations"
@@ -827,6 +981,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                           ) : (
                             <div className="chat-user-wrap">
                               <div className="chat-user-actions">
+                                {req.createdAt ? <span className="chat-user-time">{formatClock(req.createdAt)}</span> : null}
                                 <button type="button" className="chat-action-btn" onClick={() => copyToComposer(req.text)}>Use</button>
                                 <button type="button" className="chat-action-btn" onClick={() => { setEditingRequestId(req.id); setEditDraft(req.text); }}>Edit</button>
                                 <CopyButton text={req.text} label="Copy request" />
@@ -847,6 +1002,11 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                           ) : null}
                         </div>
                         {resp ? <ResponseBubble response={resp} onRegenerate={() => void sendPromptText(req.text)} disabled={composerDisabled} /> : null}
+                        {compaction && compaction.throughRequestId === req.id ? (
+                          <div className="chat-compaction-divider" role="status">
+                            <span>Context compacted · {formatClock(compaction.createdAt)}</span>
+                          </div>
+                        ) : null}
                       </div>
                     );
                   });
@@ -899,36 +1059,134 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
             </div>
           </div>
 
-          <form className="conv-composer" onSubmit={(e) => void submit(e)}>
+          <form
+            className={`conv-composer${dragOver ? ' is-drag-over' : ''}`}
+            onSubmit={(e) => void submit(e)}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void attachFile(file);
+            }}
+          >
+            {visibleSlashCommands.length > 0 ? (
+              <SlashMenu
+                commands={visibleSlashCommands}
+                activeIndex={Math.min(slashIndex, visibleSlashCommands.length - 1)}
+                onHover={setSlashIndex}
+                onSelect={executeSlashCommand}
+              />
+            ) : null}
+            {helpText ? <p className="chat-help-notice" role="status">{helpText}</p> : null}
+            {attachments.length > 0 ? (
+              <div className="conv-attachments" aria-label="Conversation attachments">
+                {attachments.map((att) => (
+                  <span key={att.id} className="conv-attachment-chip">
+                    <span>{att.filename}</span>
+                    <span className="conv-attach-class">{att.classification}</span>
+                    <button
+                      type="button"
+                      className="conv-attach-remove"
+                      aria-label={`Remove ${att.filename}`}
+                      onClick={() => void removeAttachment(att.id)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
             <label htmlFor="composer" className="skip-link">Ask Erwin</label>
             <textarea
               id="composer"
               rows={2}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => { setDraft(e.target.value); setSlashIndex(0); }}
+              onPaste={(e) => {
+                const file = e.clipboardData.files?.[0];
+                if (file) { e.preventDefault(); void attachFile(file); }
+              }}
               onKeyDown={(e) => {
+                if (visibleSlashCommands.length > 0) {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIndex((i) => (i + 1) % visibleSlashCommands.length); return; }
+                  if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIndex((i) => (i - 1 + visibleSlashCommands.length) % visibleSlashCommands.length); return; }
+                  if (e.key === 'Escape') { e.preventDefault(); setDraft(''); return; }
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    const chosen = visibleSlashCommands[Math.min(slashIndex, visibleSlashCommands.length - 1)];
+                    if (chosen) {
+                      e.preventDefault();
+                      if (chosen.disabled) {
+                        setHelpText(`${chosen.trigger} is currently unavailable: ${chosen.description}.`);
+                      } else {
+                        executeSlashCommand(chosen);
+                      }
+                      return;
+                    }
+                  }
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
                 }
               }}
               disabled={composerDisabled}
-              placeholder="Ask about Vision 2040…"
+              placeholder="Ask about Vision 2040… (type / for commands)"
             />
             <div className="conv-composer-foot">
-              {(() => {
-                const latestServedModel = [...responses].reverse().find((r) => r.servingModel && r.servingModel !== 'none')?.servingModel ?? null;
-                const rawModel = latestServedModel ?? configuredModel;
-                const modelLabel = formatModelLabel(rawModel);
-                return modelLabel ? (
-                  <span className="conv-model-pill" title={rawModel ?? modelLabel} aria-label={`Model: ${modelLabel}`}>
-                    <span className="conv-model-dot" aria-hidden="true" />
-                    {modelLabel}
+              <div className="conv-attach-controls">
+                {(() => {
+                  const latestServedModel = [...responses].reverse().find((r) => r.servingModel && r.servingModel !== 'none')?.servingModel ?? null;
+                  const rawModel = latestServedModel ?? configuredModel;
+                  const modelLabel = formatModelLabel(rawModel);
+                  return modelLabel ? (
+                    <span className="conv-model-pill" title={rawModel ?? modelLabel} aria-label={`Model: ${modelLabel}`}>
+                      <span className="conv-model-dot" aria-hidden="true" />
+                      {modelLabel}
+                    </span>
+                  ) : (
+                    <span className="note conv-grounding">Enter sends. Shift + Enter adds a new line.</span>
+                  );
+                })()}
+                {contextUsage ? (
+                  <span
+                    className="conv-context-meter"
+                    title={`Context used: ${contextUsage.usedChars.toLocaleString()} / ${contextUsage.maxChars.toLocaleString()} chars (${contextUsage.turnCount} turns)`}
+                  >
+                    <span className="conv-context-bar" aria-hidden="true">
+                      <span
+                        className={`conv-context-fill${contextUsage.ratio >= 0.8 ? ' is-high' : ''}`}
+                        style={{ width: `${Math.min(100, Math.round(contextUsage.ratio * 100))}%` }}
+                      />
+                    </span>
+                    <span>{Math.round(contextUsage.ratio * 100)}%</span>
                   </span>
-                ) : (
-                  <span className="note conv-grounding">Enter sends. Shift + Enter adds a new line.</span>
-                );
-              })()}
+                ) : null}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".txt,.md,.markdown,.csv,.json,.ts,.tsx,.js,.py,text/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void attachFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <select
+                  className="conv-class-select"
+                  aria-label="Attachment classification"
+                  value={attachClass}
+                  onChange={(e) => setAttachClass(e.target.value === 'workstream' ? 'workstream' : 'team')}
+                >
+                  <option value="team">Team</option>
+                  <option value="workstream">Workstream</option>
+                </select>
+                <button type="button" className="chat-action-btn" onClick={() => fileInputRef.current?.click()} disabled={maintenance}>
+                  Attach
+                </button>
+              </div>
               <div className="conv-composer-right">
                 {webSearchFlagEnabled ? (
                   <label className="conv-web-toggle">

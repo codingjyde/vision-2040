@@ -5,10 +5,10 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release data model |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
-| Last Updated | 2026-12-22 |
+| Last Updated | 2026-12-27 |
 | Supersedes | None |
 
 See the [feature entities](spec.md#key-entities), [access rules](../../docs/repository-access.md), [retrieval design](retrieval-design.md) and [HTTP and worker contracts](contracts/interfaces.md). Identifiers below are logical names for the migration and TypeScript contracts.
@@ -22,6 +22,8 @@ See the [feature entities](spec.md#key-entities), [access rules](../../docs/repo
 | Document and IndexGeneration | Document ID, path, source blob and commit, status, version, class, workstream, retrieval mode, canonical or successor ID. Generation ID, verified Git head, extractor and embedding profile, checkpoint and activation state. | Git is authoritative. Paths and revisions are derived. Changes publish a verified generation transactionally. Keep retrieval eligibility and access scope with the current version. |
 | Chunk | Stable chunk ID, document revision and generation IDs, locator, lexical values, optional embedding, profile and availability. | Unique by generation and chunk ID. Store locators and derived search values with no document prose. Rehydrate from the exact Git blob after authorisation. |
 | Conversation and Message | Owner account ID, Mastra resource and thread IDs, Request ID, Response ID, role, text, timestamps, model ID and citation references. | Each conversation has one owner. PostgreSQL-backed Mastra memory with no automatic conversation expiry. User can view, export and delete their conversations. Persist citation IDs and source revisions separately from rendered links. Recheck source rights before using saved Responses or showing them in an approval Task. A protected Task projection excludes content the viewer cannot access. |
+| ConversationCompaction | ID, conversation ID, owner ID, `through_request_id`, `summary_text`, `serving_model`, `source_document_ids`, `created_at`. | Stores an immutable context-compaction checkpoint created via `/compact`. Keeps raw conversation history intact for UI and export. If the owner loses access to any document in `source_document_ids`, the checkpoint is skipped and must not leak revoked content into subsequent prompts. Deleted with its parent conversation. |
+| ConversationAttachment | ID, conversation ID, owner ID, filename, mime type, byte size, `classification` (`team` or `workstream`), `text_content`, `created_at`. | Owner-only and strictly scoped to the parent conversation. Capped at 256 KiB of UTF-8 text per attachment and 10 attachments per conversation. Treated as untrusted user-supplied context; excluded from external web search queries when egress policy forbids its classification. Deleted with its parent conversation. |
 | UserPreference and WorkstreamContext | Account-scoped preference keys and values, and scoped workstream context with its workstream end date. | Keep user preferences until the owner changes or deletes them. End workstream context when its workstream ends. Apply current document permissions to stored references. |
 | DecisionDraft and Approval | Draft ID, requester and human editor IDs, originating conversation and Request IDs, target path, branch, exact candidate revision, policy revision, state and optional PR reference. Approval has draft revision, ordered step, assigned actor, decision, authority reference and timestamp. | No authoritative text in PostgreSQL. One recorded decision per step for the candidate revision. Distinct reviewer and final approver, neither a requester nor editor. An edit clears prior approvals for the new revision. |
 | Task | Task ID, kind, assigned account, draft revision and step, status, due date and escalation marker. Links to the originating conversation projection. | One current Task per approval step and revision. Missing approved authority holds the draft pending. Notifications and escalations have unique event keys. |
@@ -46,3 +48,4 @@ Keep session lifetimes configurable without expiring conversation history. Expir
 | Version | Summary |
 |---|---|
 | 1.0.0 | Recorded first-release entities, constraints and the draft publication lifecycle. |
+| 1.0.1 | Added `ConversationCompaction` and `ConversationAttachment` entities for Wave 2 `/compact` and conversation-scoped attachments. |
