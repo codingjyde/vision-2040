@@ -5,7 +5,7 @@
 
 export type ErrorCategory =
   | 'unauthenticated' | 'forbidden' | 'not_found' | 'validation' | 'conflict'
-  | 'rate_limited' | 'provider_unavailable' | 'unavailable' | 'stale_revision' | 'internal';
+  | 'rate_limited' | 'provider_unavailable' | 'unavailable' | 'stale_revision' | 'cancelled' | 'internal';
 
 const STATUS_TO_CATEGORY: Record<number, ErrorCategory> = {
   401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 422: 'validation',
@@ -212,6 +212,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       );
     },
     getOperation: (id: string) => request<Operation>(`/api/operations/${encodeURIComponent(id)}`),
+    cancelOperation: (id: string) => request<{ id: string; status: 'failed'; errorCategory: 'cancelled' }>(`/api/operations/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     exportConversation: (id: string) => request<{ conversation: Conversation; responses: ResponseRecord[] }>(`/api/conversations/${encodeURIComponent(id)}/export`),
     deleteConversation: (id: string) => request<void>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     getFeatures: () => request<{ features: FeatureFlag[] }>('/api/features'),

@@ -108,10 +108,20 @@ which documents Erwin may use.
    `chatModel` from `GET /api/me`), each request and response provides a
    compact copy-to-clipboard button, the pane auto-scrolls to the bottom
    when a request is sent, incoming responses stream token-by-token into the
-   active Erwin reply bubble as Markdown (clearing partial text if the request
-   fails), and when a live response completes it scrolls so the whole response
-   is visible (or aligns the beginning of the response at the top of the pane
-   if it is taller than the visible area).
+   active Erwin reply bubble as Markdown with a subtle typing cursor
+   (respecting `prefers-reduced-motion`, clearing partial text if cancelled or
+   failed, and never fighting manual upward scrolling during streaming), and
+   when a live response completes it scrolls so the whole response is visible
+   (or aligns the beginning of the response at the top of the pane if it is
+   taller than the visible area).
+6. **Given** an active or completed conversation, **When** the user interacts
+   with chat controls, **Then** they can stop an active generation via a Stop
+   button (`POST /api/operations/:id/cancel`), retry a failed request or
+   regenerate a completed response, edit and resend a previous prompt or copy
+   it to the composer (creating a fresh request without rewriting audit
+   history), rename the conversation inline (with best-effort concise
+   auto-titling after the first reply), and copy fenced code blocks via a
+   header bar showing the optional language label.
 5. **Given** a multi-turn conversation, **When** the user sends a follow-up
    request, **Then** the worker sends a stable, append-only prompt prefix
    (static system instruction, followed by permission-checked prior turns

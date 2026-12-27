@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 
@@ -45,6 +45,47 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
+function CodeBlock({ language, code }: { language: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      return;
+    }
+    if (!mountedRef.current) return;
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => { if (mountedRef.current) setCopied(false); }, 1500);
+  };
+
+  return (
+    <div className="md-code-block">
+      <div className="md-code-head">
+        <span className="md-code-lang">{language}</span>
+        <button type="button" className="md-code-copy" onClick={handleCopy} aria-label="Copy code">
+          {copied ? '✓ Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 export function Markdown({ text }: { text: string }) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -61,6 +102,7 @@ export function Markdown({ text }: { text: string }) {
 
     // Fenced code block
     if (line.trimStart().startsWith('```')) {
+      const language = line.trimStart().slice(3).trim().split(/\s+/)[0] ?? '';
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trimStart().startsWith('```')) {
@@ -69,9 +111,7 @@ export function Markdown({ text }: { text: string }) {
       }
       if (i < lines.length) i++;
       blocks.push(
-        <pre key={`b-${bKey++}`}>
-          <code>{codeLines.join('\n')}</code>
-        </pre>,
+        <CodeBlock key={`b-${bKey++}`} language={language} code={codeLines.join('\n')} />,
       );
       continue;
     }

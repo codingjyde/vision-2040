@@ -10,6 +10,15 @@ import { enqueueJob } from '../worker/jobs.js';
 export interface ConversationGroup { id: string; ownerId: string; name: string; createdAt: string; updatedAt: string }
 export interface Conversation { id: string; ownerId: string; title: string; groupId?: string | null; createdAt: string }
 const MAX_GROUP_NAME_LENGTH = 80;
+const MAX_CONVERSATION_TITLE_LENGTH = 120;
+function normalizeTitlePatch(title: unknown): string {
+  if (typeof title !== 'string') throw validationError('title must be a string');
+  const trimmed = title.trim();
+  if (trimmed.length > MAX_CONVERSATION_TITLE_LENGTH) {
+    throw validationError(`title must be at most ${MAX_CONVERSATION_TITLE_LENGTH} characters`);
+  }
+  return trimmed;
+}
 function normalizeGroupName(name: unknown): string {
   if (typeof name !== 'string') throw validationError('Group name must be a string');
   const trimmed = name.trim();
@@ -51,6 +60,7 @@ export interface ConversationStore {
   getOperationById(id: string): Promise<OperationRecord | null>;
   operationForRequest?(requestId: string): Promise<OperationRecord | null>;
   updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence): Promise<void>;
+  cancelOperation?(id: string, ownerId: string): Promise<OperationRecord>;
   listResponses(conversationId: string, ownerId: string): Promise<ResponseRecord[]>;
   listRequests?(conversationId: string, ownerId: string): Promise<(RequestRecord & { status?: OperationRecord['status']; errorCategory?: string | null })[]>;
   deleteConversation(id: string, ownerId: string): Promise<void>;
@@ -59,6 +69,7 @@ export interface ConversationStore {
   renameGroup(id: string, ownerId: string, name: string): Promise<ConversationGroup>;
   deleteGroup(id: string, ownerId: string): Promise<void>;
   updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation>;
+  updateConversationTitleIfMatches?(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean>;
 }
 export class InMemoryConversationStore implements ConversationStore {
   conversations = new Map<string, Conversation>();
@@ -105,6 +116,14 @@ export class InMemoryConversationStore implements ConversationStore {
   async getOperationById(id: string) { return this.operations.get(id) ?? null; }
   async operationForRequest(requestId: string) { return [...this.operations.values()].find((o) => o.requestId === requestId) ?? null; }
   async updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence) { await this.checkFence(id, fence); const o = this.operations.get(id); if (!o) throw notFound('Operation not found'); assertNonTerminalTransition(o.status, patch.status); Object.assign(o, patch); }
+  async cancelOperation(id: string, ownerId: string): Promise<OperationRecord> {
+    const o = this.operations.get(id);
+    if (!o || o.ownerId !== ownerId) throw notFound('Operation not found');
+    if (o.status === 'completed' || o.status === 'failed') throw conflict(`Operation is already ${o.status} and cannot be cancelled`);
+    o.status = 'failed';
+    o.errorCategory = 'cancelled';
+    return { ...o };
+  }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); return [...this.responses.values()].filter((r) => r.conversationId === conversationId); }
   async listRequests(conversationId: string, ownerId: string) {
     await this.getOwned(conversationId, ownerId);
@@ -164,9 +183,7 @@ export class InMemoryConversationStore implements ConversationStore {
   async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
     const conv = this.conversations.get(id);
     if (!conv || conv.ownerId !== ownerId) throw notFound('Conversation not found');
-    if (patch.title !== undefined) {
-      if (typeof patch.title !== 'string') throw validationError('title must be a string');
-    }
+    const nextTitle = patch.title !== undefined ? normalizeTitlePatch(patch.title) : undefined;
     let nextGroupId: string | null | undefined;
     if (patch.groupId !== undefined) {
       nextGroupId = normalizeGroupIdPatch(patch.groupId);
@@ -175,9 +192,17 @@ export class InMemoryConversationStore implements ConversationStore {
         if (!group || group.ownerId !== ownerId) throw notFound('Conversation group not found');
       }
     }
-    if (patch.title !== undefined) conv.title = patch.title;
+    if (nextTitle !== undefined) conv.title = nextTitle;
     if (nextGroupId !== undefined) conv.groupId = nextGroupId;
     return { ...conv, groupId: conv.groupId ?? null };
+  }
+  async updateConversationTitleIfMatches(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean> {
+    const conv = this.conversations.get(id);
+    if (!conv || conv.ownerId !== ownerId) return false;
+    const normalized = normalizeTitlePatch(nextTitle);
+    if (conv.title !== expectedTitle) return false;
+    conv.title = normalized;
+    return true;
   }
 }
 // PG-gated sketch (migration 005). Used only with a real pool.
@@ -319,6 +344,16 @@ export class PgConversationStore implements ConversationStore {
     const res = await this.pool.query(nonTerminal ? 'UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND status NOT IN (\'completed\',\'failed\')' : 'UPDATE operations SET status=$2, error_category=$3, response_id=COALESCE($4, response_id), updated_at=now() WHERE id=$1 AND (status NOT IN (\'completed\',\'failed\') OR status = $2)', [id, next, patch.errorCategory ?? null, patch.responseId ?? null]);
     if (res.rowCount === 0) { const { rows: ex } = await this.pool.query('SELECT id FROM operations WHERE id=$1', [id]); throw ex[0] ? conflict(`Operation is already terminal and cannot move to ${next}`) : notFound('Operation not found'); }
   }
+  async cancelOperation(id: string, ownerId: string): Promise<OperationRecord> {
+    const { rows } = await this.pool.query(
+      "UPDATE operations SET status='failed', error_category='cancelled', updated_at=now() WHERE id=$1 AND owner_id=$2 AND status NOT IN ('completed','failed') RETURNING *",
+      [id, ownerId],
+    );
+    if (rows[0]) return mapOperation(rows[0]);
+    const { rows: ex } = await this.pool.query('SELECT status FROM operations WHERE id=$1 AND owner_id=$2', [id, ownerId]);
+    if (!ex[0]) throw notFound('Operation not found');
+    throw conflict(`Operation is already ${String(ex[0].status)} and cannot be cancelled`);
+  }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
   async listRequests(conversationId: string, ownerId: string) {
     await this.getOwned(conversationId, ownerId);
@@ -377,7 +412,7 @@ export class PgConversationStore implements ConversationStore {
   }
   async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
     const existing = await this.getOwned(id, ownerId);
-    if (patch.title !== undefined && typeof patch.title !== 'string') throw validationError('title must be a string');
+    const nextTitle = patch.title !== undefined ? normalizeTitlePatch(patch.title) : undefined;
     const nextGroupId = patch.groupId !== undefined ? normalizeGroupIdPatch(patch.groupId) : undefined;
     if (typeof nextGroupId === 'string') {
       const { rows: groupRows } = await this.pool.query('SELECT id FROM conversation_groups WHERE id=$1 AND owner_id=$2', [nextGroupId, ownerId]);
@@ -385,8 +420,8 @@ export class PgConversationStore implements ConversationStore {
     }
     const sets: string[] = [];
     const params: unknown[] = [id, ownerId];
-    if (patch.title !== undefined) {
-      params.push(patch.title);
+    if (nextTitle !== undefined) {
+      params.push(nextTitle);
       sets.push(`title=$${params.length}`);
     }
     if (nextGroupId !== undefined) {
@@ -406,6 +441,14 @@ export class PgConversationStore implements ConversationStore {
       if ((e as { code?: string }).code === '23503') throw notFound('Conversation group not found');
       throw e;
     }
+  }
+  async updateConversationTitleIfMatches(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean> {
+    const normalized = normalizeTitlePatch(nextTitle);
+    const res = await this.pool.query(
+      'UPDATE conversations SET title=$3, updated_at=now() WHERE id=$1 AND owner_id=$2 AND title=$4',
+      [id, ownerId, normalized, expectedTitle],
+    );
+    return (res.rowCount ?? 0) === 1;
   }
 }
 // Enqueue a request for async answering; returns the operation id.
