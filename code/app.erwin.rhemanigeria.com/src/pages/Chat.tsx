@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, type ApiClient, type Conversation, type ResponseRecord } from '../api/client';
+import { ApiError, type ApiClient, type Conversation, type ConversationGroup, type ResponseRecord } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
@@ -69,6 +69,8 @@ export function ResponseBubble({ response }: { response: ResponseRecord }) {
 
 export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient; conversationId: string; tasksUpdated?: boolean }) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [groups, setGroups] = useState<ConversationGroup[]>([]);
+  const [updatingGroup, setUpdatingGroup] = useState(false);
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +114,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
       }
     })();
     void api.getFeatures?.().then((d) => { if (mounted.current) setFeatures(Object.fromEntries(d.features.map((f) => [f.key, f.enabled]))); }).catch(() => { if (mounted.current) setFeaturesError(true); }); // keep features null (fail-closed) on error
+    void api.listConversationGroups?.().then((d) => { if (!cancelled && mounted.current) setGroups(d.groups); }).catch(() => undefined);
     const pendingTimers = timers.current;
     return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
   }, [api, conversationId]);
@@ -349,6 +352,20 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
   }
 
+  async function moveToGroup(nextGroupId: string) {
+    if (updatingGroup) return;
+    setUpdatingGroup(true);
+    setError(null);
+    try {
+      const updated = await api.updateConversation(conversationId, { groupId: nextGroupId || null });
+      if (mounted.current) setConversation(updated);
+    } catch (e) {
+      if (mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
+    } finally {
+      if (mounted.current) setUpdatingGroup(false);
+    }
+  }
+
   async function deleteConversation() {
     try {
       await api.deleteConversation(conversationId);
@@ -362,7 +379,24 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     <AppShell current="conversations" tasksUpdated={tasksUpdated}>
       <div className="panel advisor-panel">
         <h1>{conversation?.title || 'Conversation'}</h1>
-        <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+        <p style={{ marginTop: '1rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          {groups.length > 0 ? (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontWeight: 500 }}>
+              <span>Group</span>
+              <select
+                className="conv-move-select"
+                aria-label="Conversation group"
+                value={conversation?.groupId ?? ''}
+                disabled={updatingGroup}
+                onChange={(e) => void moveToGroup(e.target.value)}
+              >
+                <option value="">Ungrouped Conversations</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <button className="button secondary" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
           {confirmingDelete ? (
             <>

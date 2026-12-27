@@ -15,9 +15,14 @@ const sampleResponse: ResponseRecord = {
 
 function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
-    listConversations: vi.fn(async () => ({ conversations: [{ id: 'c1', ownerId: 'a', title: 'First chat', createdAt: 'now' }] })),
-    getConversation: vi.fn(async () => ({ conversation: { id: 'c1', ownerId: 'a', title: 'First chat', createdAt: 'now' }, responses: [sampleResponse] })),
-    createConversation: vi.fn(async () => ({ id: 'c2', ownerId: 'a', title: '', createdAt: 'now' })),
+    listConversations: vi.fn(async () => ({ conversations: [{ id: 'c1', ownerId: 'a', title: 'First chat', groupId: null, createdAt: 'now' }] })),
+    listConversationGroups: vi.fn(async () => ({ groups: [] })),
+    createConversationGroup: vi.fn(async (name: string) => ({ id: 'g1', ownerId: 'a', name, createdAt: 'now', updatedAt: 'now' })),
+    renameConversationGroup: vi.fn(async (id: string, name: string) => ({ id, ownerId: 'a', name, createdAt: 'now', updatedAt: 'now' })),
+    deleteConversationGroup: vi.fn(async () => undefined),
+    getConversation: vi.fn(async () => ({ conversation: { id: 'c1', ownerId: 'a', title: 'First chat', groupId: null, createdAt: 'now' }, responses: [sampleResponse] })),
+    createConversation: vi.fn(async () => ({ id: 'c2', ownerId: 'a', title: '', groupId: null, createdAt: 'now' })),
+    updateConversation: vi.fn(async (id: string, patch: { groupId?: string | null; title?: string }) => ({ id, ownerId: 'a', title: patch.title ?? 'First chat', groupId: patch.groupId ?? null, createdAt: 'now' })),
     sendRequest: vi.fn(async () => ({ status: 'queued', operationId: 'op1', requestId: 'req2' })),
     getOperation: vi.fn(async () => ({ id: 'op1', status: 'completed', response: { ...sampleResponse, id: 'resp2', text: 'Second answer.' } })),
     exportConversation: vi.fn(async () => ({ conversation: { id: 'c1', ownerId: 'a', title: 'First chat', createdAt: 'now' }, responses: [sampleResponse] })),
@@ -63,6 +68,135 @@ describe('Conversations list', () => {
     unmount();
     render(<ConversationsList api={fakeApi({ listConversations: vi.fn(async () => ({ conversations: [] })) })} />);
     expect(await screen.findByText(/No conversations yet/i)).toBeInTheDocument();
+  });
+
+  it('creates a conversation group via the inline form', async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    render(<ConversationsList api={api} />);
+    await screen.findByRole('link', { name: 'First chat' });
+    await user.click(screen.getByRole('button', { name: 'New conversation group' }));
+    await user.type(screen.getByLabelText('Group name'), 'Governance');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(api.createConversationGroup).toHaveBeenCalledWith('Governance');
+    expect(await screen.findByRole('button', { name: /^Governance\s+\d+$/ })).toBeInTheDocument();
+  });
+
+  it('renders grouped vs ungrouped conversations, hides blank conversations, collapses groups, and moves conversations', async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      listConversationGroups: vi.fn(async () => ({
+        groups: [{ id: 'g1', ownerId: 'a', name: 'Governance', createdAt: 'now', updatedAt: 'now' }],
+      })),
+      listConversations: vi.fn(async () => ({
+        conversations: [
+          { id: 'c1', ownerId: 'a', title: 'Charter review', groupId: 'g1', createdAt: 'now' },
+          { id: 'c2', ownerId: 'a', title: 'Campus plan', groupId: null, createdAt: 'now' },
+          { id: 'c3', ownerId: 'a', title: '   ', groupId: 'g1', createdAt: 'now' },
+        ],
+      })),
+    });
+    render(<ConversationsList api={api} />);
+    expect(await screen.findByRole('link', { name: 'Charter review' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Campus plan' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Untitled conversation' })).not.toBeInTheDocument();
+
+    // Collapse group hides its conversation link
+    const toggle = screen.getByRole('button', { name: /^Governance\s+\d+$/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Charter review' })).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(await screen.findByRole('link', { name: 'Charter review' })).toBeInTheDocument();
+
+    // Move ungrouped conversation into Governance
+    await user.selectOptions(screen.getByLabelText('Move Campus plan to group'), 'g1');
+    expect(api.updateConversation).toHaveBeenCalledWith('c2', { groupId: 'g1' });
+  });
+
+  it('renames a conversation group and displays inline 409 duplicate error', async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      listConversationGroups: vi.fn(async () => ({
+        groups: [
+          { id: 'g1', ownerId: 'a', name: 'Governance', createdAt: 'now', updatedAt: 'now' },
+          { id: 'g2', ownerId: 'a', name: 'Campuses', createdAt: 'now', updatedAt: 'now' },
+        ],
+      })),
+      renameConversationGroup: vi.fn(async (id: string, name: string) => {
+        if (name.toLowerCase() === 'campuses') {
+          throw new ApiError('conflict', 'A conversation group with that name already exists', 409);
+        }
+        return { id, ownerId: 'a', name, createdAt: 'now', updatedAt: 'now' };
+      }),
+    });
+    render(<ConversationsList api={api} />);
+    await screen.findByRole('button', { name: 'Rename group Governance' });
+    await user.click(screen.getByRole('button', { name: 'Rename group Governance' }));
+    const input = screen.getByLabelText('Rename Governance');
+    await user.clear(input);
+    await user.type(input, 'Campuses');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/already exists/i);
+
+    await user.clear(input);
+    await user.type(input, 'Leadership');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(api.renameConversationGroup).toHaveBeenLastCalledWith('g1', 'Leadership');
+    expect(await screen.findByRole('button', { name: /^Leadership\s+\d+$/ })).toBeInTheDocument();
+  });
+
+  it('deletes a conversation group after confirmation and returns conversations to ungrouped', async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      listConversationGroups: vi.fn(async () => ({
+        groups: [{ id: 'g1', ownerId: 'a', name: 'Governance', createdAt: 'now', updatedAt: 'now' }],
+      })),
+      listConversations: vi.fn(async () => ({
+        conversations: [{ id: 'c1', ownerId: 'a', title: 'Charter review', groupId: 'g1', createdAt: 'now' }],
+      })),
+    });
+    render(<ConversationsList api={api} />);
+    await screen.findByRole('button', { name: 'Delete group Governance' });
+    await user.click(screen.getByRole('button', { name: 'Delete group Governance' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete group Governance' }));
+    expect(api.deleteConversationGroup).toHaveBeenCalledWith('g1');
+    expect(await screen.findByText('No groups yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Charter review' })).toBeInTheDocument();
+  });
+
+  it('shows "No groups yet" and search "No matches" empty states', async () => {
+    const user = userEvent.setup();
+    render(<ConversationsList api={fakeApi()} />);
+    expect(await screen.findByText('No groups yet')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Search conversations'), 'zzzz-no-hit');
+    expect(await screen.findByText('No matches')).toBeInTheDocument();
+  });
+
+  it('still renders conversations when loading conversation groups fails', async () => {
+    const api = fakeApi({
+      listConversationGroups: vi.fn(async () => { throw new ApiError('unavailable', 'Groups unavailable', 503); }),
+    });
+    render(<ConversationsList api={api} />);
+    expect(await screen.findByRole('link', { name: 'First chat' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Groups unavailable/i);
+  });
+
+  it('suppresses raw error alerts on 401 when loading or starting a conversation', async () => {
+    const user = userEvent.setup();
+    const unauth = () => Promise.reject(new ApiError('unauthenticated', 'Authentication required', 401));
+    const { unmount } = render(<ConversationsList api={fakeApi({ listConversations: vi.fn(unauth) })} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    render(<ConversationsList api={fakeApi({ createConversation: vi.fn(unauth) })} />);
+    await screen.findByRole('link', { name: 'First chat' });
+    await user.type(screen.getByLabelText('Ask Erwin'), 'Hello Erwin');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -147,5 +281,18 @@ describe('Chat view', () => {
     await user.click(screen.getByRole('button', { name: 'Delete conversation' }));
     await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
     expect(api.deleteConversation).toHaveBeenCalledWith('c1');
+  });
+
+  it('moves the current conversation between groups via the group select', async () => {
+    const user = userEvent.setup();
+    const api = fakeApi({
+      listConversationGroups: vi.fn(async () => ({
+        groups: [{ id: 'g1', ownerId: 'a', name: 'Governance', createdAt: 'now', updatedAt: 'now' }],
+      })),
+    });
+    render(<ChatView api={api} conversationId="c1" />);
+    const select = await screen.findByLabelText('Conversation group');
+    await user.selectOptions(select, 'g1');
+    expect(api.updateConversation).toHaveBeenCalledWith('c1', { groupId: 'g1' });
   });
 });

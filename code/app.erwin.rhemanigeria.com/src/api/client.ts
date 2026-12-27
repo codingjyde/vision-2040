@@ -38,10 +38,19 @@ export interface Citation {
   locator: string | null;
 }
 
+export interface ConversationGroup {
+  id: string;
+  ownerId: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Conversation {
   id: string;
   ownerId: string;
   title: string;
+  groupId?: string | null;
   createdAt: string;
 }
 
@@ -65,7 +74,7 @@ export interface ResponseRecord {
 }
 
 export interface FeatureFlag { key: string; enabled: boolean }
-export interface Me { id: string; email: string; displayName: string | null; roles: string[]; workstreams: string[]; active: boolean; }
+export interface Me { id: string; email: string; displayName: string | null; avatarUrl?: string | null; roles: string[]; workstreams: string[]; active: boolean; }
 
 export interface Operation {
   id: string;
@@ -158,6 +167,22 @@ export function createApiClient(options: ApiClientOptions = {}) {
     createConversation: (title = '') => request<Conversation>('/api/conversations', {
       method: 'POST', body: JSON.stringify({ title }),
     }),
+    updateConversation: (id: string, patch: { groupId?: string | null; title?: string }) => request<Conversation>(
+      `/api/conversations/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+    listConversationGroups: () => request<{ groups: ConversationGroup[] }>('/api/conversation-groups'),
+    createConversationGroup: (name: string) => request<ConversationGroup>('/api/conversation-groups', {
+      method: 'POST', body: JSON.stringify({ name }),
+    }),
+    renameConversationGroup: (id: string, name: string) => request<ConversationGroup>(
+      `/api/conversation-groups/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ name }) },
+    ),
+    deleteConversationGroup: (id: string) => request<void>(
+      `/api/conversation-groups/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
     sendRequest: (conversationId: string, text: string, idempotencyKey?: string) => {
       const key = idempotencyKey ?? crypto.randomUUID();
       return request<{ status: string; operationId: string | null; requestId: string; replay?: boolean }>(

@@ -7,7 +7,21 @@ import { hashDetail } from '../common/audit.js';
 import type { JobStore } from '../worker/jobs.js';
 import { enqueueJob } from '../worker/jobs.js';
 
-export interface Conversation { id: string; ownerId: string; title: string; createdAt: string }
+export interface ConversationGroup { id: string; ownerId: string; name: string; createdAt: string; updatedAt: string }
+export interface Conversation { id: string; ownerId: string; title: string; groupId?: string | null; createdAt: string }
+const MAX_GROUP_NAME_LENGTH = 80;
+function normalizeGroupName(name: unknown): string {
+  if (typeof name !== 'string') throw validationError('Group name must be a string');
+  const trimmed = name.trim();
+  if (!trimmed) throw validationError('Group name is required');
+  if (trimmed.length > MAX_GROUP_NAME_LENGTH) throw validationError(`Group name must be at most ${MAX_GROUP_NAME_LENGTH} characters`);
+  return trimmed;
+}
+function normalizeGroupIdPatch(groupId: unknown): string | null {
+  if (groupId === null) return null;
+  if (typeof groupId !== 'string' || !groupId.trim()) throw validationError('groupId must be a non-empty string or null');
+  return requireUuid(groupId.trim(), 'groupId');
+}
 export interface CitedSource { documentId: string; workstream?: string | null; classification?: string | null }
 export interface RequestRecord { id: string; conversationId: string; ownerId?: string; idempotencyKey: string; text: string; createdAt: string; sources?: string[] }
 export interface ResponseRecord { id: string; requestId: string; conversationId: string; text: string; servingModel: string; citations: unknown[]; degraded: boolean; createdAt: string; servingTier?: 'default' | 'trusted' | 'unverified' | 'none' | null; whitelistRevision?: string | null }
@@ -38,14 +52,20 @@ export interface ConversationStore {
   updateOperation(id: string, patch: Partial<OperationRecord>, fence?: WriteFence): Promise<void>;
   listResponses(conversationId: string, ownerId: string): Promise<ResponseRecord[]>;
   deleteConversation(id: string, ownerId: string): Promise<void>;
+  listGroups(ownerId: string): Promise<ConversationGroup[]>;
+  createGroup(ownerId: string, name: string): Promise<ConversationGroup>;
+  renameGroup(id: string, ownerId: string, name: string): Promise<ConversationGroup>;
+  deleteGroup(id: string, ownerId: string): Promise<void>;
+  updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation>;
 }
 export class InMemoryConversationStore implements ConversationStore {
   conversations = new Map<string, Conversation>();
+  groups = new Map<string, ConversationGroup>();
   requests = new Map<string, RequestRecord>();
   responses = new Map<string, ResponseRecord>();
   operations = new Map<string, OperationRecord>();
-  async create(ownerId: string, title: string): Promise<Conversation> { const c: Conversation = { id: randomUUID(), ownerId, title, createdAt: new Date().toISOString() }; this.conversations.set(c.id, c); return c; }
-  async getOwned(id: string, ownerId: string): Promise<Conversation> { const c = this.conversations.get(id); if (!c || c.ownerId !== ownerId) throw notFound('Conversation not found'); return c; }
+  async create(ownerId: string, title: string): Promise<Conversation> { const c: Conversation = { id: randomUUID(), ownerId, title, groupId: null, createdAt: new Date().toISOString() }; this.conversations.set(c.id, c); return { ...c, groupId: null }; }
+  async getOwned(id: string, ownerId: string): Promise<Conversation> { const c = this.conversations.get(id); if (!c || c.ownerId !== ownerId) throw notFound('Conversation not found'); return { ...c, groupId: c.groupId ?? null }; }
   async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
     await this.getOwned(conversationId, ownerId);
     for (const r of this.requests.values()) if (r.conversationId === conversationId && r.idempotencyKey === idempotencyKey) return { request: r, replay: true };
@@ -74,7 +94,7 @@ export class InMemoryConversationStore implements ConversationStore {
     if (fence?.attemptToken && fence.jobStore) { const op = this.operations.get(operationId); const job = op?.operationKey ? await fence.jobStore.findByOperationKey(op.operationKey) : null; if (job) await fence.jobStore.complete(job.id, fence.attemptToken); } // propagate: a failed settle must not silently report completion
   }
   async getRequestById(requestId: string) { return this.requests.get(requestId) ?? null; }
-  async listOwned(ownerId: string) { return [...this.conversations.values()].filter((c) => c.ownerId === ownerId); }
+  async listOwned(ownerId: string) { return [...this.conversations.values()].filter((c) => c.ownerId === ownerId).map((c) => ({ ...c, groupId: c.groupId ?? null })); }
   async recordResponse(r: ResponseRecord) { this.responses.set(r.id, r); }
   async responseForRequest(requestId: string) { return [...this.responses.values()].find((r) => r.requestId === requestId) ?? null; }
   async responseById(responseId: string) { return this.responses.get(responseId) ?? null; }
@@ -91,12 +111,71 @@ export class InMemoryConversationStore implements ConversationStore {
     for (const [k, r] of this.responses) if (r.conversationId === id) this.responses.delete(k);
     for (const [k, o] of this.operations) if (o.conversationId === id) this.operations.delete(k);
   }
+  async listGroups(ownerId: string): Promise<ConversationGroup[]> {
+    return [...this.groups.values()]
+      .filter((g) => g.ownerId === ownerId)
+      .sort((a, b) => {
+        const al = a.name.toLowerCase(), bl = b.name.toLowerCase();
+        return al < bl ? -1 : al > bl ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      })
+      .map((g) => ({ ...g }));
+  }
+  async createGroup(ownerId: string, name: string): Promise<ConversationGroup> {
+    const clean = normalizeGroupName(name);
+    const lower = clean.toLowerCase();
+    for (const g of this.groups.values()) {
+      if (g.ownerId === ownerId && g.name.toLowerCase() === lower) throw conflict('A conversation group with that name already exists');
+    }
+    const now = new Date().toISOString();
+    const group: ConversationGroup = { id: randomUUID(), ownerId, name: clean, createdAt: now, updatedAt: now };
+    this.groups.set(group.id, group);
+    return { ...group };
+  }
+  async renameGroup(id: string, ownerId: string, name: string): Promise<ConversationGroup> {
+    const clean = normalizeGroupName(name);
+    const group = this.groups.get(id);
+    if (!group || group.ownerId !== ownerId) throw notFound('Conversation group not found');
+    const lower = clean.toLowerCase();
+    for (const g of this.groups.values()) {
+      if (g.id !== id && g.ownerId === ownerId && g.name.toLowerCase() === lower) throw conflict('A conversation group with that name already exists');
+    }
+    group.name = clean;
+    group.updatedAt = new Date().toISOString();
+    return { ...group };
+  }
+  async deleteGroup(id: string, ownerId: string): Promise<void> {
+    const group = this.groups.get(id);
+    if (!group || group.ownerId !== ownerId) throw notFound('Conversation group not found');
+    this.groups.delete(id);
+    for (const c of this.conversations.values()) {
+      if (c.ownerId === ownerId && c.groupId === id) c.groupId = null;
+    }
+  }
+  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
+    const conv = this.conversations.get(id);
+    if (!conv || conv.ownerId !== ownerId) throw notFound('Conversation not found');
+    if (patch.title !== undefined) {
+      if (typeof patch.title !== 'string') throw validationError('title must be a string');
+    }
+    let nextGroupId: string | null | undefined;
+    if (patch.groupId !== undefined) {
+      nextGroupId = normalizeGroupIdPatch(patch.groupId);
+      if (nextGroupId !== null) {
+        const group = this.groups.get(nextGroupId);
+        if (!group || group.ownerId !== ownerId) throw notFound('Conversation group not found');
+      }
+    }
+    if (patch.title !== undefined) conv.title = patch.title;
+    if (nextGroupId !== undefined) conv.groupId = nextGroupId;
+    return { ...conv, groupId: conv.groupId ?? null };
+  }
 }
 // PG-gated sketch (migration 005). Used only with a real pool.
 type Row = Record<string, unknown>;
 const ts = (v: unknown): string => v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : '';
 const str = (v: unknown): string => typeof v === 'string' ? v : '';
-const mapConversation = (r: Row): Conversation => ({ id: str(r.id), ownerId: str(r.owner_id), title: str(r.title), createdAt: ts(r.created_at) });
+const mapConversation = (r: Row): Conversation => ({ id: str(r.id), ownerId: str(r.owner_id), title: str(r.title), groupId: typeof r.group_id === 'string' && r.group_id ? r.group_id : null, createdAt: ts(r.created_at) });
+const mapConversationGroup = (r: Row): ConversationGroup => ({ id: str(r.id), ownerId: str(r.owner_id), name: str(r.name), createdAt: ts(r.created_at), updatedAt: ts(r.updated_at) });
 const citationDocumentIds = (v: unknown): string[] => { if (!Array.isArray(v)) return []; const ids: string[] = []; for (const c of v) { if (typeof c === 'string') ids.push(c); else if (c && typeof c === 'object' && typeof (c as { documentId?: unknown }).documentId === 'string') ids.push((c as { documentId: string }).documentId); } return [...new Set(ids)]; };
 const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), ...(typeof r.owner_id === 'string' ? { ownerId: str(r.owner_id) } : {}), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at), sources: citationDocumentIds(r.citations ?? r.response_citations) });
 const mapResponse = (r: Row): ResponseRecord => ({ id: str(r.id), requestId: str(r.request_id), conversationId: str(r.conversation_id), text: str(r.text), servingModel: str(r.serving_model), citations: Array.isArray(r.citations) ? r.citations : [], degraded: r.degraded === true, createdAt: ts(r.created_at), servingTier: (typeof r.serving_tier === 'string' && r.serving_tier ? r.serving_tier as NonNullable<ResponseRecord['servingTier']> : null), whitelistRevision: typeof r.whitelist_revision === 'string' && r.whitelist_revision ? r.whitelist_revision : null });
@@ -108,7 +187,7 @@ const mapOperation = (r: Row): OperationRecord => {
 };
 export class PgConversationStore implements ConversationStore {
   constructor(private readonly pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }> }) {}
-  async create(ownerId: string, title: string) { const id = randomUUID(); await this.pool.query('INSERT INTO conversations (id, owner_id, title) VALUES ($1,$2,$3)', [id, ownerId, title]); return { id, ownerId, title, createdAt: new Date().toISOString() }; }
+  async create(ownerId: string, title: string) { const id = randomUUID(); await this.pool.query('INSERT INTO conversations (id, owner_id, title) VALUES ($1,$2,$3)', [id, ownerId, title]); return { id, ownerId, title, groupId: null, createdAt: new Date().toISOString() }; }
   async getOwned(id: string, ownerId: string): Promise<Conversation> { const { rows } = await this.pool.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2', [id, ownerId]); if (!rows[0]) throw notFound('Conversation not found'); return mapConversation(rows[0]); }
   async createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[]) {
     await this.getOwned(conversationId, ownerId);
@@ -219,6 +298,76 @@ export class PgConversationStore implements ConversationStore {
   }
   async listResponses(conversationId: string, ownerId: string) { await this.getOwned(conversationId, ownerId); const { rows } = await this.pool.query('SELECT * FROM responses WHERE conversation_id=$1 ORDER BY created_at', [conversationId]); return rows.map(mapResponse); }
   async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }
+  async listGroups(ownerId: string): Promise<ConversationGroup[]> {
+    const { rows } = await this.pool.query('SELECT * FROM conversation_groups WHERE owner_id=$1 ORDER BY lower(name), id', [ownerId]);
+    return rows.map(mapConversationGroup);
+  }
+  async createGroup(ownerId: string, name: string): Promise<ConversationGroup> {
+    const clean = normalizeGroupName(name);
+    const id = randomUUID();
+    try {
+      const { rows } = await this.pool.query(
+        'INSERT INTO conversation_groups (id, owner_id, name) VALUES ($1,$2,$3) RETURNING *',
+        [id, ownerId, clean],
+      );
+      if (rows[0]) return mapConversationGroup(rows[0]);
+      const now = new Date().toISOString();
+      return { id, ownerId, name: clean, createdAt: now, updatedAt: now };
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') throw conflict('A conversation group with that name already exists');
+      throw e;
+    }
+  }
+  async renameGroup(id: string, ownerId: string, name: string): Promise<ConversationGroup> {
+    const clean = normalizeGroupName(name);
+    try {
+      const { rows } = await this.pool.query(
+        'UPDATE conversation_groups SET name=$3, updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING *',
+        [id, ownerId, clean],
+      );
+      if (!rows[0]) throw notFound('Conversation group not found');
+      return mapConversationGroup(rows[0]);
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') throw conflict('A conversation group with that name already exists');
+      throw e;
+    }
+  }
+  async deleteGroup(id: string, ownerId: string): Promise<void> {
+    const res = await this.pool.query('DELETE FROM conversation_groups WHERE id=$1 AND owner_id=$2', [id, ownerId]);
+    if ((res.rowCount ?? 0) === 0) throw notFound('Conversation group not found');
+  }
+  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
+    const existing = await this.getOwned(id, ownerId);
+    if (patch.title !== undefined && typeof patch.title !== 'string') throw validationError('title must be a string');
+    const nextGroupId = patch.groupId !== undefined ? normalizeGroupIdPatch(patch.groupId) : undefined;
+    if (typeof nextGroupId === 'string') {
+      const { rows: groupRows } = await this.pool.query('SELECT id FROM conversation_groups WHERE id=$1 AND owner_id=$2', [nextGroupId, ownerId]);
+      if (!groupRows[0]) throw notFound('Conversation group not found');
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [id, ownerId];
+    if (patch.title !== undefined) {
+      params.push(patch.title);
+      sets.push(`title=$${params.length}`);
+    }
+    if (nextGroupId !== undefined) {
+      params.push(nextGroupId);
+      sets.push(`group_id=$${params.length}`);
+    }
+    if (sets.length === 0) return existing;
+    sets.push('updated_at=now()');
+    try {
+      const { rows } = await this.pool.query(
+        `UPDATE conversations SET ${sets.join(', ')} WHERE id=$1 AND owner_id=$2 RETURNING *`,
+        params,
+      );
+      if (!rows[0]) throw notFound('Conversation not found');
+      return mapConversation(rows[0]);
+    } catch (e) {
+      if ((e as { code?: string }).code === '23503') throw notFound('Conversation group not found');
+      throw e;
+    }
+  }
 }
 // Enqueue a request for async answering; returns the operation id.
 export async function enqueueRequest(store: ConversationStore, jobs: JobStore, args: { conversationId: string; ownerId: string; requestId: string; idempotencyKey: string; correlationId: string }): Promise<OperationRecord> {

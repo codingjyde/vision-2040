@@ -274,7 +274,56 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     requireCsrf(req, account);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const conv = await deps.store.create(account.id, typeof body.title === 'string' ? body.title : '');
-    return reply.code(201).send({ id: conv.id, ownerId: conv.ownerId, title: conv.title, createdAt: conv.createdAt });
+    return reply.code(201).send({ id: conv.id, ownerId: conv.ownerId, title: conv.title, groupId: conv.groupId ?? null, createdAt: conv.createdAt });
+  });
+  app.patch('/api/conversations/:id', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'conversationId');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const patch: { groupId?: string | null; title?: string } = {};
+    if ('groupId' in body) patch.groupId = body.groupId as string | null;
+    if ('title' in body) patch.title = body.title as string;
+    const conv = await deps.store.updateConversation(id, account.id, patch);
+    return reply.send({ id: conv.id, ownerId: conv.ownerId, title: conv.title, groupId: conv.groupId ?? null, createdAt: conv.createdAt });
+  });
+  app.get('/api/conversation-groups', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req);
+    return reply.send({ groups: await deps.store.listGroups(account.id) });
+  });
+  app.post('/api/conversation-groups', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const group = await deps.store.createGroup(account.id, body.name as string);
+    return reply.code(201).send(group);
+  });
+  app.patch('/api/conversation-groups/:id', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'groupId');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const group = await deps.store.renameGroup(id, account.id, body.name as string);
+    return reply.send(group);
+  });
+  app.delete('/api/conversation-groups/:id', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'groupId');
+    await deps.store.deleteGroup(id, account.id);
+    return reply.code(204).send();
   });
   app.post('/api/conversations/:id/requests', async (req, reply) => {
     privateHeaders(req, reply);
