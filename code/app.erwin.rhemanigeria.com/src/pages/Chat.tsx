@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, formatModelLabel, type ApiClient, type ContextUsage, type Conversation, type ConversationAttachmentMeta, type ConversationCompaction, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
+import { ApiError, formatModelLabel, type ApiClient, type Citation, type ContextUsage, type Conversation, type ConversationAttachmentMeta, type ConversationCompaction, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { CitationChip } from '../components/CitationChip';
 import { Markdown } from '../components/Markdown';
 import { SlashMenu, type SlashCommand } from '../components/SlashMenu';
+import { SourcePreviewDrawer } from '../components/SourcePreviewDrawer';
+import { DraftActionDialog } from '../components/DraftActionDialog';
 import { navigate } from '../router';
 import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
 import { reconcilePendingOperations } from '../realtime/reconcile';
@@ -96,7 +98,21 @@ function safeHttpUrl(raw: string): string | null {
   }
 }
 
-export function ResponseBubble({ response, onRegenerate, disabled }: { response: ResponseRecord; onRegenerate?: () => void; disabled?: boolean }) {
+export function ResponseBubble({
+  response,
+  onRegenerate,
+  onSelectCitation,
+  onCreateDraft,
+  draftsEnabled,
+  disabled,
+}: {
+  response: ResponseRecord;
+  onRegenerate?: () => void;
+  onSelectCitation?: (citation: Citation) => void;
+  onCreateDraft?: (response: ResponseRecord) => void;
+  draftsEnabled?: boolean;
+  disabled?: boolean;
+}) {
   const withheldText = response.servingModel === 'none'
     ? 'No authorised source evidence was found for this question.'
     : 'This response is withheld because you no longer have access to its cited sources.';
@@ -113,14 +129,14 @@ export function ResponseBubble({ response, onRegenerate, disabled }: { response:
           <p className="chat-reply-text note">{displayText}</p>
         ) : (
           <div className="chat-reply-text">
-            <Markdown text={response.text} />
+            <Markdown text={response.text} citations={response.citations} onSelectCitation={onSelectCitation ? (c) => onSelectCitation(c) : undefined} />
           </div>
         )}
         {response.citations.length > 0 ? (
           <div className="chat-sources">
             <span className="note chat-sources-label">Sources:</span>
-            {response.citations.map((citation) => (
-              <CitationChip key={`${citation.documentId}-${citation.version ?? ''}`} citation={citation} />
+            {response.citations.map((citation, idx) => (
+              <CitationChip key={`${citation.documentId}-${citation.version ?? ''}`} citation={citation} index={idx + 1} onOpen={onSelectCitation} />
             ))}
           </div>
         ) : null}
@@ -149,6 +165,17 @@ export function ResponseBubble({ response, onRegenerate, disabled }: { response:
           {onRegenerate ? (
             <button type="button" className="chat-action-btn" onClick={onRegenerate} disabled={disabled}>
               Regenerate
+            </button>
+          ) : null}
+          {onCreateDraft && response.text && !response.withheld && response.servingModel !== 'none' ? (
+            <button
+              type="button"
+              className="chat-action-btn"
+              disabled={!draftsEnabled || disabled}
+              title={draftsEnabled ? 'Create a Decision Draft from this reply' : 'Decision drafts are currently disabled'}
+              onClick={() => onCreateDraft(response)}
+            >
+              Create Decision Draft
             </button>
           ) : null}
         </div>
@@ -184,6 +211,10 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [compacting, setCompacting] = useState(false);
   const [helpText, setHelpText] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [previewCitation, setPreviewCitation] = useState<Citation | null>(null);
+  const [draftTarget, setDraftTarget] = useState<{ requestId: string; title: string; content: string } | null>(null);
+  const overlayOpenRef = useRef(false);
+  useEffect(() => { overlayOpenRef.current = Boolean(previewCitation || draftTarget); }, [previewCitation, draftTarget]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeConvIdRef = useRef(conversationId);
@@ -210,6 +241,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const conversationsEnabled = features?.conversations_enabled === true;
   const sseEnabled = features?.sse_realtime === true;
   const webSearchFlagEnabled = features?.web_search === true;
+  const decisionDraftsEnabled = features?.decision_drafts === true;
   const composerDisabled = maintenance || !conversationsEnabled || sending;
   const sseAvailableRef = useRef(false);
   const connectionStateRef = useRef<'connecting' | 'open' | 'closed'>('connecting');
@@ -698,7 +730,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
         e.preventDefault();
         navigate('/');
       } else if (e.key === 'Escape') {
-        if (e.defaultPrevented || slashOpenRef.current) return;
+        if (e.defaultPrevented || slashOpenRef.current || overlayOpenRef.current) return;
         if (pendingRef.current.some((p) => !p.failed && p.operationId)) {
           void stopRef.current();
         }
@@ -1001,7 +1033,20 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                             </p>
                           ) : null}
                         </div>
-                        {resp ? <ResponseBubble response={resp} onRegenerate={() => void sendPromptText(req.text)} disabled={composerDisabled} /> : null}
+                        {resp ? (
+                          <ResponseBubble
+                            response={resp}
+                            onRegenerate={() => void sendPromptText(req.text)}
+                            onSelectCitation={(c) => setPreviewCitation(c)}
+                            onCreateDraft={(r) => setDraftTarget({
+                              requestId: r.requestId,
+                              title: (req.text.trim().slice(0, 80) || 'Decision Draft'),
+                              content: r.text ?? '',
+                            })}
+                            draftsEnabled={decisionDraftsEnabled}
+                            disabled={composerDisabled}
+                          />
+                        ) : null}
                         {compaction && compaction.throughRequestId === req.id ? (
                           <div className="chat-compaction-divider" role="status">
                             <span>Context compacted · {formatClock(compaction.createdAt)}</span>
@@ -1015,7 +1060,15 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                 return (
                   <>
                     {historical}
-                    {orphanResponses.map((r) => <ResponseBubble key={r.id} response={r} />)}
+                    {orphanResponses.map((r) => (
+                      <ResponseBubble
+                        key={r.id}
+                        response={r}
+                        onSelectCitation={(c) => setPreviewCitation(c)}
+                        onCreateDraft={(resp) => setDraftTarget({ requestId: resp.requestId, title: 'Decision Draft', content: resp.text ?? '' })}
+                        draftsEnabled={decisionDraftsEnabled}
+                      />
+                    ))}
                   </>
                 );
               })()}
@@ -1236,6 +1289,21 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           </form>
         </section>
       </div>
+      <SourcePreviewDrawer citation={previewCitation} api={api} onClose={() => setPreviewCitation(null)} />
+      {draftTarget ? (
+        <DraftActionDialog
+          open
+          conversationId={conversationId}
+          requestId={draftTarget.requestId}
+          initialTitle={draftTarget.title}
+          initialContent={draftTarget.content}
+          api={api}
+          onClose={() => setDraftTarget(null)}
+          onCreated={(info) => {
+            setHelpText(info.taskId ? `Decision draft created (${info.status}). Task ${info.taskId} added to Tasks.` : `Decision draft created (${info.status}).`);
+          }}
+        />
+      ) : null}
     </AppShell>
   );
 }

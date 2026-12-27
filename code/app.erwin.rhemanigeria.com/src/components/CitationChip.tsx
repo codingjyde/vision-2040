@@ -8,14 +8,25 @@ export function statusClass(status: string | null): string {
   return 'neutral';
 }
 
-export function CitationChip({ citation }: { citation: Citation }) {
+export function CitationChip({ citation, index, onOpen }: { citation: Citation; index?: number; onOpen?: (citation: Citation) => void }) {
+  const label = `${index !== undefined ? `[${index}] ` : ''}${citation.title}${citation.version ? ` · v${citation.version}` : ''}`;
   return (
     <span className="citation-chip">
       <span className={`status ${statusClass(citation.status)}`}>{citation.status ?? 'Status unknown'}</span>
-      <a href={sourceUrl(citation)} aria-label={`Source: ${citation.title}${citation.version ? `, version ${citation.version}` : ''}`}>
-        {citation.title}
-        {citation.version ? ` · v${citation.version}` : ''}
-      </a>
+      {onOpen ? (
+        <button
+          type="button"
+          className="citation-chip-btn"
+          aria-label={`Source: ${citation.title}${citation.version ? `, version ${citation.version}` : ''}`}
+          onClick={() => onOpen(citation)}
+        >
+          {label}
+        </button>
+      ) : (
+        <a href={sourceUrl(citation)} aria-label={`Source: ${citation.title}${citation.version ? `, version ${citation.version}` : ''}`}>
+          {label}
+        </a>
+      )}
     </span>
   );
 }

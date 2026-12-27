@@ -956,6 +956,103 @@ label { display: block; font-weight: 600; font-size: 0.8125rem; line-height: 18p
   border: 1px solid #E2E7EE;
   font-size: 0.78rem;
 }
+
+/* Wave 3: inline citations, source preview drawer, decision draft modal */
+.md-cite-ref {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.28rem;
+  margin: 0 0.08rem;
+  border: 1px solid #C8CED8;
+  border-radius: 4px;
+  background: #F0F4F9;
+  color: var(--primary);
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1.35;
+  vertical-align: super;
+  cursor: pointer;
+}
+.md-cite-ref:hover { background: #E1E8F2; border-color: var(--primary); }
+.citation-chip-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.source-drawer {
+  position: fixed;
+  top: 65px;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 92vw);
+  z-index: 40;
+  background: #FFFFFF;
+  border-left: 1px solid var(--outline-variant);
+  box-shadow: -8px 0 24px rgba(0, 31, 63, 0.1);
+  display: flex;
+  flex-direction: column;
+}
+.source-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--outline-variant);
+}
+.source-drawer-head h2 { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.source-drawer-close {
+  border: 1px solid #D5DAE2;
+  border-radius: 6px;
+  background: #FFFFFF;
+  color: var(--on-background);
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.source-drawer-body { padding: 1.1rem; overflow-y: auto; display: grid; gap: 0.75rem; }
+.source-drawer-meta { display: grid; gap: 0.45rem; font-size: 0.84rem; margin: 0; }
+.source-drawer-meta dt { font-size: 0.72rem; color: var(--on-surface-variant); text-transform: uppercase; letter-spacing: 0.04em; }
+.source-drawer-meta dd { margin: 0; word-break: break-word; }
+.draft-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 31, 63, 0.35);
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+.draft-modal {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #FFFFFF;
+  border-radius: 12px;
+  border: 1px solid var(--outline-variant);
+  box-shadow: 0 16px 40px rgba(0, 31, 63, 0.18);
+  padding: 1.15rem 1.25rem;
+  display: grid;
+  gap: 0.85rem;
+}
+.draft-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.draft-modal-head h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.draft-modal-form { display: grid; gap: 0.7rem; }
+.draft-modal-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
+.draft-modal-form label { display: grid; gap: 0.25rem; font-size: 0.8rem; font-weight: 500; }
+.draft-modal-form input, .draft-modal-form select, .draft-modal-form textarea {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #C8CED8;
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+.draft-modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
 .md-body blockquote { border-left: 3px solid #CBD5E1; padding-left: 0.8rem; color: var(--on-surface-variant); }
 .md-body hr { border: 0; border-top: 1px solid var(--outline-variant); margin: 0.25rem 0; }
 .md-body a { color: var(--primary); text-decoration: underline; }

@@ -5,7 +5,7 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release interface contracts |
-| Version | 1.0.9 |
+| Version | 1.0.10 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
 | Last Updated | 2026-12-27 |
@@ -31,7 +31,7 @@ These are the same-origin application and worker contracts for the [implementati
 | GET /api/operations/:id | Return status, wait information or the result of a previously accepted Request. | Only the owning account can resolve the operation. Filter citations and fragments under current permission using the same response filter as `GET /api/conversations/:id`. |
 | POST /api/operations/:id/cancel | Cancel an active (`queued` or `running`) operation. Return `200` with `{ id, status: 'failed', errorCategory: 'cancelled' }`, or `409` if already terminal (`completed` or `failed`). | Owner-only, CSRF-protected. Sets a durable cancelled state so the worker aborts its active provider call and cannot overwrite a cancelled operation with a completed response. Emits `response.failed` with `data: { errorCategory: 'cancelled' }`. |
 | GET /api/conversations/:id/export and DELETE /api/conversations/:id | Export owned Messages and visible sources, or delete the user's conversation and return 204. | Owner-only. Preserve document provenance references and required audit data under the data model. |
-| GET /api/sources/:documentId | Accept version and locator. Resolve approved current source or explicitly entitled historical source. | Access-checked source gateway. A URL alone grants no access. |
+| GET /api/sources/:documentId | Accept version and locator. Resolve approved current source or explicitly entitled historical source. Used by the in-app source preview side panel when clicking inline citation markers (`[1]`, `[2]`) or citation chips. | Access-checked source gateway. A URL alone grants no access. |
 | POST /api/conversations/:id/decision-drafts | Accept originating Request ID, confirmed draft content or proposal ID, and idempotency key. Return a draft and current approval status or Task ID. | Enabled after the retrieval gate. Server derives workstream, classification, allowed path and chain with the scoped policy. |
 | POST /api/tasks/:id/decisions | Accept expected draft revision, the step's permitted decision, a review comment and idempotency key. Return the resulting Task state. | Human action by the eligible assignee on the current revision. Stale revisions conflict. The requester or editor cannot approve. |
 | GET /health/live and GET /health/ready | Return minimal process and dependency health. | Keep dependency details and correlation logs on the operator surface. |
@@ -101,3 +101,4 @@ Ordinary job payloads reference records by ID. Do not include raw conversation, 
 | 1.0.7 | Switched `response.delta` to token-by-token text streaming (`{ sequence, chars, text }`, Option B) with live Markdown rendering and clear-on-failure behaviour; documented the mid-stream revocation trade-off and chunk splitting for PostgreSQL `NOTIFY`. |
 | 1.0.8 | Added Wave 1 contracts: `POST /api/operations/:id/cancel`, `PATCH /api/conversations/:id` title validation and best-effort auto-titling after the first reply, retry/regenerate, edit-and-resend / copy-to-composer, fenced code-block language header and copy button, and streaming cursor / non-fighting scroll UX. |
 | 1.0.9 | Added Wave 2 contracts: `/compact` (`POST /api/conversations/:id/compact`), `contextUsage` and `compaction` checkpoint invalidation on revocation, conversation-scoped attachments (`POST/DELETE /api/conversations/:id/attachments`) with explicit access classification, slash commands, request timestamps, permitted model switcher metadata, and keyboard shortcuts. |
+| 1.0.10 | Added Wave 3 contracts: clickable inline citations (`[1]`, `[2]`) linked to the access-checked source preview side panel (`GET /api/sources/:documentId`) and one-click `Create Decision Draft` action from an Erwin reply calling `POST /api/conversations/:id/decision-drafts` (requiring workstream and respecting the `decision_drafts` feature flag). |

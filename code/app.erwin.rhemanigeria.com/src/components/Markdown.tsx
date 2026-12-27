@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Citation } from '../api/client';
 
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  citations?: Citation[],
+  onSelectCitation?: (citation: Citation, index: number) => void,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const tokenRe = /(`[^`]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)\s]+\))/g;
+  const tokenRe = /(`[^`]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)\s]+\)|\[\d+\])/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -19,15 +25,34 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     if (token.startsWith('`') && token.endsWith('`')) {
       nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
-      nodes.push(<strong key={key}>{renderInline(token.slice(2, -2), key)}</strong>);
+      nodes.push(<strong key={key}>{renderInline(token.slice(2, -2), key, citations, onSelectCitation)}</strong>);
     } else if ((token.startsWith('*') && token.endsWith('*')) || (token.startsWith('_') && token.endsWith('_'))) {
-      nodes.push(<em key={key}>{renderInline(token.slice(1, -1), key)}</em>);
+      nodes.push(<em key={key}>{renderInline(token.slice(1, -1), key, citations, onSelectCitation)}</em>);
+    } else if (/^\[\d+\]$/.test(token) && citations && onSelectCitation) {
+      const n = Number(token.slice(1, -1));
+      const cited = n >= 1 && n <= citations.length ? citations[n - 1] : undefined;
+      if (cited) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className="md-cite-ref"
+            aria-label={`Citation ${n}: ${cited.title}`}
+            title={`${cited.title}${cited.version ? ` v${cited.version}` : ''}`}
+            onClick={() => onSelectCitation(cited, n)}
+          >
+            {token}
+          </button>,
+        );
+      } else {
+        nodes.push(token);
+      }
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
       if (linkMatch && SAFE_URL_RE.test(linkMatch[2])) {
         nodes.push(
           <a key={key} href={linkMatch[2]} target="_blank" rel="noreferrer noopener">
-            {renderInline(linkMatch[1], key)}
+            {renderInline(linkMatch[1], key, citations, onSelectCitation)}
           </a>,
         );
       } else {
@@ -86,7 +111,15 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   );
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({
+  text,
+  citations,
+  onSelectCitation,
+}: {
+  text: string;
+  citations?: Citation[];
+  onSelectCitation?: (citation: Citation, index: number) => void;
+}) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -127,7 +160,7 @@ export function Markdown({ text }: { text: string }) {
     const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line.trimStart());
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const content = renderInline(headingMatch[2], `h-${bKey}`);
+      const content = renderInline(headingMatch[2], `h-${bKey}`, citations, onSelectCitation);
       const key = `b-${bKey++}`;
       if (level === 1) blocks.push(<h1 key={key}>{content}</h1>);
       else if (level === 2) blocks.push(<h2 key={key}>{content}</h2>);
@@ -148,7 +181,7 @@ export function Markdown({ text }: { text: string }) {
       }
       blocks.push(
         <blockquote key={`b-${bKey++}`}>
-          <Markdown text={quoteLines.join('\n')} />
+          <Markdown text={quoteLines.join('\n')} citations={citations} onSelectCitation={onSelectCitation} />
         </blockquote>,
       );
       continue;
@@ -161,7 +194,7 @@ export function Markdown({ text }: { text: string }) {
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
         const itemText = lines[i].replace(/^\s*[-*+]\s+/, '');
         const key = `ul-${bKey}-${itemIdx++}`;
-        items.push(<li key={key}>{renderInline(itemText, key)}</li>);
+        items.push(<li key={key}>{renderInline(itemText, key, citations, onSelectCitation)}</li>);
         i++;
       }
       blocks.push(<ul key={`b-${bKey++}`}>{items}</ul>);
@@ -175,7 +208,7 @@ export function Markdown({ text }: { text: string }) {
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
         const itemText = lines[i].replace(/^\s*\d+[.)]\s+/, '');
         const key = `ol-${bKey}-${itemIdx++}`;
-        items.push(<li key={key}>{renderInline(itemText, key)}</li>);
+        items.push(<li key={key}>{renderInline(itemText, key, citations, onSelectCitation)}</li>);
         i++;
       }
       blocks.push(<ol key={`b-${bKey++}`}>{items}</ol>);
@@ -202,8 +235,8 @@ export function Markdown({ text }: { text: string }) {
       <p key={key}>
         {paraLines.flatMap((pl, plIdx) => (
           plIdx === 0
-            ? renderInline(pl, `${key}-${plIdx}`)
-            : [<br key={`${key}-br-${plIdx}`} />, ...renderInline(pl, `${key}-${plIdx}`)]
+            ? renderInline(pl, `${key}-${plIdx}`, citations, onSelectCitation)
+            : [<br key={`${key}-br-${plIdx}`} />, ...renderInline(pl, `${key}-${plIdx}`, citations, onSelectCitation)]
         ))}
       </p>,
     );
