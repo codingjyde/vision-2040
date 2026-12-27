@@ -41,7 +41,7 @@ export function validateReturnTo(raw: unknown): string {
   let url: URL;
   try { url = new URL(raw, 'http://local'); } catch { return '/dashboard'; }
   if (url.origin !== 'http://local') return '/dashboard';
-  return RETURN_TO_PREFIXES.some((prefix) => prefix.endsWith('/') ? raw.startsWith(prefix) : raw === prefix || raw.startsWith(prefix + '/')) ? raw : '/dashboard';
+  return RETURN_TO_PREFIXES.some((prefix) => prefix.endsWith('/') ? url.pathname.startsWith(prefix) : url.pathname === prefix || url.pathname.startsWith(prefix + '/')) ? raw : '/dashboard';
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthDeps): void {

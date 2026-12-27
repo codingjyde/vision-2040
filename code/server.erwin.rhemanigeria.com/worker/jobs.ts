@@ -45,7 +45,7 @@ export async function enqueueJob(store: JobStore, kind: string, operationKey: st
   return job;
 }
 
-export async function claimJob(store: JobStore, workerId: string, leaseSeconds = 60): Promise<Job | null> {
+export async function claimJob(store: JobStore, workerId: string, leaseSeconds = 120): Promise<Job | null> {
   const job = await store.claimNext(workerId, leaseSeconds);
   if (job && job.status === 'claimed' && !job.attemptToken) throw conflict('Claim returned without attempt token');
   return job;

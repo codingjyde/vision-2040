@@ -31,9 +31,12 @@ export class ApiError extends Error {
   }
 }
 
-export interface HostRoleGrant { id: string; role: string; workstream: string | null; documentType: string | null; active: boolean; }
+export interface HostRoleGrant {
+  id: string; role: string; workstream: string | null; documentType: string | null; active: boolean;
+  grantedBy?: string | null; grantedByLabel?: string | null; grantedAt?: string | null;
+}
 export interface HostUser {
-  id: string; googleEmail: string; active: boolean; createdAt: string;
+  id: string; googleEmail: string; displayName?: string | null; avatarUrl?: string | null; active: boolean; createdAt: string;
   lastLoginAt: string | null; lastActiveAt: string | null;
   suspendedAt: string | null; suspensionReason: string | null;
   roles: HostRoleGrant[];
@@ -105,6 +108,25 @@ export function deriveUserStatus(user: Pick<HostUser, 'active' | 'suspendedAt' |
   if (!user.active || user.suspendedAt !== null) return 'Suspended';
   if (user.lastLoginAt === null) return 'Invited / Pending';
   return 'Active';
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  contributor: 'Contributor',
+  decision_approver: 'Decision Approver',
+  host_admin: 'Host Admin',
+  team_member: 'Team Member',
+  workstream_contributor: 'Workstream Contributor',
+  workstream_lead: 'Workstream Lead',
+};
+
+export function formatRoleLabel(role: string): string {
+  const known = ROLE_LABELS[role];
+  if (known) return known;
+  return role
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part[0].toUpperCase() + part.slice(1))
+    .join(' ');
 }
 
 export function formatDateTime(iso: string | null): string {

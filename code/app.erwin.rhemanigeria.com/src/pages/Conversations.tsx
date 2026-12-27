@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, type ApiClient, type Conversation, type ConversationGroup } from '../api/client';
+import { ApiError, formatModelLabel, type ApiClient, type Conversation, type ConversationGroup } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
 import { navigate } from '../router';
@@ -11,6 +11,7 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [configuredModel, setConfiguredModel] = useState<string | null>(null);
 
   const [creatingGroupOpen, setCreatingGroupOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -43,6 +44,11 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    void api.getMe?.().then((me) => { if (!cancelled && me.chatModel) setConfiguredModel(me.chatModel); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [api]);
 
   async function startNew() {
     setSearch('');
@@ -443,7 +449,17 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
               placeholder="Ask Erwin anything about Vision 2040…"
             />
             <div className="conv-composer-foot">
-              <span className="note conv-grounding">Grounded in approved Vision 2040 sources</span>
+              {(() => {
+                const modelLabel = formatModelLabel(configuredModel);
+                return modelLabel ? (
+                  <span className="conv-model-pill" title={configuredModel ?? modelLabel} aria-label={`Model: ${modelLabel}`}>
+                    <span className="conv-model-dot" aria-hidden="true" />
+                    {modelLabel}
+                  </span>
+                ) : (
+                  <span className="note conv-grounding">Grounded in approved Vision 2040 sources</span>
+                );
+              })()}
               <button
                 className="conv-send-btn"
                 type="submit"

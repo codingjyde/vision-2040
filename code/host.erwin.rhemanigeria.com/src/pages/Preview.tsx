@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ApiError, formatDateTime, type ApiClient, type PreviewBase } from '../api/client';
-import { navigate } from '../router';
+import { ApiError, formatDateTime, formatRoleLabel, type ApiClient, type PreviewBase } from '../api/client';
+import { navigate, redirectToLogin } from '../router';
 import { PageHead } from '../components/ui';
 
 type Tab = 'dashboard' | 'tasks' | 'conversations';
@@ -49,7 +49,12 @@ export function PreviewPage({ api, id }: { api: ApiClient; id: string }) {
     const fetchTab = tab === 'dashboard' ? api.previewDashboard : tab === 'tasks' ? api.previewTasks : api.previewConversations;
     fetchTab(id).then(
       (res) => { if (!cancelled) { setData(res as unknown as Record<string, unknown>); setLoading(false); } },
-      (e: unknown) => { if (!cancelled) { setError(e instanceof ApiError ? e.message : 'Could not load preview.'); setLoading(false); } },
+      (e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 401) { redirectToLogin(); return; }
+        setError(e instanceof ApiError ? e.message : 'Could not load preview.');
+        setLoading(false);
+      },
     );
     return () => { cancelled = true; };
   }, [api, id, tab]);
@@ -93,7 +98,7 @@ export function PreviewPage({ api, id }: { api: ApiClient; id: string }) {
               {typeof base.openTaskCount === 'number' ? <><dt>Open task count</dt><dd>{base.openTaskCount}</dd></> : null}
             </dl>
             <h2>Roles</h2>
-            {base.roles?.length ? <ul>{base.roles.map((r) => <li key={r.id}>{r.role}{r.workstream ? ` (${r.workstream})` : ''}{r.documentType ? ` — ${r.documentType}` : ''}</li>)}</ul> : <p className="note">No active roles.</p>}
+            {base.roles?.length ? <ul>{base.roles.map((r) => <li key={r.id}>{formatRoleLabel(r.role)}{r.workstream ? ` (${r.workstream})` : ''}{r.documentType ? ` — ${r.documentType}` : ''}</li>)}</ul> : <p className="note">No active roles.</p>}
             <h2>Workstreams</h2>
             {base.workstreams?.length ? <ul>{base.workstreams.map((w) => <li key={w}>{w}</li>)}</ul> : <p className="note">No workstreams.</p>}
             {Array.isArray(data?.tasks) ? <><h2>Tasks</h2><KeyedList title="Tasks" items={data.tasks} /></> : null}

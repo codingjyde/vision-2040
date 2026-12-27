@@ -119,6 +119,9 @@ test('auth returnTo: validated, stored in pending, used on callback; invalid fal
   let id = await start('/auth/google?returnTo=%2Fusers');
   assert.equal(pending.peek(id)?.returnTo, '/users');
   assert.equal(await finish(id), '/users');
+  id = await start('/auth/google?returnTo=%2Fusers%3Fstatus%3Dinvited');
+  assert.equal(pending.peek(id)?.returnTo, '/users?status=invited');
+  assert.equal(await finish(id), '/users?status=invited');
   id = await start('/auth/google?returnTo=https%3A%2F%2Fevil.example');
   assert.equal(pending.peek(id)?.returnTo, undefined);
   id = await start('/auth/google?returnTo=%2F%2Fevil.example');

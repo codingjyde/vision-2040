@@ -88,7 +88,7 @@ test('InMemory suspend/reinstate return active-only roles', async () => {
 test('Pg tie-stable ordering: listUsers, listErrorEvents, listRoleHistory', async () => {
   const { pool, calls } = mockPool(() => ({ rows: [] }));
   const store = new PgHostAdminStore(pool);
-  await store.listUsers({}); assert.match(calls[0]!.sql, /ORDER BY a\.created_at, a\.id/);
+  await store.listUsers({}); assert.match(calls[0]!.sql, /ORDER BY a\.google_email, a\.id/);
   const mark = calls.length;
   await store.listErrorEvents({});
   const errCall = calls.slice(mark).find((c) => /ORDER BY occurred_at DESC, id DESC/.test(c.sql));

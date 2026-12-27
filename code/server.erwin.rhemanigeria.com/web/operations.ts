@@ -14,7 +14,7 @@ export function registerOperationRoutes(app: FastifyInstance, deps: Conversation
     let projected: unknown;
     if (response && op.status === 'completed') {
       const binding = deps.loadBinding ? await deps.loadBinding(account.id) : null;
-      const [first] = await filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never }, binding, (await deps.getGeneration?.()) ?? null, [response], async () => op.status === 'completed');
+      const [first] = await filterResponsesForAccount({ policy: deps.policy, getGeneration: deps.getGeneration, canRead: deps.canRead as never, allowUngroundedChat: deps.allowUngroundedChat === true }, binding, (await deps.getGeneration?.()) ?? null, [response], async () => op.status === 'completed');
       projected = first;
     }
     return reply.send({ id: op.id, status: op.status, ...(op.errorCategory ? { errorCategory: op.errorCategory } : {}), ...(projected ? { response: projected } : {}) });

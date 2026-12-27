@@ -35,10 +35,16 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener('popstate', onChange);
 }
 
+export function safeReturnTo(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/audit';
+  const pathname = raw.split(/[?#]/, 1)[0] ?? raw;
+  if (pathname === '/' || pathname === '/login' || pathname === '/login/') return '/audit';
+  return raw;
+}
+
 export function redirectToLogin(): void {
-  const path = window.location.pathname;
-  const safe = path.startsWith('/') && !path.startsWith('//') && path !== '/' && path !== '/login' ? path : '/audit';
-  window.location.assign(`/login?returnTo=${encodeURIComponent(safe)}`);
+  const current = window.location.pathname + window.location.search;
+  window.location.assign(`/login?returnTo=${encodeURIComponent(safeReturnTo(current))}`);
 }
 
 export function useRoute() {

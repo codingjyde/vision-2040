@@ -13,9 +13,18 @@ function stubApi(listError?: unknown): ApiClient {
 
 describe('access gate', () => {
   it('401 shows the sign-in screen', async () => {
+    window.history.replaceState({}, '', '/login');
     render(<AccessGate api={stubApi(new ApiError('unauthenticated', 'Authentication required', 401))}><p>shell</p></AccessGate>);
-    expect(await screen.findByText('Continue with Google')).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: 'Continue with Google' });
+    expect(link).toHaveAttribute('href', '/auth/google?returnTo=%2Faudit');
     expect(screen.getByText(/Erwin DevOps/)).toBeInTheDocument();
+  });
+
+  it('401 on a deep route preserves the current page in the sign-in link', async () => {
+    window.history.replaceState({}, '', '/users?status=invited');
+    render(<AccessGate api={stubApi(new ApiError('unauthenticated', 'Authentication required', 401))}><p>shell</p></AccessGate>);
+    const link = await screen.findByRole('link', { name: 'Continue with Google' });
+    expect(link).toHaveAttribute('href', '/auth/google?returnTo=%2Fusers%3Fstatus%3Dinvited');
   });
 
   it('403 shows access denied and does not show sign-in', async () => {

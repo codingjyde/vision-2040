@@ -5,12 +5,12 @@ import { UsersPage } from './Users';
 import { type ApiClient, type HostUser } from '../api/client';
 
 const user: HostUser = {
-  id: 'u1', googleEmail: 'ada@example.org', active: true, createdAt: '2026-01-02T10:00:00Z',
+  id: 'u1', googleEmail: 'ada@example.org', displayName: 'Ada Okafor', active: true, createdAt: '2026-01-02T10:00:00Z',
   lastLoginAt: '2026-01-03T10:00:00Z', lastActiveAt: '2026-01-04T10:00:00Z', suspendedAt: null, suspensionReason: null,
   roles: [{ id: 'g1', role: 'editor', workstream: null, documentType: null, active: true }],
 };
-const invited: HostUser = { ...user, id: 'u3', googleEmail: 'pending@example.org', lastLoginAt: null, lastActiveAt: null, roles: [] };
-const suspended: HostUser = { ...user, id: 'u2', googleEmail: 'bob@example.org', active: false, suspendedAt: '2026-02-01T10:00:00Z', lastLoginAt: '2026-01-05T10:00:00Z', roles: [] };
+const invited: HostUser = { ...user, id: 'u3', googleEmail: 'pending@example.org', displayName: null, lastLoginAt: null, lastActiveAt: null, roles: [] };
+const suspended: HostUser = { ...user, id: 'u2', googleEmail: 'bob@example.org', displayName: 'Bob Adeyemi', active: false, suspendedAt: '2026-02-01T10:00:00Z', lastLoginAt: '2026-01-05T10:00:00Z', roles: [] };
 
 function stubApi(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
@@ -24,10 +24,11 @@ describe('UsersPage', () => {
   it('renders rows with derived status, role chips, and screenshot column headers', async () => {
     render(<UsersPage api={stubApi()} />);
     expect(await screen.findByText('ada@example.org')).toBeInTheDocument();
+    expect(screen.getByText('Ada Okafor')).toBeInTheDocument();
     expect(screen.getAllByText('Invited / Pending').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Suspended').length).toBeGreaterThanOrEqual(2);
     const headers = screen.getAllByRole('columnheader');
-    expect(headers.map((h) => h.textContent)).toEqual(['User', 'Status', 'Last active', 'Actions']);
+    expect(headers.map((h) => h.textContent)).toEqual(['Name', 'Email', 'Status', 'Last active', 'Actions']);
   });
 
   it('applies search and status tab filters and shows the Next button', async () => {

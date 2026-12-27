@@ -41,9 +41,15 @@ const binding = (over: Partial<ServerBinding> = {}): ServerBinding => ({
   roleVersion: 1, currentRoleVersion: 1, ...over,
 });
 
-test('live policy is Proposed and fails closed', async () => {
+test('live policy is Approved and unapproved policies fail closed', async () => {
   const policy = await loadPolicy(join(repoRoot(), 'corpus', 'governance', 'erwin-access-policy.json'));
-  assert.throws(() => compileAbility(policy, binding()), (e: unknown) => e instanceof AppError && e.category === 'unavailable');
+  assert.equal(policy.status, 'Approved');
+  assert.ok(policy.approval_record);
+  assert.doesNotThrow(() => compileAbility(policy, binding()));
+  assert.throws(
+    () => compileAbility({ ...policy, status: 'Proposed', approval_record: null }, binding()),
+    (e: unknown) => e instanceof AppError && e.category === 'unavailable',
+  );
 });
 
 test('team_member reads team class, not workstream of another workstream', () => {

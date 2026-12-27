@@ -184,7 +184,8 @@ export function UsersPage({ api }: { api: ApiClient }) {
               <table className="users-table">
                 <thead>
                   <tr>
-                    <th scope="col">User</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Email</th>
                     <th scope="col" className="col-tight">Status</th>
                     <th scope="col" className="col-tight">Last active</th>
                     <th scope="col" className="col-tight numeric">Actions</th>
@@ -196,17 +197,21 @@ export function UsersPage({ api }: { api: ApiClient }) {
                     const lastCol = st === 'Invited / Pending'
                       ? `Invited ${formatDateTime(user.createdAt).slice(0, 11)}`
                       : formatDateTime(user.lastActiveAt ?? user.lastLoginAt);
+                    const displayName = user.displayName?.trim() ?? '';
                     return (
                       <tr key={user.id} onClick={() => navigate(`/users/${encodeURIComponent(user.id)}`)} style={{ cursor: 'pointer' }}>
                         <th scope="row">
-                          <button
-                            type="button"
-                            className="link-button users-cell-primary"
-                            onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
-                          >
-                            {user.googleEmail}
-                          </button>
+                          {displayName ? (
+                            <button
+                              type="button"
+                              className="link-button users-cell-primary"
+                              onClick={(e) => { e.stopPropagation(); navigate(`/users/${encodeURIComponent(user.id)}`); }}
+                            >
+                              {displayName}
+                            </button>
+                          ) : null}
                         </th>
+                        <td className="mono-cell">{user.googleEmail}</td>
                         <td className="col-tight"><StatusBadge status={st} /></td>
                         <td className="col-tight mono-cell">{lastCol}</td>
                         <td className="col-tight numeric">

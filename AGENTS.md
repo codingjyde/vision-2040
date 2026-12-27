@@ -182,6 +182,18 @@ Before making breaking changes:
 
 ---
 
+# Specifications Before Code
+
+Update the relevant specification documents under `specs/` before making code changes that alter behaviour, API contracts, data models, UI layouts, or operational configuration.
+
+1. Identify the affected spec files (such as `spec.md`, `contracts/interfaces.md`, `contracts/host-admin-api.md`, `retrieval-design.md`, or `data-model.md`).
+2. Update those specs to describe the intended behaviour before editing implementation files.
+3. Increment the spec patch version and add a concise revision history entry following [Document Versioning](#document-versioning).
+4. Mark temporary non-production development aids (such as environment flags disabled in production) explicitly so they are not confused with production requirements.
+5. If a code fix corrects a bug without changing specified behaviour (for example, a performance defect or typo), no spec change is required unless the specification should record the constraint.
+
+---
+
 # Document Versioning
 
 Unless instructed otherwise, every significant document is version controlled.

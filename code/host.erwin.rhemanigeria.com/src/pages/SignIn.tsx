@@ -1,4 +1,4 @@
-import { queryParam } from '../router';
+import { queryParam, safeReturnTo } from '../router';
 import { GateFrame } from '../components/chrome';
 
 const ERROR_COPY: Record<string, string> = {
@@ -9,8 +9,8 @@ const ERROR_COPY: Record<string, string> = {
 // Erwin Host sign-in, in the same gate card as the access states.
 export function SignIn() {
   const error = queryParam('error');
-  const rawReturn = queryParam('returnTo');
-  const returnTo = rawReturn && rawReturn.startsWith('/') && !rawReturn.startsWith('//') && rawReturn !== '/login' ? rawReturn : '/audit';
+  const rawReturn = queryParam('returnTo') ?? (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : null);
+  const returnTo = safeReturnTo(rawReturn);
   const message = error ? (ERROR_COPY[error] ?? 'Sign-in did not complete. Please try again.') : null;
   return (
     <GateFrame showHeader={false}>

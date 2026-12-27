@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
-  "status": "Proposed",
-  "approval_record": null,
+  "status": "Approved",
+  "approval_record": "corpus/decisions/0004-erwin-first-release-approval-authority.md",
   "default_effect": "deny",
   "identity": {
     "provider": "google_oidc",
