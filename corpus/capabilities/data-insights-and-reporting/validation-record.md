@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS07
 related_documents:
 - corpus/capabilities/data-insights-and-reporting/index.md

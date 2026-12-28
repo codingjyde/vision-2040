@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 1.0.1
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/sources/residency-curriculum/incoming/_Wealth-Transfer.pdf

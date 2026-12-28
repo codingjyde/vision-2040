@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS08
 related_documents:
 - corpus/capabilities/communications-branding-and-engagement/index.md

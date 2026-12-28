@@ -6,7 +6,7 @@ kind: document
 owner: Rhema Nigeria
 status: Draft
 version: 1.0.1
-classification: null
+classification: restricted
 workstream: null
 related_documents:
 - specs/001-system-architecture/spec.md

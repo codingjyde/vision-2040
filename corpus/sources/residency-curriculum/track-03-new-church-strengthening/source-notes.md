@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 1.0.0
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/sources/residency-curriculum/incoming/CPC-SH-eng-2015-v02-full-book-A4.pdf

@@ -5,7 +5,7 @@
 | Field | Detail |
 |---|---|
 | Document | Erwin first-release retrieval design |
-| Version | 1.0.1 |
+| Version | 1.0.2 |
 | Status | Draft |
 | Owner | Rhema Nigeria |
 | Last Updated | 2026-12-27 |
@@ -21,7 +21,7 @@ Use the [20-question acceptance set](retrieval-acceptance.md) to verify retrieva
 
 | File | Extraction | Citation locator |
 |---|---|---|
-| UTF-8 Markdown (.md) | Parse frontmatter and body separately. Preserve the heading tree, paragraphs, list items, table headings and row labels. Keep meaningful link text. Skip navigation, raw HTML, and fenced code in the first-release knowledge index. | Heading and line range |
+| UTF-8 Markdown (.md) | Parse frontmatter and body separately using a dependency-free YAML subset covering scalars, quoted strings, null, multi-line plain scalar continuations, folded/literal block scalars with chomping, nested mappings, inline lists with quote-aware splitting, and block sequences (including zero-indent sequences). Preserve the heading tree, paragraphs, list items, table headings and row labels. Keep meaningful link text. Skip navigation, raw HTML, and fenced code in the first-release knowledge index. | Heading and line range |
 | Text PDF (.pdf) | Use PDF.js page text and coordinates. Where the lightweight built-in parser extracts PDF objects/streams and `Tj`/`TJ` operators, use linear `O(N)` scanning rather than backtracking regular expressions to prevent CPU stalls on large documents. Group text in reading order within a page and retain row or column labels when the layout establishes their relationship. Flag pages with no usable text or an ambiguous layout for review. | 1-based physical PDF page, plus a heading when available |
 | Word (.docx) | Read the main OOXML document with headings, body paragraphs, lists and tables in document order. Extract visible insertions and omit deleted text, comments, headers and footers. Flag unresolved tracked changes for review before treating the document as approved guidance. | Heading and paragraph or table-row range |
 | PowerPoint (.pptx) | Read slides in presentation order. Extract visible titles, text boxes and tables. Exclude hidden slides and speaker notes. | 1-based slide number and title |
@@ -64,3 +64,4 @@ The release gate requires a passing acceptance set, including denied replays, ve
 |---|---|
 | 1.0.0 | Specified first-release formats, extraction, chunking, embedding profile, access-filtered ranking and index update behaviour. |
 | 1.0.1 | Recorded linear `O(N)` scanning requirement for PDF text/operator extraction to avoid quadratic regex backtracking. |
+| 1.0.2 | Recorded the expanded dependency-free YAML frontmatter subset (multi-line plain continuations, folded/literal block scalars with chomping, nested mappings, quote-aware inline lists, and block sequences including zero-indent sequences) for Markdown ingestion. |

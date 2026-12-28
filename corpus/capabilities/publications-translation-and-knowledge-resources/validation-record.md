@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS09
 related_documents:
 - corpus/capabilities/publications-translation-and-knowledge-resources/index.md

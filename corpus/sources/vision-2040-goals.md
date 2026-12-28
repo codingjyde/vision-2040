@@ -6,7 +6,7 @@ kind: document
 owner: Rhema Nigeria
 status: Approved
 version: 1.1.0
-classification: null
+classification: team
 workstream: null
 related_documents:
 - docs/conflict-register.md

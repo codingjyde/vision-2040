@@ -25,50 +25,248 @@ function scalar(raw: string): unknown {
 function inlineList(raw: string): unknown[] {
   const inner = raw.trim().slice(1, -1).trim();
   if (!inner) return [];
-  return inner.split(',').map((p) => scalar(p));
-}
-// Generic indentation-based parser for the subset above.
-export function parseYamlSubset(text: string): unknown {
-  const lines: string[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    if (!rawLine.trim() || rawLine.trim().startsWith('#')) continue;
-    lines.push(rawLine);
+  const parts: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  let depth = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
+        cur += inner[++i]!;
+      } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+        cur += inner[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '[') {
+      depth++;
+      cur += ch;
+    } else if (ch === ']') {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+    } else if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
   }
-  if (lines.length === 0) return null;
+  parts.push(cur);
+  return parts.map((p) => {
+    const t = p.trim();
+    return t.startsWith('[') && t.endsWith(']') ? inlineList(t) : scalar(t);
+  });
+}
+const isSequenceLine = (trimmed: string): boolean => trimmed === '-' || trimmed.startsWith('- ');
+const isQuotedScalar = (value: string): boolean =>
+  (value.startsWith('"') && value.endsWith('"') && value.length >= 2)
+  || (value.startsWith("'") && value.endsWith("'") && value.length >= 2);
+function hasUnquotedMappingColon(value: string): boolean {
+  let quote: '"' | "'" | null = null;
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < value.length) { i++; continue; }
+      if (quote === "'" && ch === "'" && value[i + 1] === "'") { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === ':' && depth === 0) {
+      const next = value[i + 1];
+      if (next === undefined || next === ' ' || next === '\t') return true;
+    }
+  }
+  return false;
+}
+const BLOCK_SCALAR_RE = /^([>|])([+-]?)(?:\s+#.*)?$/;
+
+function foldParagraphs(contentLines: string[]): string {
+  let out = '';
+  let pendingBlanks = 0;
+  let seenContent = false;
+  let prevMoreIndented = false;
+  for (const line of contentLines) {
+    if (line === '') {
+      pendingBlanks++;
+      continue;
+    }
+    const moreIndented = line.startsWith(' ') || line.startsWith('\t');
+    if (!seenContent) {
+      if (pendingBlanks > 0) out += '\n'.repeat(pendingBlanks);
+      out += line;
+      seenContent = true;
+    } else if (moreIndented || prevMoreIndented) {
+      out += '\n'.repeat(pendingBlanks + 1) + line;
+    } else if (pendingBlanks > 0) {
+      out += '\n'.repeat(pendingBlanks) + line;
+    } else {
+      out += ' ' + line;
+    }
+    prevMoreIndented = moreIndented;
+    pendingBlanks = 0;
+  }
+  return out;
+}
+
+function applyChomp(text: string, chomp: string, hadTrailingEmpty: number): string {
+  if (chomp === '-') return text.replace(/\n+$/, '');
+  if (chomp === '+') return text + (hadTrailingEmpty > 0 ? '\n'.repeat(hadTrailingEmpty) : (text.length > 0 ? '\n' : ''));
+  return text.length > 0 ? `${text}\n` : '';
+}
+
+// Generic indentation-based parser for frontmatter and binary catalogue YAML:
+// scalars, null, quoted strings, block/literal and folded scalars, multi-line
+// plain scalar continuations, block and inline lists, and nested mappings.
+export function parseYamlSubset(text: string): unknown {
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === '' && /\r?\n$/.test(text)) {
+    lines.pop();
+  }
   let pos = 0;
   const indentOf = (l: string) => l.length - l.trimStart().length;
+  const skipBlankAndComments = () => {
+    while (pos < lines.length) {
+      const t = lines[pos]!.trim();
+      if (!t || t.startsWith('#')) pos++;
+      else break;
+    }
+  };
+  const parseBlockScalar = (parentIndent: number, style: '>' | '|', chomp: string): string => {
+    const raw: string[] = [];
+    let contentIndent: number | null = null;
+    while (pos < lines.length) {
+      const line = lines[pos]!;
+      const t = line.trim();
+      if (t === '') {
+        raw.push('');
+        pos++;
+        continue;
+      }
+      const ind = indentOf(line);
+      if (ind <= parentIndent) break;
+      if (contentIndent === null) contentIndent = ind;
+      raw.push(line.slice(Math.min(contentIndent, line.length)));
+      pos++;
+    }
+    let trailingEmpty = 0;
+    while (raw.length > 0 && raw[raw.length - 1] === '') {
+      raw.pop();
+      trailingEmpty++;
+    }
+    if (raw.length === 0) {
+      return chomp === '+' ? '\n'.repeat(trailingEmpty) : '';
+    }
+    const body = style === '|' ? raw.join('\n') : foldParagraphs(raw);
+    return applyChomp(body, chomp, trailingEmpty + (raw.length > 0 ? 1 : 0));
+  };
+  const readPlainContinuation = (initial: string, keyIndent: number): string => {
+    let result = initial;
+    while (pos < lines.length) {
+      let look = pos;
+      let blanks = 0;
+      while (look < lines.length) {
+        const t = lines[look]!.trim();
+        if (!t || t.startsWith('#')) {
+          if (!t) blanks++;
+          look++;
+        } else {
+          break;
+        }
+      }
+      if (look >= lines.length) break;
+      const next = lines[look]!;
+      if (indentOf(next) > keyIndent) {
+        result += (blanks > 0 ? '\n'.repeat(blanks) : ' ') + next.trim();
+        pos = look + 1;
+      } else {
+        break;
+      }
+    }
+    return result;
+  };
+  skipBlankAndComments();
+  if (pos >= lines.length) return null;
   function parseBlock(minIndent: number): unknown {
+    skipBlankAndComments();
+    if (pos >= lines.length) return null;
     const first = lines[pos]!;
-    if (indentOf(first) < minIndent) return null;
-    if (first.trim().startsWith('- ')) {
+    const firstIndent = indentOf(first);
+    if (firstIndent < minIndent) return null;
+    if (isSequenceLine(first.trim())) {
       const arr: unknown[] = [];
-      while (pos < lines.length && indentOf(lines[pos]!) === indentOf(first) && lines[pos]!.trim().startsWith('- ')) {
-        const item = lines[pos]!.trim().slice(2).trim(); pos++;
-        if (item.includes(': ') || item.endsWith(':')) {
+      while (pos < lines.length) {
+        skipBlankAndComments();
+        if (pos >= lines.length) break;
+        const cur = lines[pos]!;
+        const curTrim = cur.trim();
+        if (indentOf(cur) !== firstIndent || !isSequenceLine(curTrim)) break;
+        const item = curTrim === '-' ? '' : curTrim.slice(2).trim(); pos++;
+        if (item === '') {
+          skipBlankAndComments();
+          arr.push(pos < lines.length && indentOf(lines[pos]!) > firstIndent ? parseBlock(indentOf(lines[pos]!)) : null);
+        } else if (item.startsWith('[')) {
+          arr.push(inlineList(item));
+        } else if (BLOCK_SCALAR_RE.test(item)) {
+          const m = BLOCK_SCALAR_RE.exec(item)!;
+          arr.push(parseBlockScalar(firstIndent, m[1] as '>' | '|', m[2] ?? ''));
+        } else if (hasUnquotedMappingColon(item)) {
           // list item that is a mapping: treat remainder as first key at virtual indent
-          lines.splice(pos, 0, ' '.repeat(indentOf(first) + 2) + item);
-          arr.push(parseBlock(indentOf(first) + 2));
-        } else if (item.startsWith('[')) arr.push(inlineList(item));
-        else arr.push(scalar(item));
+          lines.splice(pos, 0, ' '.repeat(firstIndent + 2) + item);
+          arr.push(parseBlock(firstIndent + 2));
+        } else {
+          arr.push(scalar(isQuotedScalar(item) ? item : readPlainContinuation(item, firstIndent)));
+        }
       }
       return arr;
     }
     const obj: Record<string, unknown> = {};
-    while (pos < lines.length && indentOf(lines[pos]!) >= minIndent && !lines[pos]!.trim().startsWith('- ')) {
-      const line = lines[pos]!; const ind = indentOf(line); const trimmed = line.trim();
+    while (pos < lines.length) {
+      skipBlankAndComments();
+      if (pos >= lines.length) break;
+      const line = lines[pos]!;
+      const ind = indentOf(line);
+      const trimmed = line.trim();
+      if (ind < minIndent || isSequenceLine(trimmed)) break;
       const ci = trimmed.indexOf(':');
       if (ci < 0) throw new Error(`Invalid YAML line: ${trimmed}`);
       const key = trimmed.slice(0, ci).trim();
       if (key in obj) throw new Error(`Duplicate YAML key: ${key}`);
       const rest = trimmed.slice(ci + 1).trim(); pos++;
       if (rest === '') {
-        obj[key] = pos < lines.length && indentOf(lines[pos]!) > ind ? parseBlock(ind + 1) : null;
-      } else if (rest.startsWith('[')) obj[key] = inlineList(rest);
-      else obj[key] = scalar(rest);
+        skipBlankAndComments();
+        if (pos < lines.length) {
+          const next = lines[pos]!;
+          const nextInd = indentOf(next);
+          if (nextInd > ind) obj[key] = parseBlock(nextInd);
+          else if (nextInd === ind && isSequenceLine(next.trim())) obj[key] = parseBlock(ind);
+          else obj[key] = null;
+        } else {
+          obj[key] = null;
+        }
+      } else if (BLOCK_SCALAR_RE.test(rest)) {
+        const m = BLOCK_SCALAR_RE.exec(rest)!;
+        obj[key] = parseBlockScalar(ind, m[1] as '>' | '|', m[2] ?? '');
+      } else if (rest.startsWith('[')) {
+        obj[key] = inlineList(rest);
+      } else {
+        obj[key] = scalar(isQuotedScalar(rest) ? rest : readPlainContinuation(rest, ind));
+      }
     }
     return obj;
   }
-  const result = parseBlock(indentOf(lines[0]!));
+  const result = parseBlock(indentOf(lines[pos]!));
+  skipBlankAndComments();
   if (pos < lines.length) throw new Error('Trailing unparsed YAML');
   return result;
 }

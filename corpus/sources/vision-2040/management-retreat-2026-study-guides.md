@@ -8,7 +8,7 @@ kind: document
 owner: Rhema Nigeria
 status: Draft
 version: 1.0.0
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/sources/vision-2040/index.md

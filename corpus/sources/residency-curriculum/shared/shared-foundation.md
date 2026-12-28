@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 1.0.1
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/guides/leadership-handbook/lg04-training-leadership-and-formation.md

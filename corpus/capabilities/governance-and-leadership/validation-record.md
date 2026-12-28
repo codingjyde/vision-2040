@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS01
 related_documents:
 - corpus/capabilities/governance-and-leadership/index.md

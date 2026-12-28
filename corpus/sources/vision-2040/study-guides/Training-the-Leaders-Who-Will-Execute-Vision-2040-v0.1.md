@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: '0.1'
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/sources/vision-2040/study-guides/index.md

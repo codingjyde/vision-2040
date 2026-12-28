@@ -7,7 +7,7 @@ kind: document
 owner: Vision 2040 PMO
 status: Draft
 version: 0.2.0
-classification: null
+classification: team
 workstream: WS05
 related_documents:
 - corpus/sources/workstreams-overview.md

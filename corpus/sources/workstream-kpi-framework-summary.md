@@ -6,7 +6,7 @@ kind: document
 owner: Vision 2040 PMO
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: null
 related_documents:
 - corpus/sources/vision-2040/Vision2040-Workstream-JD-KPI-Framework-v0.1.pdf

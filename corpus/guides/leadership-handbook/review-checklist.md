@@ -6,7 +6,7 @@ kind: document
 owner: Vision 2040 PMO
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: null
 related_documents: []
 approval_status: unapproved

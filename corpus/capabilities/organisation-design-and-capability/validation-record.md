@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS02
 related_documents:
 - corpus/capabilities/organisation-design-and-capability/index.md

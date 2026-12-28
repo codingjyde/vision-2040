@@ -6,7 +6,7 @@ kind: document
 owner: null
 status: Draft
 version: 0.1.0
-classification: null
+classification: team
 workstream: WS04
 related_documents:
 - corpus/capabilities/training-and-leadership-development/index.md
