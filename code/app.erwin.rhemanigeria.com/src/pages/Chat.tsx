@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, formatModelLabel, type ApiClient, type Citation, type ContextUsage, type Conversation, type ConversationAttachmentMeta, type ConversationCompaction, type ConversationGroup, type RequestRecord, type ResponseRecord } from '../api/client';
 import { AppShell } from '../components/chrome';
 import { Avatar } from '../components/Avatar';
+import { UserAvatar } from '../components/UserAvatar';
 import { CitationChip } from '../components/CitationChip';
 import { Markdown } from '../components/Markdown';
 import { SlashMenu, type SlashCommand } from '../components/SlashMenu';
@@ -10,8 +11,12 @@ import { DraftActionDialog } from '../components/DraftActionDialog';
 import { navigate } from '../router';
 import { connectEvents, conversationEventsUrl, type ErwinEvent } from '../realtime/events';
 import { reconcilePendingOperations } from '../realtime/reconcile';
+import { captureReadState, loadReadState, restoreReadState, saveReadState } from './read-state';
 
 export type PendingPhase = 'queued' | 'thinking' | 'streaming';
+
+type PendingBranchHandoff = { text: string; autoSend: boolean };
+const pendingBranchPrompts = new Map<string, PendingBranchHandoff>();
 
 interface PendingRequest {
   id: string;
@@ -105,6 +110,7 @@ export function ResponseBubble({
   onCreateDraft,
   draftsEnabled,
   disabled,
+  isLatest = true,
 }: {
   response: ResponseRecord;
   onRegenerate?: () => void;
@@ -112,18 +118,58 @@ export function ResponseBubble({
   onCreateDraft?: (response: ResponseRecord) => void;
   draftsEnabled?: boolean;
   disabled?: boolean;
+  isLatest?: boolean;
 }) {
   const withheldText = response.servingModel === 'none'
     ? 'No authorised source evidence was found for this question.'
     : 'This response is withheld because you no longer have access to its cited sources.';
   const displayText = response.withheld || response.text === null ? withheldText : response.text;
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const sourcesRef = useRef<HTMLDivElement | null>(null);
+  const uniqueCitations = (() => {
+    const seen = new Set<string>();
+    const out: { citation: Citation; index: number }[] = [];
+    for (let i = 0; i < response.citations.length; i++) {
+      const c = response.citations[i]!;
+      const key = `${c.documentId}\0${c.version ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ citation: c, index: i + 1 });
+    }
+    return out;
+  })();
+  const safeWebSources = (response.webSources ?? [])
+    .map((s) => ({ title: s.title, url: safeHttpUrl(s.url) }))
+    .filter((s): s is { title: string; url: string } => Boolean(s.url));
+  const totalSources = uniqueCitations.length + safeWebSources.length;
+
+  useEffect(() => {
+    if (!sourcesOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSourcesOpen(false);
+    };
+    const onPointer = (e: MouseEvent) => {
+      if (sourcesRef.current && !sourcesRef.current.contains(e.target as Node)) {
+        setSourcesOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onPointer);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onPointer);
+    };
+  }, [sourcesOpen]);
+
   return (
-    <div className="response chat-response" data-response-id={response.id}>
+    <div
+      className={`response chat-response${isLatest ? ' is-latest' : ''}${sourcesOpen ? ' has-sources-open' : ''}`}
+      data-response-id={response.id}
+    >
       <Avatar state="idle" size={32} />
       <div className="reply chat-reply">
         <p className="byline chat-byline">
           <span>Erwin</span>
-          {response.createdAt ? <span className="chat-time">{formatClock(response.createdAt)}</span> : null}
         </p>
         {response.withheld || response.text === null ? (
           <p className="chat-reply-text note">{displayText}</p>
@@ -132,39 +178,81 @@ export function ResponseBubble({
             <Markdown text={response.text} citations={response.citations} onSelectCitation={onSelectCitation ? (c) => onSelectCitation(c) : undefined} />
           </div>
         )}
-        {response.citations.length > 0 ? (
-          <div className="chat-sources">
-            <span className="note chat-sources-label">Sources:</span>
-            {response.citations.map((citation, idx) => (
-              <CitationChip key={`${citation.documentId}-${citation.version ?? ''}`} citation={citation} index={idx + 1} onOpen={onSelectCitation} />
-            ))}
-          </div>
-        ) : null}
-        {response.webSources && response.webSources.length > 0 ? (
-          <div className="chat-sources chat-web-sources">
-            <span className="note chat-sources-label">External web sources</span>
-            {response.webSources.map((source) => {
-              const safeUrl = safeHttpUrl(source.url);
-              if (!safeUrl) return null;
-              return (
-                <span key={safeUrl} className="citation-chip web-source-chip">
-                  <a href={safeUrl} target="_blank" rel="noreferrer noopener">
-                    {source.title || safeUrl}
-                  </a>
-                </span>
-              );
-            })}
-          </div>
-        ) : null}
         <div className="chat-response-foot">
-          <p className="note chat-model-note">
-            Serving model: {response.servingModel}
-            {response.degraded ? ' · Degraded response' : ''}
-          </p>
+          {response.createdAt ? <span className="chat-time">{formatClock(response.createdAt)}</span> : null}
+          {!response.withheld ? (
+            <div className="chat-sources-wrap" ref={sourcesRef}>
+              <button
+                type="button"
+                className="chat-copy-btn chat-sources-toggle"
+                title={totalSources > 0 ? `Sources (${totalSources}) & model` : 'Model details'}
+                aria-label="Sources and model details"
+                aria-expanded={sourcesOpen}
+                aria-haspopup="dialog"
+                onClick={() => setSourcesOpen((v) => !v)}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6" />
+                  <path d="M8 7.25V11" />
+                  <circle cx="8" cy="5" r="0.6" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              {sourcesOpen ? (
+                <div className="chat-sources-popover" role="dialog" aria-label="Sources and model details">
+                  <div className="chat-sources-popover-section">
+                    <p className="note chat-sources-popover-heading">Model</p>
+                    <p className="note chat-model-note">Serving model: {response.servingModel}</p>
+                  </div>
+                  {uniqueCitations.length > 0 ? (
+                    <div className="chat-sources-popover-section">
+                      <p className="note chat-sources-popover-heading">Repository sources</p>
+                      <div className="chat-sources-popover-list">
+                        {uniqueCitations.map(({ citation, index }) => (
+                          <CitationChip
+                            key={`${citation.documentId}-${citation.version ?? ''}`}
+                            citation={citation}
+                            index={index}
+                            onOpen={onSelectCitation ? (c) => {
+                              setSourcesOpen(false);
+                              onSelectCitation(c);
+                            } : undefined}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {safeWebSources.length > 0 ? (
+                    <div className="chat-sources-popover-section">
+                      <p className="note chat-sources-popover-heading">External web sources</p>
+                      <div className="chat-sources-popover-list">
+                        {safeWebSources.map((source) => (
+                          <span key={source.url} className="citation-chip web-source-chip">
+                            <a href={source.url} target="_blank" rel="noreferrer noopener">
+                              {source.title || source.url}
+                            </a>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {response.text && !response.withheld ? <CopyButton text={response.text} label="Copy response" /> : null}
           {onRegenerate ? (
-            <button type="button" className="chat-action-btn" onClick={onRegenerate} disabled={disabled}>
-              Regenerate
+            <button
+              type="button"
+              className="chat-copy-btn"
+              title="Regenerate response"
+              aria-label="Regenerate response"
+              onClick={onRegenerate}
+              disabled={disabled}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M13 8a5 5 0 1 1-1.46-3.54" />
+                <path d="M13 2.5v3h-3" />
+              </svg>
             </button>
           ) : null}
           {onCreateDraft && response.text && !response.withheld && response.servingModel !== 'none' ? (
@@ -237,12 +325,17 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const [features, setFeatures] = useState<Record<string, boolean> | null>(null); // null = not yet loaded: fail-closed
   const [featuresError, setFeaturesError] = useState(false);
   const [configuredModel, setConfiguredModel] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<{ displayName: string; avatarUrl: string | null } | null>(null);
+  const [queuedBranchPrompt, setQueuedBranchPrompt] = useState<string | null>(null);
   const maintenance = features?.maintenance_mode === true; // composer stays disabled while features === null
   const conversationsEnabled = features?.conversations_enabled === true;
   const sseEnabled = features?.sse_realtime === true;
   const webSearchFlagEnabled = features?.web_search === true;
   const decisionDraftsEnabled = features?.decision_drafts === true;
-  const composerDisabled = maintenance || !conversationsEnabled || sending;
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const isArchived = Boolean(conversation?.archivedAt);
+  const composerDisabled = maintenance || !conversationsEnabled || sending || isArchived;
   const sseAvailableRef = useRef(false);
   const connectionStateRef = useRef<'connecting' | 'open' | 'closed'>('connecting');
   const pollingRef = useRef(new Set<string>());
@@ -255,6 +348,9 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
   const chatBodyRef = useRef<HTMLDivElement | null>(null);
+  const restoredForConvRef = useRef<string | null>(null);
+  const branchScrollOverrideRef = useRef(false);
+  const saveScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scrollToBottomSeq, setScrollToBottomSeq] = useState(0);
   const [scrollToResponse, setScrollToResponse] = useState<{ id: string; seq: number } | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -303,6 +399,31 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
           setCompaction(data.compaction ?? null);
           setContextUsage(data.contextUsage ?? null);
           setAttachments(data.attachments ?? []);
+          let handoff: PendingBranchHandoff | null = pendingBranchPrompts.get(conversationId) ?? null;
+          try {
+            const stored = sessionStorage.getItem(`erwin:pendingPrompt:${conversationId}`);
+            if (!handoff && stored) {
+              try {
+                const parsed = JSON.parse(stored) as Partial<PendingBranchHandoff>;
+                if (typeof parsed.text === 'string') {
+                  handoff = { text: parsed.text, autoSend: parsed.autoSend === true };
+                }
+              } catch {
+                handoff = { text: stored, autoSend: true };
+              }
+            }
+          } catch { /* ignore storage errors */ }
+          if (handoff && !handoff.autoSend) {
+            pendingBranchPrompts.delete(conversationId);
+            try { sessionStorage.removeItem(`erwin:pendingPrompt:${conversationId}`); } catch { /* ignore storage errors */ }
+            if (handoff.text.trim()) setDraft(handoff.text);
+            branchScrollOverrideRef.current = true;
+            setScrollToBottomSeq((n) => n + 1);
+            requestAnimationFrame(() => document.getElementById('composer')?.focus());
+            setQueuedBranchPrompt(null);
+          } else {
+            setQueuedBranchPrompt(handoff && handoff.text.trim() ? handoff.text.trim() : null);
+          }
         }
       } catch (e) {
         if (!cancelled && mounted.current && !(e instanceof ApiError && e.category === 'unauthenticated')) setError(errorMessage(e));
@@ -311,10 +432,74 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     void api.getFeatures?.().then((d) => { if (mounted.current) setFeatures(Object.fromEntries(d.features.map((f) => [f.key, f.enabled]))); }).catch(() => { if (mounted.current) setFeaturesError(true); }); // keep features null (fail-closed) on error
     void api.listConversationGroups?.().then((d) => { if (!cancelled && mounted.current) setGroups(d.groups); }).catch(() => undefined);
     void api.listConversations?.().then((d) => { if (!cancelled && mounted.current) setAllConversations(d.conversations); }).catch(() => undefined);
-    void api.getMe?.().then((me) => { if (!cancelled && mounted.current && me.chatModel) setConfiguredModel(me.chatModel); }).catch(() => undefined);
+    void api.getMe?.().then((me) => {
+      if (cancelled || !mounted.current) return;
+      if (me.chatModel) setConfiguredModel(me.chatModel);
+      const name = me.displayName || me.email;
+      if (name) setCurrentUser({ displayName: name, avatarUrl: me.avatarUrl ?? null });
+    }).catch(() => undefined);
     const pendingTimers = timers.current;
     return () => { cancelled = true; mounted.current = false; pendingTimers.forEach(clearTimeout); timers.current = []; };
   }, [api, conversationId]);
+
+  // Restore last viewing position once per loaded conversation (branch handoff wins).
+  useEffect(() => {
+    restoredForConvRef.current = null;
+    branchScrollOverrideRef.current = false;
+    setArchiving(false);
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!conversation || conversation.id !== conversationId) return;
+    if (restoredForConvRef.current === conversationId) return;
+    const frame = requestAnimationFrame(() => {
+      const container = chatBodyRef.current;
+      if (!container) return;
+      restoredForConvRef.current = conversationId;
+      if (branchScrollOverrideRef.current) {
+        container.scrollTop = container.scrollHeight;
+        return;
+      }
+      const saved = loadReadState(conversationId);
+      if (saved) restoreReadState(container, saved);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [conversation, conversationId, savedRequests.length, responses.length]);
+
+  useEffect(() => {
+    const container = chatBodyRef.current;
+    if (!container) return;
+    const flush = () => {
+      if (restoredForConvRef.current !== conversationId) return;
+      saveReadState(conversationId, captureReadState(container));
+    };
+    const onScroll = () => {
+      if (restoredForConvRef.current !== conversationId) return;
+      if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current);
+      saveScrollTimerRef.current = setTimeout(flush, 350);
+    };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', flush);
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', flush);
+      if (saveScrollTimerRef.current) {
+        clearTimeout(saveScrollTimerRef.current);
+        saveScrollTimerRef.current = null;
+      }
+      flush();
+    };
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!queuedBranchPrompt || composerDisabled || !conversation || conversation.id !== conversationId) return;
+    const text = queuedBranchPrompt;
+    setQueuedBranchPrompt(null);
+    pendingBranchPrompts.delete(conversationId);
+    try { sessionStorage.removeItem(`erwin:pendingPrompt:${conversationId}`); } catch { /* ignore storage errors */ }
+    void sendPromptText(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedBranchPrompt, composerDisabled, conversation, conversationId]);
 
   // Confirmation retry: the server now persists the terminal state before
   // publishing, but a 'running' read or transient error can still race the
@@ -612,18 +797,77 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
   }
 
-  function copyToComposer(text: string): void {
-    setDraft(text);
-    document.getElementById('composer')?.focus();
+  async function branchFromRequest(
+    fromRequestId: string,
+    mode: 'inclusive' | 'before',
+    handoff?: PendingBranchHandoff,
+  ): Promise<boolean> {
+    if (typeof api.branchConversation !== 'function') return false;
+    setError(null);
+    try {
+      const { conversation: forked } = await api.branchConversation(conversationId, { fromRequestId, mode });
+      if (handoff) {
+        pendingBranchPrompts.set(forked.id, handoff);
+        try { sessionStorage.setItem(`erwin:pendingPrompt:${forked.id}`, JSON.stringify(handoff)); } catch { /* in-memory handoff remains intact */ }
+      }
+      navigate(`/conversations/${forked.id}`);
+      return true;
+    } catch (e) {
+      if (mounted.current) setError(errorMessage(e));
+      return false;
+    }
   }
 
   async function submitEditAndResend(event: React.FormEvent): Promise<void> {
     event.preventDefault();
     const text = editDraft.trim();
+    const targetRequestId = editingRequestId;
     if (!text || composerDisabled) return;
+    if (targetRequestId && typeof api.branchConversation === 'function') {
+      const ok = await branchFromRequest(targetRequestId, 'before', { text, autoSend: true });
+      if (ok && mounted.current) {
+        setEditingRequestId(null);
+        setEditDraft('');
+      }
+      return;
+    }
     setEditingRequestId(null);
     setEditDraft('');
     await sendPromptText(text);
+  }
+
+  async function regenerateLatestResponse(requestId: string, promptText: string): Promise<void> {
+    if (composerDisabled) return;
+    if (typeof api.regenerateRequest !== 'function') {
+      await sendPromptText(promptText);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    const localPendingId = crypto.randomUUID();
+    const prevResponses = responses;
+    setResponses((current) => current.filter((r) => r.requestId !== requestId));
+    setPending((current) => [...current, { id: localPendingId, text: promptText, operationId: null, serverRequestId: requestId, phase: 'queued' }]);
+    setScrollToBottomSeq((n) => n + 1);
+    try {
+      const accepted = await api.regenerateRequest(conversationId, requestId);
+      if (!mounted.current) return;
+      if (accepted.operationId) {
+        setPending((current) => current.map((p) => p.id === localPendingId ? { ...p, operationId: accepted.operationId, serverRequestId: accepted.requestId } : p));
+        if (!pollingRef.current.has(localPendingId)) {
+          pollingRef.current.add(localPendingId);
+          void poll(accepted.operationId, localPendingId, 0);
+        }
+      }
+    } catch (e) {
+      if (mounted.current) {
+        setPending((current) => current.filter((p) => p.id !== localPendingId));
+        setResponses(prevResponses);
+        setError(errorMessage(e));
+      }
+    } finally {
+      if (mounted.current) setSending(false);
+    }
   }
 
   async function runCompact(): Promise<void> {
@@ -788,6 +1032,23 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
     }
   }
 
+  async function toggleArchive() {
+    if (!conversation || archiving) return;
+    const targetConvId = conversationId;
+    setArchiving(true);
+    setError(null);
+    try {
+      const updated = await api.updateConversation(targetConvId, { archived: !isArchived });
+      if (!mounted.current) return;
+      if (activeConvIdRef.current === updated.id) setConversation(updated);
+      setAllConversations((cur) => cur.map((c) => (c.id === updated.id ? updated : c)));
+    } catch (e) {
+      if (mounted.current && activeConvIdRef.current === targetConvId) setError(errorMessage(e));
+    } finally {
+      if (mounted.current && activeConvIdRef.current === targetConvId) setArchiving(false);
+    }
+  }
+
   async function deleteConversation() {
     try {
       await api.deleteConversation(conversationId);
@@ -799,10 +1060,14 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
 
   const currentGroup = conversation?.groupId ? groups.find((g) => g.id === conversation.groupId) ?? null : null;
   const searchQuery = sidebarSearch.trim().toLowerCase();
-  const startedConversations = allConversations.filter((c) => c.title.trim().length > 0);
+  const startedConversations = allConversations.filter((c) => c.title.trim().length > 0 && !c.archivedAt);
+  const archivedConversations = allConversations.filter((c) => c.title.trim().length > 0 && Boolean(c.archivedAt));
   const visibleSidebar = searchQuery
     ? startedConversations.filter((c) => c.title.toLowerCase().includes(searchQuery))
     : startedConversations;
+  const visibleArchived = searchQuery
+    ? archivedConversations.filter((c) => c.title.toLowerCase().includes(searchQuery))
+    : archivedConversations;
   const groupIds = new Set(groups.map((g) => g.id));
   const ungroupedSidebar = visibleSidebar.filter((c) => !c.groupId || !groupIds.has(c.groupId));
 
@@ -908,6 +1173,37 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               </div>
             )}
           </section>
+
+          {visibleArchived.length > 0 ? (
+            <section className="conv-side-group conv-archived-section" aria-labelledby="chat-archived-heading">
+              <button
+                type="button"
+                className="conv-group-toggle"
+                aria-expanded={archivedOpen}
+                onClick={() => setArchivedOpen((v) => !v)}
+              >
+                <span aria-hidden="true">{archivedOpen ? '▾' : '▸'}</span>
+                <h2 id="chat-archived-heading" className="conv-archived-heading">Archived</h2>
+                <span className="conv-group-count">{visibleArchived.length}</span>
+              </button>
+              {archivedOpen ? (
+                <ul className="conv-list">
+                  {visibleArchived.map((c) => (
+                    <li key={c.id}>
+                      <a
+                        className={`conv-list-link${c.id === conversationId ? ' is-active' : ''}`}
+                        href={`/conversations/${encodeURIComponent(c.id)}`}
+                        aria-current={c.id === conversationId ? 'page' : undefined}
+                        onClick={(e) => { e.preventDefault(); navigate(`/conversations/${encodeURIComponent(c.id)}`); }}
+                      >
+                        {c.title}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
         </aside>
 
         <section className="conv-main chat-main">
@@ -921,7 +1217,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               ) : null}
               {renamingTitle ? (
                 <form className="chat-rename-form" onSubmit={(e) => void saveConversationTitle(e)}>
-                  <label htmlFor="chat-rename-input" className="skip-link">Conversation title</label>
+                  <label htmlFor="chat-rename-input" className="sr-only">Conversation title</label>
                   <input
                     id="chat-rename-input"
                     type="text"
@@ -939,6 +1235,15 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               ) : (
                 <>
                   <h1>{conversation?.title || 'Conversation'}</h1>
+                  {conversation?.parentConversationId ? (
+                    <a
+                      href={`/conversations/${conversation.parentConversationId}`}
+                      className="chat-branch-origin"
+                      onClick={(e) => { e.preventDefault(); navigate(`/conversations/${conversation.parentConversationId}`); }}
+                    >
+                      Branched from: {allConversations.find((c) => c.id === conversation.parentConversationId)?.title || 'Parent conversation'}
+                    </a>
+                  ) : null}
                   <button
                     type="button"
                     className="chat-action-btn"
@@ -965,15 +1270,67 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                   ))}
                 </select>
               ) : null}
-              <button className="button secondary chat-head-btn" type="button" onClick={() => void exportConversation()}>Export as JSON</button>
-              {confirmingDelete ? (
-                <>
-                  <button className="button chat-head-btn" type="button" onClick={() => void deleteConversation()}>Confirm delete</button>
-                  <button className="button secondary chat-head-btn" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
-                </>
-              ) : (
-                <button className="button secondary chat-head-btn" type="button" onClick={() => setConfirmingDelete(true)}>Delete conversation</button>
-              )}
+              <button
+                className="button secondary chat-head-btn chat-icon-btn"
+                type="button"
+                aria-label="Export as JSON"
+                title="Export as JSON"
+                onClick={() => void exportConversation()}
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 2.5v7.5" />
+                  <path d="M5.25 7.25 8 10l2.75-2.75" />
+                  <path d="M2.5 11.5v1.25a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11.5" />
+                </svg>
+              </button>
+              <button
+                className="button secondary chat-head-btn chat-icon-btn"
+                type="button"
+                aria-label={isArchived ? 'Unarchive' : 'Archive'}
+                title={isArchived ? 'Unarchive conversation' : 'Archive conversation'}
+                disabled={archiving || maintenance}
+                onClick={() => void toggleArchive()}
+              >
+                {isArchived ? (
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
+                    <path d="M3 5.5v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-7" />
+                    <path d="M8 11V7.5" />
+                    <path d="M6.25 9.25 8 7.5l1.75 1.75" />
+                  </svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
+                    <path d="M3 5.5v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-7" />
+                    <path d="M8 7.5V11" />
+                    <path d="M6.25 9.25 8 11l1.75-1.75" />
+                  </svg>
+                )}
+              </button>
+              {isArchived ? (
+                confirmingDelete ? (
+                  <>
+                    <button className="button chat-head-btn" type="button" onClick={() => void deleteConversation()}>Confirm delete</button>
+                    <button className="button secondary chat-head-btn" type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+                  </>
+                ) : (
+                  <button
+                    className="button secondary chat-head-btn chat-icon-btn"
+                    type="button"
+                    aria-label="Delete conversation"
+                    title="Delete conversation"
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2.5 4h11" />
+                      <path d="M6 2.5h4" />
+                      <path d="M3.5 4l.75 9a1 1 0 0 0 1 1h5.5a1 1 0 0 0 1-1l.75-9" />
+                      <path d="M6.5 7v4" />
+                      <path d="M9.5 7v4" />
+                    </svg>
+                  </button>
+                )
+              ) : null}
             </div>
           </div>
 
@@ -983,17 +1340,30 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
             {featuresError ? <p role="alert" className="chat-notice">Could not load feature status. Features are disabled until this loads.</p> : null}
             {maintenance && !featuresError ? <p role="alert" className="chat-notice">Maintenance mode: the app is read-only. Mutations are blocked.</p> : null}
             {!conversationsEnabled ? <p role="alert" className="chat-notice">New requests are disabled.</p> : null}
+            {isArchived ? (
+              <div role="status" className="chat-notice chat-archived-banner">
+                <span>This conversation is archived and read-only.</span>
+                <button
+                  type="button"
+                  className="chat-action-btn"
+                  disabled={archiving || maintenance}
+                  onClick={() => void toggleArchive()}
+                >
+                  Unarchive
+                </button>
+              </div>
+            ) : null}
 
             <div className="thread chat-thread" aria-live="polite">
               {(() => {
                 const responseByReq = new Map(responses.map((r) => [r.requestId, r]));
                 const pendingReqIds = new Set(pending.map((p) => p.serverRequestId).filter((v): v is string => !!v));
-                const historical = savedRequests
-                  .filter((req) => !pendingReqIds.has(req.id))
-                  .map((req) => {
+                const visibleSaved = savedRequests.filter((req) => !pendingReqIds.has(req.id));
+                const historical = visibleSaved.map((req, idx) => {
+                    const isLastRequest = idx === visibleSaved.length - 1 && pending.length === 0;
                     const resp = responseByReq.get(req.id);
                     return (
-                      <div key={req.id} className="chat-turn">
+                      <div key={req.id} className="chat-turn" data-request-id={req.id}>
                         <div className="pending-request">
                           {editingRequestId === req.id ? (
                             <form className="chat-edit-form" onSubmit={(e) => void submitEditAndResend(e)}>
@@ -1011,14 +1381,50 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                               </div>
                             </form>
                           ) : (
-                            <div className="chat-user-wrap">
-                              <div className="chat-user-actions">
-                                {req.createdAt ? <span className="chat-user-time">{formatClock(req.createdAt)}</span> : null}
-                                <button type="button" className="chat-action-btn" onClick={() => copyToComposer(req.text)}>Use</button>
-                                <button type="button" className="chat-action-btn" onClick={() => { setEditingRequestId(req.id); setEditDraft(req.text); }}>Edit</button>
-                                <CopyButton text={req.text} label="Copy request" />
+                            <div className="chat-user-row">
+                              <div className="chat-user-col">
+                                <p className="byline chat-byline chat-user-byline">
+                                  <span>{currentUser?.displayName ?? 'You'}</span>
+                                </p>
+                                <p className="request chat-user-msg">{req.text}</p>
+                                <div className="chat-user-meta">
+                                  {req.createdAt ? <span className="chat-time">{formatClock(req.createdAt)}</span> : null}
+                                  <div className="chat-user-actions">
+                                    {isLastRequest ? (
+                                      <button
+                                        type="button"
+                                        className="chat-copy-btn"
+                                        title="Edit prompt"
+                                        aria-label="Edit prompt"
+                                        onClick={() => { setEditingRequestId(req.id); setEditDraft(req.text); }}
+                                      >
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                          <path d="M11.5 2.5a1.5 1.5 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3 8-8Z" />
+                                        </svg>
+                                      </button>
+                                    ) : null}
+                                    {typeof api.branchConversation === 'function' && !isLastRequest ? (
+                                      <button
+                                        type="button"
+                                        className="chat-copy-btn"
+                                        title="Branch from here"
+                                        aria-label="Branch from here"
+                                        onClick={() => void branchFromRequest(req.id, 'inclusive', { text: req.text, autoSend: false })}
+                                      >
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                          <circle cx="4.5" cy="3.5" r="1.5" />
+                                          <circle cx="4.5" cy="12.5" r="1.5" />
+                                          <circle cx="11.5" cy="5.5" r="1.5" />
+                                          <path d="M4.5 5v6" />
+                                          <path d="M11.5 7c0 2.5-2.5 3.5-7 3.5" />
+                                        </svg>
+                                      </button>
+                                    ) : null}
+                                    <CopyButton text={req.text} label="Copy request" />
+                                  </div>
+                                </div>
                               </div>
-                              <p className="request chat-user-msg">{req.text}</p>
+                              <UserAvatar label={currentUser?.displayName ?? 'You'} avatarUrl={currentUser?.avatarUrl} size={32} />
                             </div>
                           )}
                           {req.status === 'failed' && !resp ? (
@@ -1036,7 +1442,8 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                         {resp ? (
                           <ResponseBubble
                             response={resp}
-                            onRegenerate={() => void sendPromptText(req.text)}
+                            isLatest={isLastRequest}
+                            onRegenerate={isLastRequest ? () => void regenerateLatestResponse(req.id, req.text) : undefined}
                             onSelectCitation={(c) => setPreviewCitation(c)}
                             onCreateDraft={(r) => setDraftTarget({
                               requestId: r.requestId,
@@ -1074,9 +1481,19 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
               })()}
               {pending.map((p) => (
                 <div key={p.id} className="pending-request">
-                  <div className="chat-user-wrap">
-                    <p className="request chat-user-msg">{p.text}</p>
-                    <CopyButton text={p.text} label="Copy request" />
+                  <div className="chat-user-row">
+                    <div className="chat-user-col">
+                      <p className="byline chat-byline chat-user-byline">
+                        <span>{currentUser?.displayName ?? 'You'}</span>
+                      </p>
+                      <p className="request chat-user-msg">{p.text}</p>
+                      <div className="chat-user-meta">
+                        <div className="chat-user-actions">
+                          <CopyButton text={p.text} label="Copy request" />
+                        </div>
+                      </div>
+                    </div>
+                    <UserAvatar label={currentUser?.displayName ?? 'You'} avatarUrl={currentUser?.avatarUrl} size={32} />
                   </div>
                   {p.failed ? (
                     <div className="chat-failed-row">
@@ -1151,7 +1568,7 @@ export function ChatView({ api, conversationId, tasksUpdated }: { api: ApiClient
                 ))}
               </div>
             ) : null}
-            <label htmlFor="composer" className="skip-link">Ask Erwin</label>
+            <label htmlFor="composer" className="sr-only">Ask Erwin</label>
             <textarea
               id="composer"
               rows={2}

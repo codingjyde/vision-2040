@@ -3,6 +3,7 @@ import { navigate } from '../router';
 import { createApiClient, type ApiClient } from '../api/client';
 import { closeAllConnections } from '../realtime/events';
 import { Avatar } from './Avatar';
+import { UserAvatar } from './UserAvatar';
 
 export function Wordmark({ reversed = false, size = '1.45rem' }: { reversed?: boolean; size?: string }) {
   return (
@@ -10,13 +11,6 @@ export function Wordmark({ reversed = false, size = '1.45rem' }: { reversed?: bo
       Erwin
     </span>
   );
-}
-
-function initialsOf(label: string): string {
-  const parts = label.trim().split(/[\s.@_-]+/).filter(Boolean);
-  if (parts.length === 0) return 'U';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
 export function ShellHeader({ accountLabel, current, tasksUpdated = false, api }: {
@@ -27,7 +21,6 @@ export function ShellHeader({ accountLabel, current, tasksUpdated = false, api }
 }) {
   const [label, setLabel] = useState(accountLabel ?? 'Signed in');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const client = useMemo(() => api ?? createApiClient(), [api]);
   useEffect(() => {
@@ -38,7 +31,6 @@ export function ShellHeader({ accountLabel, current, tasksUpdated = false, api }
         if (!cancelled) {
           setLabel(me.displayName || me.email);
           setAvatarUrl(me.avatarUrl ?? null);
-          setAvatarFailed(false);
         }
       },
       () => { /* 401 redirects via client; other errors keep fallback */ },
@@ -65,17 +57,7 @@ export function ShellHeader({ accountLabel, current, tasksUpdated = false, api }
       </a>
       {current ? <Tabs current={current} tasksUpdated={tasksUpdated} /> : null}
       <div className="shell-account">
-        {avatarUrl && !avatarFailed ? (
-          <img
-            className="shell-avatar shell-avatar--img"
-            src={avatarUrl}
-            alt=""
-            referrerPolicy="no-referrer"
-            onError={() => setAvatarFailed(true)}
-          />
-        ) : (
-          <span className="shell-avatar" aria-hidden="true">{initialsOf(label)}</span>
-        )}
+        <UserAvatar label={label} avatarUrl={avatarUrl} size={32} />
         <span className="account">{label}</span>
         <button className="button secondary shell-signout" type="button" onClick={() => void signOut()}>Sign out</button>
         {signOutError ? <span role="alert" className="shell-signout-error">{signOutError}</span> : null}

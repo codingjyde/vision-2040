@@ -8,7 +8,10 @@ import type { JobStore } from '../worker/jobs.js';
 import { enqueueJob } from '../worker/jobs.js';
 
 export interface ConversationGroup { id: string; ownerId: string; name: string; createdAt: string; updatedAt: string }
-export interface Conversation { id: string; ownerId: string; title: string; groupId?: string | null; createdAt: string }
+export interface Conversation { id: string; ownerId: string; title: string; groupId?: string | null; parentConversationId?: string | null; branchedFromRequestId?: string | null; archivedAt?: string | null; createdAt: string }
+export function assertConversationNotArchived(conv: Pick<Conversation, 'archivedAt'>): void {
+  if (conv.archivedAt) throw conflict('Conversation is archived; unarchive it to make changes');
+}
 export interface ConversationCompaction {
   id: string;
   conversationId: string;
@@ -72,6 +75,21 @@ export function toAttachmentMeta(a: ConversationAttachment): ConversationAttachm
 }
 const MAX_GROUP_NAME_LENGTH = 80;
 const MAX_CONVERSATION_TITLE_LENGTH = 120;
+const BRANCH_SUFFIX_RE = / \(Branch(?: \d+)?\)$/;
+function defaultBranchTitle(parentTitle: string, requested?: string, existingTitles: Iterable<string> = []): string {
+  if (typeof requested === 'string' && requested.trim()) {
+    return requested.trim().slice(0, MAX_CONVERSATION_TITLE_LENGTH);
+  }
+  const base = (parentTitle.trim() || 'Conversation').replace(BRANCH_SUFFIX_RE, '').trim() || 'Conversation';
+  const taken = new Set<string>();
+  for (const t of existingTitles) taken.add(t.trim());
+  for (let n = 1; n < 1000; n++) {
+    const suffix = n === 1 ? ' (Branch)' : ` (Branch ${n})`;
+    const candidate = `${base.slice(0, MAX_CONVERSATION_TITLE_LENGTH - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base.slice(0, MAX_CONVERSATION_TITLE_LENGTH - 10)} (Branch)`;
+}
 function normalizeTitlePatch(title: unknown): string {
   if (typeof title !== 'string') throw validationError('title must be a string');
   const trimmed = title.trim();
@@ -110,6 +128,7 @@ export interface ConversationStore {
   getOwned(id: string, ownerId: string): Promise<Conversation>;
   createRequest(conversationId: string, ownerId: string, idempotencyKey: string, text: string, sources?: string[], webSearch?: boolean): Promise<{ request: RequestRecord; replay: boolean }>;
   submitRequest?(args: { conversationId: string; ownerId: string; idempotencyKey: string; text: string; correlationId: string; sources?: string[]; webSearch?: boolean }): Promise<{ request: RequestRecord; replay: boolean; operation: OperationRecord }>;
+  regenerateRequest?(args: { conversationId: string; ownerId: string; requestId: string; correlationId: string }): Promise<{ request: RequestRecord; operation: OperationRecord }>;
   completeResponse?(operationId: string, response: ResponseRecord, fence?: WriteFence, audit?: SettlementAudit): Promise<void>;
   getRequestById(requestId: string): Promise<RequestRecord | null>;
   listOwned(ownerId: string): Promise<Conversation[]>;
@@ -129,8 +148,17 @@ export interface ConversationStore {
   createGroup(ownerId: string, name: string): Promise<ConversationGroup>;
   renameGroup(id: string, ownerId: string, name: string): Promise<ConversationGroup>;
   deleteGroup(id: string, ownerId: string): Promise<void>;
-  updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation>;
+  updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string; archived?: boolean }): Promise<Conversation>;
   updateConversationTitleIfMatches?(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean>;
+  branchConversation?(args: {
+    sourceConversationId: string;
+    ownerId: string;
+    fromRequestId: string;
+    mode: 'inclusive' | 'before';
+    title?: string;
+    readableResponses: Map<string, { text: string; citations: unknown[]; webSources: WebSourceRecord[]; contentClasses?: string[] }>;
+    compactionId?: string | null;
+  }): Promise<Conversation>;
   getLatestCompaction?(conversationId: string, ownerId: string): Promise<ConversationCompaction | null>;
   createCompaction?(c: Omit<ConversationCompaction, 'id' | 'createdAt'>): Promise<ConversationCompaction>;
   listAttachments?(conversationId: string, ownerId: string): Promise<ConversationAttachment[]>;
@@ -202,7 +230,11 @@ export class InMemoryConversationStore implements ConversationStore {
     });
   }
   async deleteConversation(id: string, ownerId: string) {
-    await this.getOwned(id, ownerId);
+    const conv = await this.getOwned(id, ownerId);
+    if (!conv.archivedAt) throw conflict('Archive the conversation before deleting it');
+    for (const c of this.conversations.values()) {
+      if (c.parentConversationId === id) throw conflict('Cannot delete a conversation that has branched conversations');
+    }
     this.conversations.delete(id);
     for (const [k, r] of this.requests) if (r.conversationId === id) this.requests.delete(k);
     for (const [k, r] of this.responses) if (r.conversationId === id) this.responses.delete(k);
@@ -248,7 +280,7 @@ export class InMemoryConversationStore implements ConversationStore {
       if (c.ownerId === ownerId && c.groupId === id) c.groupId = null;
     }
   }
-  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
+  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string; archived?: boolean }): Promise<Conversation> {
     const conv = this.conversations.get(id);
     if (!conv || conv.ownerId !== ownerId) throw notFound('Conversation not found');
     const nextTitle = patch.title !== undefined ? normalizeTitlePatch(patch.title) : undefined;
@@ -262,7 +294,8 @@ export class InMemoryConversationStore implements ConversationStore {
     }
     if (nextTitle !== undefined) conv.title = nextTitle;
     if (nextGroupId !== undefined) conv.groupId = nextGroupId;
-    return { ...conv, groupId: conv.groupId ?? null };
+    if (patch.archived !== undefined) conv.archivedAt = patch.archived ? new Date().toISOString() : null;
+    return { ...conv, groupId: conv.groupId ?? null, archivedAt: conv.archivedAt ?? null };
   }
   async updateConversationTitleIfMatches(id: string, ownerId: string, expectedTitle: string, nextTitle: string): Promise<boolean> {
     const conv = this.conversations.get(id);
@@ -302,12 +335,120 @@ export class InMemoryConversationStore implements ConversationStore {
     if (!a || a.conversationId !== conversationId || a.ownerId !== ownerId) throw notFound('Attachment not found');
     this.attachments.delete(attachmentId);
   }
+  async regenerateRequest(args: { conversationId: string; ownerId: string; requestId: string; correlationId: string }): Promise<{ request: RequestRecord; operation: OperationRecord }> {
+    await this.getOwned(args.conversationId, args.ownerId);
+    const reqs = [...this.requests.values()]
+      .filter((r) => r.conversationId === args.conversationId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const latest = reqs[reqs.length - 1];
+    if (!latest || latest.id !== args.requestId) {
+      throw conflict('Only the latest request in a conversation can be regenerated');
+    }
+    for (const [respId, resp] of this.responses.entries()) {
+      if (resp.requestId === args.requestId) this.responses.delete(respId);
+    }
+    const existingOp = [...this.operations.values()].find((o) => o.requestId === args.requestId);
+    const op: OperationRecord = {
+      id: existingOp ? existingOp.id : randomUUID(),
+      ownerId: args.ownerId,
+      conversationId: args.conversationId,
+      requestId: args.requestId,
+      status: 'queued',
+      operationKey: `regenerate:${args.requestId}:${randomUUID()}`,
+    };
+    this.operations.set(op.id, op);
+    return { request: latest, operation: op };
+  }
+  async branchConversation(args: {
+    sourceConversationId: string;
+    ownerId: string;
+    fromRequestId: string;
+    mode: 'inclusive' | 'before';
+    title?: string;
+    readableResponses: Map<string, { text: string; citations: unknown[]; webSources: WebSourceRecord[]; contentClasses?: string[] }>;
+    compactionId?: string | null;
+  }): Promise<Conversation> {
+    const parent = await this.getOwned(args.sourceConversationId, args.ownerId);
+    const reqs = [...this.requests.values()]
+      .filter((r) => r.conversationId === parent.id)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const idx = reqs.findIndex((r) => r.id === args.fromRequestId);
+    if (idx < 0) throw notFound('Request not found');
+    const copiedRequests = args.mode === 'before' ? reqs.slice(0, idx) : reqs.slice(0, idx + 1);
+    const existingTitles = [...this.conversations.values()].filter((c) => c.ownerId === args.ownerId).map((c) => c.title);
+    const title = defaultBranchTitle(parent.title, args.title, existingTitles);
+    const conv: Conversation = {
+      id: randomUUID(),
+      ownerId: args.ownerId,
+      title,
+      groupId: parent.groupId ?? null,
+      parentConversationId: parent.id,
+      branchedFromRequestId: args.fromRequestId,
+      createdAt: new Date().toISOString(),
+    };
+    this.conversations.set(conv.id, conv);
+    const reqIdMap = new Map<string, string>();
+    for (const orig of copiedRequests) {
+      const origResp = [...this.responses.values()].find((r) => r.requestId === orig.id);
+      const filtered = origResp ? args.readableResponses.get(origResp.id) : undefined;
+      const newReqId = randomUUID();
+      reqIdMap.set(orig.id, newReqId);
+      const newReq: RequestRecord = {
+        ...orig,
+        id: newReqId,
+        conversationId: conv.id,
+        idempotencyKey: `branch:${randomUUID()}`,
+        sources: filtered ? citationDocumentIds(filtered.citations) : [],
+      };
+      this.requests.set(newReq.id, newReq);
+      if (origResp && filtered) {
+        const newRespId = randomUUID();
+        this.responses.set(newRespId, {
+          ...origResp,
+          id: newRespId,
+          requestId: newReqId,
+          conversationId: conv.id,
+          text: filtered.text,
+          citations: filtered.citations,
+          webSources: filtered.webSources,
+          ...(filtered.contentClasses ? { contentClasses: filtered.contentClasses } : {}),
+        });
+        const opId = randomUUID();
+        this.operations.set(opId, { id: opId, ownerId: args.ownerId, conversationId: conv.id, requestId: newReqId, status: 'completed', responseId: newRespId });
+      }
+    }
+    for (const att of this.attachments.values()) {
+      if (att.conversationId !== parent.id || att.ownerId !== args.ownerId) continue;
+      const id = randomUUID();
+      this.attachments.set(id, { ...att, id, conversationId: conv.id });
+    }
+    if (args.compactionId) {
+      const comp = this.compactions.get(args.compactionId);
+      const mappedThrough = comp && comp.conversationId === parent.id && comp.ownerId === args.ownerId
+        ? reqIdMap.get(comp.throughRequestId)
+        : undefined;
+      if (comp && mappedThrough) {
+        const id = randomUUID();
+        this.compactions.set(id, { ...comp, id, conversationId: conv.id, throughRequestId: mappedThrough });
+      }
+    }
+    return { ...conv };
+  }
 }
 // PG-gated sketch (migration 005). Used only with a real pool.
 type Row = Record<string, unknown>;
 const ts = (v: unknown): string => v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : '';
 const str = (v: unknown): string => typeof v === 'string' ? v : '';
-const mapConversation = (r: Row): Conversation => ({ id: str(r.id), ownerId: str(r.owner_id), title: str(r.title), groupId: typeof r.group_id === 'string' && r.group_id ? r.group_id : null, createdAt: ts(r.created_at) });
+const mapConversation = (r: Row): Conversation => ({
+  id: str(r.id),
+  ownerId: str(r.owner_id),
+  title: str(r.title),
+  groupId: typeof r.group_id === 'string' && r.group_id ? r.group_id : null,
+  parentConversationId: typeof r.parent_conversation_id === 'string' && r.parent_conversation_id ? r.parent_conversation_id : null,
+  branchedFromRequestId: typeof r.branched_from_request_id === 'string' && r.branched_from_request_id ? r.branched_from_request_id : null,
+  archivedAt: typeof r.archived_at === 'string' || r.archived_at instanceof Date ? ts(r.archived_at) : null,
+  createdAt: ts(r.created_at),
+});
 const mapConversationGroup = (r: Row): ConversationGroup => ({ id: str(r.id), ownerId: str(r.owner_id), name: str(r.name), createdAt: ts(r.created_at), updatedAt: ts(r.updated_at) });
 const citationDocumentIds = (v: unknown): string[] => { if (!Array.isArray(v)) return []; const ids: string[] = []; for (const c of v) { if (typeof c === 'string') ids.push(c); else if (c && typeof c === 'object' && typeof (c as { documentId?: unknown }).documentId === 'string') ids.push((c as { documentId: string }).documentId); } return [...new Set(ids)]; };
 const mapRequest = (r: Row): RequestRecord => ({ id: str(r.id), conversationId: str(r.conversation_id), ...(typeof r.owner_id === 'string' ? { ownerId: str(r.owner_id) } : {}), idempotencyKey: str(r.idempotency_key), text: str(r.text), createdAt: ts(r.created_at), sources: citationDocumentIds(r.citations ?? r.response_citations), ...(r.web_search === true ? { webSearch: true } : {}) });
@@ -358,8 +499,9 @@ export class PgConversationStore implements ConversationStore {
     const tx = await connect.call(this.pool);
     try {
       await tx.query('BEGIN');
-      const owned = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2', [args.conversationId, args.ownerId]);
+      const owned = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [args.conversationId, args.ownerId]);
       if (!owned.rows[0]) throw notFound('Conversation not found');
+      assertConversationNotArchived(mapConversation(owned.rows[0]));
       const existing = await tx.query('SELECT * FROM requests WHERE conversation_id=$1 AND idempotency_key=$2', [args.conversationId, args.idempotencyKey]);
       if (existing.rows[0]) { const req = mapRequest(existing.rows[0]); const ops = await tx.query('SELECT * FROM operations WHERE request_id=$1', [req.id]); await tx.query('COMMIT'); return { request: req, replay: true, operation: ops.rows[0] ? mapOperation(ops.rows[0]) : { id: '', ownerId: args.ownerId, conversationId: args.conversationId, requestId: req.id, status: 'queued' as const } }; }
       const req: RequestRecord = { id: randomUUID(), conversationId: args.conversationId, ownerId: args.ownerId, idempotencyKey: args.idempotencyKey, text: args.text, createdAt: new Date().toISOString(), ...(args.sources ? { sources: args.sources } : {}), ...(args.webSearch ? { webSearch: true } : {}) };
@@ -469,7 +611,39 @@ export class PgConversationStore implements ConversationStore {
       errorCategory: typeof r.op_error_category === 'string' && r.op_error_category ? r.op_error_category : null,
     }));
   }
-  async deleteConversation(id: string, ownerId: string) { await this.getOwned(id, ownerId); await this.pool.query('DELETE FROM conversations WHERE id=$1', [id]); }
+  async deleteConversation(id: string, ownerId: string) {
+    const connect = (this.pool as { connect?: () => Promise<{ query(t: string, v?: unknown[]): Promise<{ rows: Row[] }>; release(): void }> }).connect;
+    if (typeof connect !== 'function') {
+      const conv = await this.getOwned(id, ownerId);
+      if (!conv.archivedAt) throw conflict('Archive the conversation before deleting it');
+      const drafts = await this.pool.query('SELECT id FROM decision_drafts WHERE conversation_id=$1 LIMIT 1', [id]);
+      if (drafts.rows[0]) throw conflict('Cannot delete a conversation linked to a Decision Draft');
+      const children = await this.pool.query('SELECT id FROM conversations WHERE parent_conversation_id=$1 LIMIT 1', [id]);
+      if (children.rows[0]) throw conflict('Cannot delete a conversation that has branched conversations');
+      await this.pool.query('DELETE FROM conversations WHERE id=$1 AND owner_id=$2', [id, ownerId]);
+      return;
+    }
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      const { rows } = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [id, ownerId]);
+      if (!rows[0]) throw notFound('Conversation not found');
+      const conv = mapConversation(rows[0]);
+      if (!conv.archivedAt) throw conflict('Archive the conversation before deleting it');
+      const drafts = await tx.query('SELECT id FROM decision_drafts WHERE conversation_id=$1 LIMIT 1', [id]);
+      if (drafts.rows[0]) throw conflict('Cannot delete a conversation linked to a Decision Draft');
+      const children = await tx.query('SELECT id FROM conversations WHERE parent_conversation_id=$1 LIMIT 1', [id]);
+      if (children.rows[0]) throw conflict('Cannot delete a conversation that has branched conversations');
+      await tx.query('DELETE FROM conversations WHERE id=$1 AND owner_id=$2', [id, ownerId]);
+      await tx.query('COMMIT');
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      if ((e as { code?: string }).code === '23503') throw conflict('Cannot delete a conversation referenced by a Decision Draft or branch');
+      throw e;
+    } finally {
+      tx.release();
+    }
+  }
   async listGroups(ownerId: string): Promise<ConversationGroup[]> {
     const { rows } = await this.pool.query('SELECT * FROM conversation_groups WHERE owner_id=$1 ORDER BY lower(name), id', [ownerId]);
     return rows.map(mapConversationGroup);
@@ -508,7 +682,7 @@ export class PgConversationStore implements ConversationStore {
     const res = await this.pool.query('DELETE FROM conversation_groups WHERE id=$1 AND owner_id=$2', [id, ownerId]);
     if ((res.rowCount ?? 0) === 0) throw notFound('Conversation group not found');
   }
-  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string }): Promise<Conversation> {
+  async updateConversation(id: string, ownerId: string, patch: { groupId?: string | null; title?: string; archived?: boolean }): Promise<Conversation> {
     const existing = await this.getOwned(id, ownerId);
     const nextTitle = patch.title !== undefined ? normalizeTitlePatch(patch.title) : undefined;
     const nextGroupId = patch.groupId !== undefined ? normalizeGroupIdPatch(patch.groupId) : undefined;
@@ -525,6 +699,9 @@ export class PgConversationStore implements ConversationStore {
     if (nextGroupId !== undefined) {
       params.push(nextGroupId);
       sets.push(`group_id=$${params.length}`);
+    }
+    if (patch.archived !== undefined) {
+      sets.push(`archived_at=${patch.archived ? 'now()' : 'NULL'}`);
     }
     if (sets.length === 0) return existing;
     sets.push('updated_at=now()');
@@ -569,13 +746,37 @@ export class PgConversationStore implements ConversationStore {
     };
   }
   async createCompaction(c: Omit<ConversationCompaction, 'id' | 'createdAt'>): Promise<ConversationCompaction> {
-    await this.getOwned(c.conversationId, c.ownerId);
+    const connect = (this.pool as { connect?: () => Promise<{ query(t: string, v?: unknown[]): Promise<{ rows: Row[] }>; release(): void }> }).connect;
     const id = randomUUID();
-    const { rows } = await this.pool.query(
-      'INSERT INTO conversation_compactions (id, conversation_id, owner_id, through_request_id, summary_text, serving_model, source_document_ids, content_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-      [id, c.conversationId, c.ownerId, c.throughRequestId, c.summaryText, c.servingModel, JSON.stringify(c.sourceDocumentIds), JSON.stringify(c.contentClasses ?? [])],
-    );
-    const r = rows[0]!;
+    let r: Row;
+    if (typeof connect !== 'function') {
+      const conv = await this.getOwned(c.conversationId, c.ownerId);
+      assertConversationNotArchived(conv);
+      const { rows } = await this.pool.query(
+        'INSERT INTO conversation_compactions (id, conversation_id, owner_id, through_request_id, summary_text, serving_model, source_document_ids, content_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+        [id, c.conversationId, c.ownerId, c.throughRequestId, c.summaryText, c.servingModel, JSON.stringify(c.sourceDocumentIds), JSON.stringify(c.contentClasses ?? [])],
+      );
+      r = rows[0]!;
+    } else {
+      const tx = await connect.call(this.pool);
+      try {
+        await tx.query('BEGIN');
+        const { rows: convRows } = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [c.conversationId, c.ownerId]);
+        if (!convRows[0]) throw notFound('Conversation not found');
+        assertConversationNotArchived(mapConversation(convRows[0]));
+        const { rows } = await tx.query(
+          'INSERT INTO conversation_compactions (id, conversation_id, owner_id, through_request_id, summary_text, serving_model, source_document_ids, content_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+          [id, c.conversationId, c.ownerId, c.throughRequestId, c.summaryText, c.servingModel, JSON.stringify(c.sourceDocumentIds), JSON.stringify(c.contentClasses ?? [])],
+        );
+        await tx.query('COMMIT');
+        r = rows[0]!;
+      } catch (e) {
+        await tx.query('ROLLBACK').catch(() => undefined);
+        throw e;
+      } finally {
+        tx.release();
+      }
+    }
     return {
       id: str(r.id),
       conversationId: str(r.conversation_id),
@@ -609,7 +810,8 @@ export class PgConversationStore implements ConversationStore {
   async createAttachment(a: Omit<ConversationAttachment, 'id' | 'createdAt'>): Promise<ConversationAttachment> {
     const connect = (this.pool as { connect?: () => Promise<{ query(t: string, v?: unknown[]): Promise<{ rows: Row[] }>; release(): void }> }).connect;
     if (typeof connect !== 'function') {
-      await this.getOwned(a.conversationId, a.ownerId);
+      const conv = await this.getOwned(a.conversationId, a.ownerId);
+      assertConversationNotArchived(conv);
       const { rows: countRows } = await this.pool.query(
         'SELECT count(*)::int AS cnt FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2',
         [a.conversationId, a.ownerId],
@@ -630,10 +832,11 @@ export class PgConversationStore implements ConversationStore {
       await tx.query('BEGIN');
       // Lock the parent conversation row to serialize concurrent attachment uploads.
       const { rows: convRows } = await tx.query(
-        'SELECT id FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE',
+        'SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE',
         [a.conversationId, a.ownerId],
       );
       if (!convRows[0]) throw notFound('Conversation not found');
+      assertConversationNotArchived(mapConversation(convRows[0]));
       const { rows: countRows } = await tx.query(
         'SELECT count(*)::int AS cnt FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2',
         [a.conversationId, a.ownerId],
@@ -657,12 +860,168 @@ export class PgConversationStore implements ConversationStore {
     }
   }
   async deleteAttachment(conversationId: string, ownerId: string, attachmentId: string): Promise<void> {
-    await this.getOwned(conversationId, ownerId);
-    const res = await this.pool.query(
-      'DELETE FROM conversation_attachments WHERE id=$1 AND conversation_id=$2 AND owner_id=$3',
-      [attachmentId, conversationId, ownerId],
-    );
-    if ((res.rowCount ?? 0) === 0) throw notFound('Attachment not found');
+    const connect = (this.pool as { connect?: () => Promise<{ query(t: string, v?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }>; release(): void }> }).connect;
+    if (typeof connect !== 'function') {
+      const conv = await this.getOwned(conversationId, ownerId);
+      assertConversationNotArchived(conv);
+      const res = await this.pool.query(
+        'DELETE FROM conversation_attachments WHERE id=$1 AND conversation_id=$2 AND owner_id=$3',
+        [attachmentId, conversationId, ownerId],
+      );
+      if ((res.rowCount ?? 0) === 0) throw notFound('Attachment not found');
+      return;
+    }
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      const { rows: convRows } = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [conversationId, ownerId]);
+      if (!convRows[0]) throw notFound('Conversation not found');
+      assertConversationNotArchived(mapConversation(convRows[0]));
+      const res = await tx.query(
+        'DELETE FROM conversation_attachments WHERE id=$1 AND conversation_id=$2 AND owner_id=$3',
+        [attachmentId, conversationId, ownerId],
+      );
+      if ((res.rowCount ?? 0) === 0) throw notFound('Attachment not found');
+      await tx.query('COMMIT');
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+  }
+  async regenerateRequest(args: { conversationId: string; ownerId: string; requestId: string; correlationId: string }): Promise<{ request: RequestRecord; operation: OperationRecord }> {
+    requireUuid(args.conversationId, 'conversationId');
+    requireUuid(args.requestId, 'requestId');
+    const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
+    if (typeof connect !== 'function') throw validationError('Transactional regeneration requires a pooled PostgreSQL connection');
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      const owned = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [args.conversationId, args.ownerId]);
+      if (!owned.rows[0]) throw notFound('Conversation not found');
+      assertConversationNotArchived(mapConversation(owned.rows[0]));
+      const latestRes = await tx.query('SELECT * FROM requests WHERE conversation_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1', [args.conversationId]);
+      const latest = latestRes.rows[0];
+      if (!latest || str(latest.id) !== args.requestId) {
+        throw conflict('Only the latest request in a conversation can be regenerated');
+      }
+      const draftRes = await tx.query('SELECT id FROM decision_drafts WHERE request_id=$1 LIMIT 1', [args.requestId]);
+      if (draftRes.rows[0]) {
+        throw conflict('Cannot regenerate a response linked to a Decision Draft');
+      }
+      await tx.query('DELETE FROM responses WHERE request_id=$1', [args.requestId]);
+      await tx.query('UPDATE requests SET citations=$2 WHERE id=$1', [args.requestId, JSON.stringify([])]);
+      const opKey = `regenerate:${args.requestId}:${randomUUID()}`;
+      const existingOp = await tx.query('SELECT * FROM operations WHERE request_id=$1 ORDER BY created_at DESC LIMIT 1', [args.requestId]);
+      let op: OperationRecord;
+      if (existingOp.rows[0]) {
+        const opId = str(existingOp.rows[0].id);
+        await tx.query("UPDATE operations SET status='queued', error_category=NULL, response_id=NULL, updated_at=now() WHERE id=$1", [opId]);
+        op = { id: opId, ownerId: args.ownerId, conversationId: args.conversationId, requestId: args.requestId, status: 'queued', operationKey: opKey };
+      } else {
+        const opId = randomUUID();
+        await tx.query("INSERT INTO operations (id, owner_id, conversation_id, request_id, status) VALUES ($1,$2,$3,$4,'queued')", [opId, args.ownerId, args.conversationId, args.requestId]);
+        op = { id: opId, ownerId: args.ownerId, conversationId: args.conversationId, requestId: args.requestId, status: 'queued', operationKey: opKey };
+      }
+      await tx.query(
+        'INSERT INTO worker_jobs (id, operation_key, kind, payload, status, attempt_token, claimed_by, lease_expires_at, attempts, max_attempts, available_at, correlation_id) VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,0,3,NULL,$6)',
+        [randomUUID(), opKey, 'answer-request', JSON.stringify({ conversationId: args.conversationId, requestId: args.requestId, operationId: op.id }), 'pending', args.correlationId],
+      );
+      await tx.query('COMMIT');
+      return { request: mapRequest(latest), operation: op };
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+  }
+  async branchConversation(args: {
+    sourceConversationId: string;
+    ownerId: string;
+    fromRequestId: string;
+    mode: 'inclusive' | 'before';
+    title?: string;
+    readableResponses: Map<string, { text: string; citations: unknown[]; webSources: WebSourceRecord[]; contentClasses?: string[] }>;
+    compactionId?: string | null;
+  }): Promise<Conversation> {
+    requireUuid(args.sourceConversationId, 'conversationId');
+    requireUuid(args.fromRequestId, 'fromRequestId');
+    const connect = (this.pool as unknown as { connect?: () => Promise<{ query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>; release: () => void }> }).connect;
+    if (typeof connect !== 'function') throw validationError('Transactional branching requires a pooled PostgreSQL connection');
+    const tx = await connect.call(this.pool);
+    try {
+      await tx.query('BEGIN');
+      const parentRes = await tx.query('SELECT * FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE', [args.sourceConversationId, args.ownerId]);
+      const parent = parentRes.rows[0];
+      if (!parent) throw notFound('Conversation not found');
+      const reqRes = await tx.query('SELECT * FROM requests WHERE conversation_id=$1 ORDER BY created_at ASC, id ASC', [parent.id]);
+      const idx = reqRes.rows.findIndex((r) => r.id === args.fromRequestId);
+      if (idx < 0) throw notFound('Request not found');
+      const copiedRequests = args.mode === 'before' ? reqRes.rows.slice(0, idx) : reqRes.rows.slice(0, idx + 1);
+      const existingRes = await tx.query('SELECT title FROM conversations WHERE owner_id=$1', [args.ownerId]);
+      const title = defaultBranchTitle(str(parent.title), args.title, existingRes.rows.map((r) => str(r.title)));
+      const newConvId = randomUUID();
+      const insertedConv = await tx.query(
+        'INSERT INTO conversations (id, owner_id, title, group_id, parent_conversation_id, branched_from_request_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+        [newConvId, args.ownerId, title, typeof parent.group_id === 'string' && parent.group_id ? parent.group_id : null, parent.id, args.fromRequestId],
+      );
+      const reqIdMap = new Map<string, string>();
+      if (copiedRequests.length > 0) {
+        const copiedIds = copiedRequests.map((r) => str(r.id));
+        const respRes = await tx.query('SELECT * FROM responses WHERE request_id = ANY($1::text[])', [copiedIds]);
+        const respByReq = new Map<string, Row>();
+        for (const row of respRes.rows) respByReq.set(str(row.request_id), row);
+        for (const orig of copiedRequests) {
+          const origId = str(orig.id);
+          const origResp = respByReq.get(origId);
+          const filtered = origResp ? args.readableResponses.get(str(origResp.id)) : undefined;
+          const newReqId = randomUUID();
+          reqIdMap.set(origId, newReqId);
+          await tx.query(
+            'INSERT INTO requests (id, conversation_id, idempotency_key, text, citations, web_search, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+            [newReqId, newConvId, `branch:${randomUUID()}`, str(orig.text), JSON.stringify(filtered ? citationDocumentIds(filtered.citations) : []), orig.web_search === true, orig.created_at],
+          );
+          if (origResp && filtered) {
+            const newRespId = randomUUID();
+            await tx.query(
+              'INSERT INTO responses (id, request_id, conversation_id, text, serving_model, citations, web_sources, content_classes, degraded, serving_tier, whitelist_revision, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+              [newRespId, newReqId, newConvId, filtered.text, str(origResp.serving_model), JSON.stringify(filtered.citations), JSON.stringify(filtered.webSources), JSON.stringify(filtered.contentClasses ?? (Array.isArray(origResp.content_classes) ? origResp.content_classes : [])), origResp.degraded === true, origResp.serving_tier ?? null, origResp.whitelist_revision ?? null, origResp.created_at],
+            );
+            await tx.query(
+              "INSERT INTO operations (id, owner_id, conversation_id, request_id, status, response_id) VALUES ($1,$2,$3,$4,'completed',$5)",
+              [randomUUID(), args.ownerId, newConvId, newReqId, newRespId],
+            );
+          }
+        }
+      }
+      const attRes = await tx.query('SELECT filename, mime_type, byte_size, classification, text_content FROM conversation_attachments WHERE conversation_id=$1 AND owner_id=$2 ORDER BY created_at ASC, id ASC', [parent.id, args.ownerId]);
+      for (const att of attRes.rows) {
+        await tx.query(
+          'INSERT INTO conversation_attachments (id, conversation_id, owner_id, filename, mime_type, byte_size, classification, text_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          [randomUUID(), newConvId, args.ownerId, str(att.filename), str(att.mime_type), Number(att.byte_size), str(att.classification), str(att.text_content)],
+        );
+      }
+      if (args.compactionId) {
+        const compRes = await tx.query('SELECT * FROM conversation_compactions WHERE id=$1 AND conversation_id=$2 AND owner_id=$3', [args.compactionId, parent.id, args.ownerId]);
+        const origComp = compRes.rows[0];
+        const mappedThrough = origComp ? reqIdMap.get(str(origComp.through_request_id)) : undefined;
+        if (origComp && mappedThrough) {
+          await tx.query(
+            'INSERT INTO conversation_compactions (id, conversation_id, owner_id, through_request_id, summary_text, serving_model, source_document_ids, content_classes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            [randomUUID(), newConvId, args.ownerId, mappedThrough, str(origComp.summary_text), str(origComp.serving_model), JSON.stringify(Array.isArray(origComp.source_document_ids) ? origComp.source_document_ids : []), JSON.stringify(Array.isArray(origComp.content_classes) ? origComp.content_classes : [])],
+          );
+        }
+      }
+      await tx.query('COMMIT');
+      return mapConversation(insertedConv.rows[0]!);
+    } catch (e) {
+      await tx.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
   }
 }
 // Enqueue a request for async answering; returns the operation id.

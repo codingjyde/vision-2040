@@ -61,6 +61,9 @@ export interface Conversation {
   ownerId: string;
   title: string;
   groupId?: string | null;
+  parentConversationId?: string | null;
+  branchedFromRequestId?: string | null;
+  archivedAt?: string | null;
   createdAt: string;
 }
 
@@ -219,6 +222,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
     listConversations: () => request<{ conversations: Conversation[] }>('/api/conversations'),
     getConversation: (id: string) => request<{ conversation: Conversation; requests?: RequestRecord[]; responses: ResponseRecord[]; compaction?: ConversationCompaction | null; contextUsage?: ContextUsage | null; attachments?: ConversationAttachmentMeta[] }>(`/api/conversations/${encodeURIComponent(id)}`),
     compactConversation: (id: string) => request<{ compaction: ConversationCompaction; contextUsage: ContextUsage }>(`/api/conversations/${encodeURIComponent(id)}/compact`, { method: 'POST' }),
+    regenerateRequest: (conversationId: string, requestId: string) =>
+      request<{ status: string; operationId: string | null; requestId: string }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/requests/${encodeURIComponent(requestId)}/regenerate`,
+        { method: 'POST' },
+      ),
+    branchConversation: (id: string, payload: { fromRequestId: string; mode?: 'inclusive' | 'before'; title?: string }) =>
+      request<{ conversation: Conversation }>(`/api/conversations/${encodeURIComponent(id)}/branch`, { method: 'POST', body: JSON.stringify(payload) }),
     uploadAttachment: (id: string, payload: { filename: string; mimeType?: string; content: string; classification: 'team' | 'workstream' }) =>
       request<ConversationAttachmentMeta>(`/api/conversations/${encodeURIComponent(id)}/attachments`, { method: 'POST', body: JSON.stringify(payload) }),
     deleteAttachment: (id: string, attachmentId: string) =>
@@ -234,7 +244,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     createConversation: (title = '') => request<Conversation>('/api/conversations', {
       method: 'POST', body: JSON.stringify({ title }),
     }),
-    updateConversation: (id: string, patch: { groupId?: string | null; title?: string }) => request<Conversation>(
+    updateConversation: (id: string, patch: { groupId?: string | null; title?: string; archived?: boolean }) => request<Conversation>(
       `/api/conversations/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(patch) },
     ),

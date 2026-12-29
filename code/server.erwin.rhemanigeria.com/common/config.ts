@@ -37,6 +37,7 @@ export interface Config {
   openrouterFallbackModel: string | undefined;
   openrouterEgressContentClasses: string[];
   allowUngroundedChat: boolean;
+  allowDraftRetrieval: boolean;
   webSearchProvider: 'brave' | 'tavily' | undefined;
   webSearchApiKey: string | undefined;
   webSearchBaseUrl: string | undefined;
@@ -200,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     openrouterFallbackModel: env.OPENROUTER_FALLBACK_MODEL || undefined,
     openrouterEgressContentClasses: (env.OPENROUTER_EGRESS_CONTENT_CLASSES ?? '').split(',').map((s) => s.trim()).filter((s) => s && s !== 'restricted'),
     allowUngroundedChat: !production && env.ALLOW_UNGROUNDED_CHAT === 'true',
+    allowDraftRetrieval: !production && env.ALLOW_DRAFT_RETRIEVAL === 'true',
     webSearchProvider,
     webSearchApiKey: env.WEB_SEARCH_API_KEY || undefined,
     webSearchBaseUrl: env.WEB_SEARCH_BASE_URL || undefined,

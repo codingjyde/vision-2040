@@ -19,6 +19,7 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
   const [groupError, setGroupError] = useState<string | null>(null);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
@@ -160,10 +161,14 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
   }
 
   const query = search.trim().toLowerCase();
-  const startedConversations = conversations ? conversations.filter((c) => c.title.trim().length > 0) : [];
+  const startedConversations = conversations ? conversations.filter((c) => c.title.trim().length > 0 && !c.archivedAt) : [];
+  const archivedConversations = conversations ? conversations.filter((c) => c.title.trim().length > 0 && Boolean(c.archivedAt)) : [];
   const visibleConversations = query
     ? startedConversations.filter((c) => c.title.toLowerCase().includes(query))
     : startedConversations;
+  const visibleArchived = query
+    ? archivedConversations.filter((c) => c.title.toLowerCase().includes(query))
+    : archivedConversations;
 
   const groupIds = new Set(groups.map((g) => g.id));
   const ungroupedConversations = visibleConversations.filter((c) => !c.groupId || !groupIds.has(c.groupId));
@@ -411,6 +416,26 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
               </ul>
             ) : null}
           </section>
+
+          {visibleArchived.length > 0 ? (
+            <section className="conv-side-group conv-archived-section" aria-labelledby="conv-archived-heading">
+              <button
+                type="button"
+                className="conv-group-toggle"
+                aria-expanded={archivedOpen}
+                onClick={() => setArchivedOpen((v) => !v)}
+              >
+                <span aria-hidden="true">{archivedOpen ? '▾' : '▸'}</span>
+                <h2 id="conv-archived-heading" className="conv-archived-heading">Archived</h2>
+                <span className="conv-group-count">{visibleArchived.length}</span>
+              </button>
+              {archivedOpen ? (
+                <ul className="conv-list">
+                  {visibleArchived.map(renderConversationItem)}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
         </aside>
 
         <section className="conv-main">
@@ -433,7 +458,7 @@ export function ConversationsList({ api, tasksUpdated }: { api: ApiClient; tasks
               void startWithPrompt(draft);
             }}
           >
-            <label htmlFor="conv-starter-input" className="skip-link">Ask Erwin</label>
+            <label htmlFor="conv-starter-input" className="sr-only">Ask Erwin</label>
             <textarea
               id="conv-starter-input"
               rows={2}

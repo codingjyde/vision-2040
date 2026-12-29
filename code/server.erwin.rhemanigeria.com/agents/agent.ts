@@ -24,8 +24,17 @@ export interface WebToolsRunner {
 export interface AgentAnswer { text: string; persona: Persona; servingModel: string; citations: SearchHit['citation'][]; webSources?: WebSource[]; degraded: boolean; fallbackUsed?: boolean }
 // Keep system prompts constant per mode so provider prefix caching stays stable
 // across turns in a conversation (never inject timestamps, IDs or passages here).
-const GROUNDED_SYSTEM_PROMPT = 'You are Erwin, the Rhema Nigeria Vision 2040 assistant. Answer only from the passages supplied. Cite each claim.';
+const GROUNDED_SYSTEM_PROMPT = 'You are Erwin, the Rhema Nigeria Vision 2040 assistant. Answer only from the passages supplied, and cite each claim. You may also use the supplied current date to answer date or time questions.';
 const UNGROUNDED_SYSTEM_PROMPT = 'You are Erwin, the Rhema Nigeria Vision 2040 assistant. No repository source passages were supplied for this message. Answer helpfully and clearly note when a question requires Vision 2040 source documents that are not yet indexed.';
+function currentDateLine(now = new Date()): string {
+  const formatted = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  return `Current date: ${formatted} (Africa/Lagos)`;
+}
 // Restrictiveness order: restricted is most restrictive, then workstream, then team.
 const CLASS_RANK = ['team', 'workstream', 'restricted'];
 export function mostRestrictiveClass(hits: SearchHit[]): string | undefined {
@@ -154,7 +163,7 @@ export class ErwinAgent {
         [
           { role: 'system', content: UNGROUNDED_SYSTEM_PROMPT },
           ...history,
-          { role: 'user', content: query },
+          { role: 'user', content: `${query}\n\n${currentDateLine()}` },
         ],
         {
           contentClass: ungroundedClass,
@@ -185,7 +194,7 @@ export class ErwinAgent {
       [
         { role: 'system', content: GROUNDED_SYSTEM_PROMPT },
         ...history,
-        { role: 'user', content: `${query}\n\nPassages:\n${passages || '(none)'}` },
+        { role: 'user', content: `${query}\n\n${currentDateLine()}\n\nPassages:\n${passages || '(none)'}` },
       ],
       {
         ...(contentClass ? { contentClass } : {}),

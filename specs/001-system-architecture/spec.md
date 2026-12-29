@@ -106,7 +106,7 @@ which documents Erwin may use.
    render as Markdown, the composer displays the active model as a read-only
    indicator (preferring the latest non-`none` serving model, otherwise
    `chatModel` from `GET /api/me`), each request and response provides a
-   compact copy-to-clipboard button, the pane auto-scrolls to the bottom
+   compact copy-to-clipboard button, each user request displays the speaker's avatar and display name (matching Erwin's byline and `32px` avatar; sourced from `GET /api/me` for the current single-owner phase so the layout is ready for per-request author attribution in future multi-user conversations), the pane auto-scrolls to the bottom
    when a request is sent, incoming responses stream token-by-token into the
    active Erwin reply bubble as Markdown with a subtle typing cursor
    (respecting `prefers-reduced-motion`, clearing partial text if cancelled or

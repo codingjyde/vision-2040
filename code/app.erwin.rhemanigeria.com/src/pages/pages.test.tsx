@@ -201,17 +201,20 @@ describe('Conversations list', () => {
 });
 
 describe('Response bubble and citation chip', () => {
-  it('renders citation status badge, version and protected source link, plus degraded badge', () => {
+  it('renders citation status badge, version, protected source link and serving model inside the info/sources popup', async () => {
+    const user = userEvent.setup();
     render(<ResponseBubble response={sampleResponse} />);
+    expect(screen.queryByText(/Degraded response/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sources and model details' }));
     expect(screen.getByText('Approved')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Vision 2040 plan/ })).toHaveAttribute(
       'href', '/api/sources/doc-1?version=1.0.0&locator=%C2%A72',
     );
-    expect(screen.getByText(/Degraded response/)).toBeInTheDocument();
     expect(screen.getByText(/Serving model: model-x/)).toBeInTheDocument();
   });
 
-  it('renders external web sources separately with safe link attributes', () => {
+  it('renders external web sources separately with safe link attributes inside the info/sources popup', async () => {
+    const user = userEvent.setup();
     render(
       <ResponseBubble
         response={{
@@ -223,6 +226,7 @@ describe('Response bubble and citation chip', () => {
         }}
       />,
     );
+    await user.click(screen.getByRole('button', { name: 'Sources and model details' }));
     expect(screen.getByText('External web sources')).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Rhema Global' });
     expect(link).toHaveAttribute('href', 'https://example.org/rhema');
@@ -291,14 +295,24 @@ describe('Chat view', () => {
     expect(screen.getByLabelText('Ask Erwin')).toBeDisabled();
   });
 
-  it('exports JSON and deletes after confirmation', async () => {
+  it('exports JSON and deletes an archived conversation after confirmation', async () => {
     const user = userEvent.setup();
-    const api = fakeApi();
+    const api = fakeApi({
+      updateConversation: vi.fn(async (_id, patch) => ({
+        id: 'c1',
+        ownerId: 'a',
+        title: 'First chat',
+        createdAt: 'now',
+        archivedAt: patch.archived ? '2026-12-28T00:00:00Z' : null,
+      })),
+    });
     render(<ChatView api={api} conversationId="c1" />);
     expect((await screen.findAllByText('The answer is in the plan.')).length).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: 'Export as JSON' }));
     expect(api.exportConversation).toHaveBeenCalledWith('c1');
-    await user.click(screen.getByRole('button', { name: 'Delete conversation' }));
+    expect(screen.queryByRole('button', { name: 'Delete conversation' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete conversation' }));
     await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
     expect(api.deleteConversation).toHaveBeenCalledWith('c1');
   });

@@ -13,7 +13,7 @@ import { renderLogin } from './views/login.js';
 import { renderConversation } from './views/conversations.js';
 import { readFile } from 'node:fs/promises';
 import type { ConversationCompaction, ConversationStore, ResponseRecord } from '../repository-service/conversations.js';
-import { enqueueRequest, normalizeAttachmentInput, requireUuid, toAttachmentMeta } from '../repository-service/conversations.js';
+import { assertConversationNotArchived, enqueueRequest, normalizeAttachmentInput, requireUuid, toAttachmentMeta } from '../repository-service/conversations.js';
 import { enqueueJob } from '../worker/jobs.js';
 async function enqueueJobForSubmitted(deps: ConversationDeps, operation: import('../repository-service/conversations.js').OperationRecord): Promise<void> { if (!operation.operationKey) return; await enqueueJob(deps.jobs, 'answer-request', operation.operationKey, { operationId: operation.id, conversationId: operation.conversationId, requestId: operation.requestId }, 'submitted'); }
 import type { JobStore } from '../worker/jobs.js';
@@ -547,7 +547,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     await assertNotMaintenance(deps);
     const { id } = req.params as { id: string };
     requireUuid(id, 'conversationId');
-    await deps.store.getOwned(id, account.id);
+    const conv = await deps.store.getOwned(id, account.id);
+    assertConversationNotArchived(conv);
     if (!deps.store.createCompaction || !deps.agent || !deps.loadBinding) {
       throw unavailable('Context compaction is unavailable');
     }
@@ -608,6 +609,73 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const contextUsage = computeContextUsage([{ role: 'assistant', content: compaction.summaryText }], attachmentChars);
     return reply.send({ compaction, contextUsage });
   });
+  app.post('/api/conversations/:id/branch', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    const { id } = req.params as { id: string };
+    requireUuid(id, 'conversationId');
+    if (!deps.store.branchConversation) throw unavailable('Branching is unavailable');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const fromRequestId = requireUuid(body.fromRequestId, 'fromRequestId');
+    const mode = body.mode === undefined ? 'inclusive' : body.mode;
+    if (mode !== 'inclusive' && mode !== 'before') throw validationError("mode must be 'inclusive' or 'before'");
+    if (body.title !== undefined && typeof body.title !== 'string') throw validationError('title must be a string');
+    const [responses, binding, generation] = await Promise.all([
+      deps.store.listResponses(id, account.id),
+      deps.loadBinding ? deps.loadBinding(account.id).catch(() => null) : Promise.resolve(null),
+      Promise.resolve(deps.getGeneration?.() ?? null).catch(() => null),
+    ]);
+    const projected = await projectedResponses(deps, account.id, id, responses);
+    const readableResponses = new Map<string, { text: string; citations: unknown[]; webSources: import('../repository-service/conversations.js').WebSourceRecord[]; contentClasses?: string[] }>();
+    for (const p of projected) {
+      if (!('withheld' in p && p.withheld) && p.text !== null) {
+        readableResponses.set(p.id, {
+          text: p.text,
+          citations: p.citations,
+          webSources: p.webSources ?? [],
+          ...(p.contentClasses ? { contentClasses: p.contentClasses } : {}),
+        });
+      }
+    }
+    const loaded = binding
+      ? await loadAuthorisedHistory(deps, id, account.id, '', binding, generation).catch(() => ({ compaction: null }))
+      : { compaction: null };
+    const conversation = await deps.store.branchConversation({
+      sourceConversationId: id,
+      ownerId: account.id,
+      fromRequestId,
+      mode,
+      ...(typeof body.title === 'string' ? { title: body.title } : {}),
+      readableResponses,
+      compactionId: loaded.compaction?.id ?? null,
+    });
+    return reply.code(201).send({ conversation });
+  });
+  app.post('/api/conversations/:id/requests/:requestId/regenerate', async (req, reply) => {
+    privateHeaders(req, reply);
+    const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
+    requireCsrf(req, account);
+    await assertNotMaintenance(deps);
+    if (deps.featureFlags && !(await deps.featureFlags.isEnabled('conversations_enabled'))) {
+      throw unavailable('New requests are disabled');
+    }
+    const { id, requestId } = req.params as { id: string; requestId: string };
+    requireUuid(id, 'conversationId');
+    requireUuid(requestId, 'requestId');
+    if (!deps.store.regenerateRequest) throw unavailable('Regeneration is unavailable');
+    const ownedRegenConv = await deps.store.getOwned(id, account.id);
+    assertConversationNotArchived(ownedRegenConv);
+    const correlationId = String((req.headers['x-correlation-id'] as string | undefined) ?? randomUUID());
+    const { operation } = await deps.store.regenerateRequest({
+      conversationId: id,
+      ownerId: account.id,
+      requestId,
+      correlationId,
+    });
+    return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId });
+  });
   app.post('/api/conversations/:id/attachments', async (req, reply) => {
     privateHeaders(req, reply);
     const account = await deps.requireAccount(req) as { id: string; session?: SessionRecord };
@@ -615,7 +683,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     await assertNotMaintenance(deps);
     const { id } = req.params as { id: string };
     requireUuid(id, 'conversationId');
-    await deps.store.getOwned(id, account.id);
+    const conv = await deps.store.getOwned(id, account.id);
+    assertConversationNotArchived(conv);
     if (!deps.store.createAttachment) throw unavailable('Attachments are unavailable');
     const body = (req.body ?? {}) as Record<string, unknown>;
     const normalized = normalizeAttachmentInput({
@@ -640,6 +709,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     requireUuid(id, 'conversationId');
     requireUuid(attachmentId, 'attachmentId');
     if (!deps.store.deleteAttachment) throw unavailable('Attachments are unavailable');
+    const ownedDelConv = await deps.store.getOwned(id, account.id);
+    assertConversationNotArchived(ownedDelConv);
     await deps.store.deleteAttachment(id, account.id, attachmentId);
     return reply.code(204).send();
   });
@@ -660,11 +731,24 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const { id } = req.params as { id: string };
     requireUuid(id, 'conversationId');
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const patch: { groupId?: string | null; title?: string } = {};
+    const patch: { groupId?: string | null; title?: string; archived?: boolean } = {};
     if ('groupId' in body) patch.groupId = body.groupId as string | null;
     if ('title' in body) patch.title = body.title as string;
+    if ('archived' in body) {
+      if (typeof body.archived !== 'boolean') throw validationError('archived must be a boolean');
+      patch.archived = body.archived;
+    }
     const conv = await deps.store.updateConversation(id, account.id, patch);
-    return reply.send({ id: conv.id, ownerId: conv.ownerId, title: conv.title, groupId: conv.groupId ?? null, createdAt: conv.createdAt });
+    return reply.send({
+      id: conv.id,
+      ownerId: conv.ownerId,
+      title: conv.title,
+      groupId: conv.groupId ?? null,
+      parentConversationId: conv.parentConversationId ?? null,
+      branchedFromRequestId: conv.branchedFromRequestId ?? null,
+      archivedAt: conv.archivedAt ?? null,
+      createdAt: conv.createdAt,
+    });
   });
   app.get('/api/conversation-groups', async (req, reply) => {
     privateHeaders(req, reply);
@@ -713,6 +797,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     const { id } = req.params as { id: string };
     await assertNotMaintenance(deps);
     if (deps.featureFlags && !(await deps.featureFlags.isEnabled('conversations_enabled'))) throw unavailable('Conversations are disabled');
+    const ownedConv = await deps.store.getOwned(id, account.id);
+    assertConversationNotArchived(ownedConv);
     if (deps.store.submitRequest) {
       const { request, replay, operation } = await deps.store.submitRequest({ conversationId: id, ownerId: account.id, idempotencyKey, text, correlationId: req.id, ...(webSearch ? { webSearch: true } : {}) });
       if (replay) return reply.code(202).send({ status: 'queued', operationId: operation.id, requestId: request.id, replay: true });

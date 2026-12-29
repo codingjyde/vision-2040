@@ -136,6 +136,7 @@ function attachAgent(deps: ConversationDeps, config: Config, agent: ErwinAgent |
   }
   deps.syntheticOnly = config.syntheticOnly;
   deps.allowUngroundedChat = config.allowUngroundedChat;
+  deps.allowDraft = config.allowDraftRetrieval;
   if (config.webSearchProvider && config.webSearchApiKey) {
     deps.webSearch = {
       provider: config.webSearchProvider,
